@@ -10,7 +10,6 @@ from video_report_agent import pipeline
 from video_report_agent.asr import DEFAULT_ASR_MODEL
 from video_report_agent.bilibili_subtitles import BilibiliSubtitles, SubtitleError
 from video_report_agent.ingest import validate_bilibili_url
-from video_report_agent.media_config import QWEN_FILETRANS_MODEL
 from video_report_agent.reuse import cache_key
 
 URL = "https://www.bilibili.com/video/BV1qxn16yEvP/"
@@ -152,7 +151,8 @@ def test_auto_reaches_asr_only_after_captions_unavailable(tmp_path, monkeypatch,
     calls = []
     monkeypatch.delenv("BILIBILI_SUBTITLE_BROWSER", raising=False)
     monkeypatch.setenv("ASR_BACKEND", "paraformer")
-    monkeypatch.setenv("ASR_MODEL", "paraformer-v2")
+    # A stale deployment override must not change the auto fallback default.
+    monkeypatch.setenv("ASR_MODEL", "qwen-audio-3.1-asr-flash-filetrans")
     monkeypatch.setenv("DASHSCOPE_API_KEY", "test-key")
 
     def fetch(*a, **kw):
@@ -209,9 +209,12 @@ def test_auto_reaches_asr_only_after_captions_unavailable(tmp_path, monkeypatch,
 
     def asr(*a, **kw):
         calls.append("asr")
-        assert kw["backend"] == "paraformer" and kw["model"] == QWEN_FILETRANS_MODEL
-        assert kw["language"] == "auto"
-        assert kw["parameters"] == {"channel_id": [0], "keep_dialect": True}
+        assert kw["backend"] == "paraformer" and kw["model"] == "paraformer-v2"
+        assert kw["language"] == "zh"
+        assert kw["parameters"] == {
+            "channel_id": [0], "language_hints": ["zh", "en"],
+            "timestamp_alignment_enabled": True, "disfluency_removal_enabled": False,
+        }
         segments = [
             {"ordinal": 0, "start_ms": 0, "end_ms": 2000, "text": "合成语音文字稿", "words": []}
         ]
@@ -219,7 +222,7 @@ def test_auto_reaches_asr_only_after_captions_unavailable(tmp_path, monkeypatch,
             segments=segments,
             to_dict=lambda: {
                 "backend": "paraformer",
-                "model": QWEN_FILETRANS_MODEL,
+                "model": "paraformer-v2",
                 "segments": segments,
             },
         )

@@ -26,7 +26,7 @@ from .ingest import (
     download_youtube_audio,
     subtitle_snapshot_name,
 )
-from .media_config import QWEN_FILETRANS_MODEL, resolve_media_config
+from .media_config import resolve_media_config
 from .paraformer import CloudAsrError
 from .pi import PI_AGENT_DIR, PiError, PiRunner, initialize_pi_config
 from .report_image import render_report_image
@@ -128,7 +128,7 @@ def create_run(
         raise ValueError("此平台仅支持自动选源，暂不支持画面增强。")
     if transcript_mode == "auto" and asr_backend is None and (external or asr_model is None):
         asr_backend = "paraformer"
-        asr_model = asr_model or QWEN_FILETRANS_MODEL
+        asr_model = asr_model or "paraformer-v2"
     media_config = (
         resolve_media_config(
             asr_backend,

@@ -32,7 +32,7 @@ These instructions use Pi 0.85.0, the project's adapter baseline. `uv sync` does
 
 ## Configure the model and ASR
 
-Edit the root `.env` and supply report-model credentials. Automatic source selection falls back to DashScope Qwen Audio 3.1 Filetrans and reads `DASHSCOPE_API_KEY` when ASR is needed. The example `ASR_BACKEND` and `ASR_MODEL` configure manual source selection. The CLI also accepts explicit backend and model overrides:
+Edit the root `.env` and supply report-model credentials. Automatic source selection defaults to Paraformer V2 when no usable subtitles are available and reads `DASHSCOPE_API_KEY` only when ASR is needed. A per-run model override is honored; the `.env` example configures manual source selection:
 
 ```dotenv
 PI_PROVIDER=deepseek
@@ -71,7 +71,7 @@ Outputs live in `runs/<run-id>/`. `transcribe` writes `transcript.md`; `generate
 
 ## Choose subtitle and transcript sources
 
-The CLI defaults to `auto`. Bilibili tries creator subtitles, then Bilibili AI subtitles (`ai-zh`). YouTube tries original-language creator subtitles, then original-language automatic captions. Douyin and Xiaohongshu prefer usable original-language platform subtitles. When no usable subtitles are available, the CLI extracts audio and defaults to DashScope Qwen Audio 3.1 Filetrans. Manual selection with `--sources` is available for Bilibili:
+The CLI defaults to `auto`. Bilibili tries creator subtitles, then Bilibili AI subtitles (`ai-zh`). YouTube tries original-language creator subtitles, then original-language automatic captions. Douyin and Xiaohongshu prefer usable original-language platform subtitles. When no usable subtitles are available, the CLI extracts audio and defaults to Paraformer V2. Manual selection with `--sources` is available for Bilibili:
 
 | Source | CLI arguments | Behavior |
 |---|---|---|

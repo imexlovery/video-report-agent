@@ -32,7 +32,7 @@ test -f .env || cp .env.example .env
 
 ## 配置模型与转写
 
-编辑仓库根目录的 `.env`，填写报告模型凭证。自动选源的默认回退使用百炼 Qwen Audio 3.1 Filetrans，进入 ASR 时读取 `DASHSCOPE_API_KEY`。以下示例的 `ASR_BACKEND` 和 `ASR_MODEL` 用于手动选源，也可通过 CLI 显式指定 ASR 后端和模型：
+编辑仓库根目录的 `.env`，填写报告模型凭证。自动选源无可用字幕时默认回退到 Paraformer V2，并在进入 ASR 时读取 `DASHSCOPE_API_KEY`。单次调用可显式指定另一个 ASR 模型；手动选源也使用下方 `.env` 中的 `ASR_BACKEND` 和 `ASR_MODEL`：
 
 ```dotenv
 PI_PROVIDER=deepseek
@@ -71,7 +71,7 @@ uv run video-report transcribe 'https://www.youtube.com/watch?v=VIDEO_ID'
 
 ## 选择字幕与转写来源
 
-CLI 默认使用 `auto`。B 站依次尝试作者字幕、B 站 AI 自动字幕 `ai-zh`；YouTube 依次尝试原语言作者字幕、原语言自动字幕；抖音和小红书优先使用可用的原语言平台字幕。没有可用字幕时才提取音频，默认用百炼 Qwen Audio 3.1 Filetrans 转写。仅 B 站支持通过 `--sources` 手动选源：
+CLI 默认使用 `auto`。B 站依次尝试作者字幕、B 站 AI 自动字幕 `ai-zh`；YouTube 依次尝试原语言作者字幕、原语言自动字幕；抖音和小红书优先使用可用的原语言平台字幕。没有可用字幕时才提取音频，默认用 Paraformer V2 转写。仅 B 站支持通过 `--sources` 手动选源：
 
 | 来源 | CLI 参数 | 说明 |
 |---|---|---|

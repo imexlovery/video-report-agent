@@ -7,7 +7,6 @@ import pytest
 from video_report_agent import pipeline, youtube_subtitles
 from video_report_agent.asr import AsrRun
 from video_report_agent.ingest import UrlIngestError, validate_source_url
-from video_report_agent.media_config import QWEN_FILETRANS_MODEL
 from video_report_agent.schemas import AsrSegment
 
 ID = "vid_0000001"
@@ -95,7 +94,7 @@ def test_subtitle_only_uses_author_then_original_auto(
         monkeypatch.setattr(pipeline, name, unselected)
     run = pipeline.create_run(tmp_path, WATCH, transcript_mode="auto", transcript_only=True)
     config = json.loads((run / "input.json").read_text())
-    assert config["asr_model"] == QWEN_FILETRANS_MODEL and config["asr_language"] == "auto"
+    assert config["asr_model"] == "paraformer-v2" and config["asr_language"] == "zh"
     status = pipeline.generate(run)
     assert status["state"] == "TRANSCRIPT_READY"
     assert status["transcript_source_status"]["subtitle_track"]["track_kind"] == (
@@ -108,7 +107,7 @@ def test_subtitle_only_uses_author_then_original_auto(
     assert "Hola" in (run / "transcript.md").read_text()
 
 
-def test_no_usable_youtube_subtitle_uses_qwen_without_language_hints(tmp_path, monkeypatch):
+def test_no_usable_youtube_subtitle_uses_paraformer_v2(tmp_path, monkeypatch):
     monkeypatch.setenv("ASR_BACKEND", "paraformer")
     monkeypatch.setenv("ASR_MODEL", "paraformer-v2")
     monkeypatch.setenv("DASHSCOPE_API_KEY", "test-key")
@@ -127,12 +126,15 @@ def test_no_usable_youtube_subtitle_uses_qwen_without_language_hints(tmp_path, m
         return SimpleNamespace(path=output, probe=SimpleNamespace(duration_ms=1000))
 
     def recognize(_audio, **options):
-        assert options["backend"] == "paraformer" and options["model"] == QWEN_FILETRANS_MODEL
-        assert options["language"] == "auto"
-        assert options["parameters"] == {"channel_id": [0], "keep_dialect": True}
+        assert options["backend"] == "paraformer" and options["model"] == "paraformer-v2"
+        assert options["language"] == "zh"
+        assert options["parameters"] == {
+            "channel_id": [0], "language_hints": ["zh", "en"],
+            "timestamp_alignment_enabled": True, "disfluency_removal_enabled": False,
+        }
         return AsrRun(
-            engine="qwen-audio", backend="paraformer", provider="dashscope",
-            model=QWEN_FILETRANS_MODEL, language="auto", elapsed_ms=1, raw_result={},
+            engine="paraformer", backend="paraformer", provider="dashscope",
+            model="paraformer-v2", language="zh", elapsed_ms=1, raw_result={},
             segments=(AsrSegment(ordinal=1, start_ms=0, end_ms=900, text="Hola"),),
         )
 
