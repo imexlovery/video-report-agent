@@ -32,7 +32,9 @@ test -f .env || cp .env.example .env
 
 ## 配置模型与转写
 
-编辑仓库根目录的 `.env`，填写报告模型凭证。自动选源无可用字幕时默认回退到 Paraformer V2，并在进入 ASR 时读取 `DASHSCOPE_API_KEY`。单次调用可显式指定另一个 ASR 模型；手动选源也使用下方 `.env` 中的 `ASR_BACKEND` 和 `ASR_MODEL`：
+在运行 CLI 的目录下编辑 `.env`，填写报告模型凭证。独立 CLI 默认使用 DeepSeek V4.1 Flash。更换报告模型时，一起设置 `PI_PROVIDER` 和 `PI_MODEL`。Shell 中已导出的同名变量优先。
+
+自动选源无可用字幕时默认使用 Paraformer V2，进入云端转写时才需要 `DASHSCOPE_API_KEY`。B 站和 YouTube 都可以在单次调用中用 `--asr-model qwen-audio-3.1-asr-flash-filetrans` 切换到百炼 Qwen 转写。手动选源使用下方的 `ASR_BACKEND` 和 `ASR_MODEL`。如果只传 `--asr-backend`，CLI 也会读取 `ASR_MODEL`，请确保它与所选后端匹配，或同时传入 `--asr-model`。
 
 ```dotenv
 PI_PROVIDER=deepseek

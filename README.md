@@ -7,7 +7,8 @@
 - **支持平台**　B 站、YouTube、抖音和小红书的单视频链接。已有完整转写、字幕或长篇文本时，可以直接交给 Skill。
 - **生成流程**　Core 优先获取可用字幕，缺少字幕时提取音频并转写。Pi 驱动 AI Agent 阅读完整转写、编写自包含的 HTML，Core 再尝试导出 PNG 长图。
 - **核心资产**　[`video-report` Skill](src/video_report_agent/skills/video-report/SKILL.md) 汇集内容取舍和来源核对规则、Standard 精读与 Brief 速览的 HTML 模板，以及按内容关系选用的编辑参考。
-- **主要模型**　CLI 默认用 `deepseek-flash` 写报告，可通过 Pi 更换模型。自动选源的语音转写默认用百炼 Paraformer V2，Apple Silicon 上也可显式选用本地 MLX Whisper。
+- **报告模型**　独立 CLI 默认用 DeepSeek V4.1 Flash 写报告（提供方 `deepseek`，模型 ID `deepseek-flash`）。要换模型，在运行 CLI 的目录下编辑 `.env`，将 `PI_PROVIDER` 和 `PI_MODEL` 设为 Pi 中可用的提供方和模型 ID，并配置对应凭证。
+- **语音转写**　自动选源找不到可用字幕时，默认用百炼 Paraformer V2 转写音频。Apple Silicon 上也可选用本地 MLX Whisper。
 
 ## 先看成品
 

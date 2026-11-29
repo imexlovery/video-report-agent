@@ -7,7 +7,8 @@ Turn video transcripts into HTML reports you can skim, read in depth, and save.
 - **Supported platforms** Single-video links from Bilibili, YouTube, Douyin, and Xiaohongshu. You can also give the Skill a complete transcript, subtitles, or other long-form text.
 - **How it works** Core fetches usable subtitles first and extracts and transcribes audio when needed. Pi runs the AI agent that reads the full transcript and writes a self-contained HTML report. Core then attempts to export a full-length PNG.
 - **Core asset** The [`video-report` Skill](src/video_report_agent/skills/video-report/SKILL.md) contains editing and source-checking rules, HTML templates for Standard reading and Brief overviews, and references for organizing different kinds of material.
-- **Models** The CLI defaults to `deepseek-flash` for report writing, and you can select another model in Pi. Automatic source selection falls back to Alibaba Cloud Paraformer V2 for speech recognition. On Apple Silicon, you can explicitly select local MLX Whisper.
+- **Report model** The standalone CLI writes reports with DeepSeek V4.1 Flash by default (provider `deepseek`, model ID `deepseek-flash`). To switch, edit `.env` in the directory where you run the CLI. Set `PI_PROVIDER` and `PI_MODEL` to a provider and model ID available in Pi and configure the corresponding credentials.
+- **Speech recognition** When automatic source selection finds no usable subtitles, it falls back to Alibaba Cloud Paraformer V2. On Apple Silicon, you can also select local MLX Whisper.
 
 ## See the result
 

@@ -38,6 +38,10 @@ def cloud_asr_parameters(model):
     )
 
 
+def is_mlx_model(model):
+    return "whisper" in model.lower() or os.path.isdir(model)
+
+
 def resolve_media_config(
     asr_backend=None,
     asr_model=None,
@@ -56,7 +60,7 @@ def resolve_media_config(
     model = asr_model or os.getenv("ASR_MODEL") or default
     if backend == "paraformer":
         cloud_asr_parameters(model)
-    if backend == "mlx" and not ("whisper" in model.lower() or os.path.isdir(model)):
+    if backend == "mlx" and not is_mlx_model(model):
         raise ValueError("mlx backend requires a Whisper repository or local model directory")
     ocr = ocr_backend or os.getenv("OCR_BACKEND") or "rapidocr"
     if ocr != "rapidocr":

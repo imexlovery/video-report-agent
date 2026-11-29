@@ -10,6 +10,7 @@ from video_report_agent import pipeline
 from video_report_agent.asr import DEFAULT_ASR_MODEL
 from video_report_agent.bilibili_subtitles import BilibiliSubtitles, SubtitleError
 from video_report_agent.ingest import validate_bilibili_url
+from video_report_agent.media_config import QWEN_FILETRANS_MODEL
 from video_report_agent.reuse import cache_key
 
 URL = "https://www.bilibili.com/video/BV1qxn16yEvP/"
@@ -253,14 +254,21 @@ def test_auto_reaches_asr_only_after_captions_unavailable(tmp_path, monkeypatch,
     assert result["transcript_source_status"]["ocr"]["status"] == "OFF"
 
 
-def test_bilibili_auto_explicit_asr_model_preserves_backend_resolution(tmp_path, monkeypatch):
-    monkeypatch.setenv("ASR_BACKEND", "mlx")
+@pytest.mark.parametrize("url", [URL, "https://www.youtube.com/watch?v=vid_0000001"])
+@pytest.mark.parametrize(("model", "backend", "env_backend"), [
+    (QWEN_FILETRANS_MODEL, "paraformer", "mlx"),
+    (DEFAULT_ASR_MODEL, "mlx", "paraformer"),
+])
+def test_auto_explicit_asr_model_selects_its_backend(
+    tmp_path, monkeypatch, url, model, backend, env_backend,
+):
+    monkeypatch.setenv("ASR_BACKEND", env_backend)
     run = pipeline.create_run(
-        tmp_path, URL, transcript_mode="auto", asr_model=DEFAULT_ASR_MODEL, transcript_only=True,
+        tmp_path, url, transcript_mode="auto", asr_model=model, transcript_only=True,
     )
     config = json.loads((run / "input.json").read_text())
-    assert config["asr_backend"] == "mlx"
-    assert config["asr_model"] == DEFAULT_ASR_MODEL
+    assert config["asr_backend"] == backend
+    assert config["asr_model"] == model
 
 
 @pytest.mark.parametrize("author_valid", [True, False])

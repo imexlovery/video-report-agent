@@ -26,8 +26,8 @@ from .ingest import (
     download_youtube_audio,
     subtitle_snapshot_name,
 )
-from .media_config import resolve_media_config
-from .paraformer import CloudAsrError
+from .media_config import is_mlx_model, resolve_media_config
+from .paraformer import CloudAsrError, ParaformerBackend
 from .pi import PI_AGENT_DIR, PiError, PiRunner, initialize_pi_config
 from .report_image import render_report_image
 from .retention import cleanup_media
@@ -126,9 +126,9 @@ def create_run(
     external = not isinstance(source, BilibiliSource)
     if external and (transcript_mode != "auto" or visual_enhancement):
         raise ValueError("此平台仅支持自动选源，暂不支持画面增强。")
-    if transcript_mode == "auto" and asr_backend is None and (external or asr_model is None):
-        asr_backend = "paraformer"
-        asr_model = asr_model or "paraformer-v2"
+    if transcript_mode == "auto" and asr_backend is None:
+        asr_backend = "mlx" if asr_model and is_mlx_model(asr_model) else "paraformer"
+        asr_model = asr_model or ParaformerBackend.default_model
     media_config = (
         resolve_media_config(
             asr_backend,
