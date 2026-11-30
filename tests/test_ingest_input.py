@@ -150,10 +150,12 @@ def test_nested_share_title(title):
     assert source.canonical_url == url
 
 
+@pytest.mark.parametrize("short_host", ["b23.tv", "bili2233.cn"])
 @pytest.mark.parametrize("destination", [
-    URL + "?p=2", "https://127.0.0.1/", "https://evil.example/", "https://b23.tv/other",
+    URL + "?p=2&share_medium=iphone", "https://127.0.0.1/", "https://evil.example/",
+    "https://b23.tv/other", "https://bili2233.cn/other", "BV1bFbK6BEut",
 ])
-def test_short_share_validates_redirect(tmp_path, monkeypatch, destination):
+def test_short_share_validates_redirect(tmp_path, monkeypatch, short_host, destination):
     import httpx
 
     calls = []
@@ -163,12 +165,18 @@ def test_short_share_validates_redirect(tmp_path, monkeypatch, destination):
         return httpx.Response(302, headers={"location": destination})
 
     monkeypatch.setattr("video_report_agent.ingest.httpx.get", get)
-    value = "【电诈，进化到这种程度了？【大国之治·反诈系统】-哔哩哔哩】 [https://b23.tv/Rfx6XG4](https://b23.tv/Rfx6XG4)"
+    short_url = f"https://{short_host}/Rfx6XG4"
+    value = f"【示例视频【第二部分】-哔哩哔哩】 [{short_url}]({short_url})"
     if destination.startswith(URL):
         run = create_run(tmp_path, value)
-        assert json.loads((run / "input.json").read_text())["url"] == URL + "/?p=2"
+        standard_url = URL + "/?p=2"
+        direct_run = create_run(tmp_path, standard_url)
+        share_input = json.loads((run / "input.json").read_text())
+        direct_input = json.loads((direct_run / "input.json").read_text())
+        assert share_input["url"] == direct_input["url"] == standard_url
+        assert share_input["video_id"] == direct_input["video_id"] == "bilibili-BV1bFbK6BEut-p2"
     else:
         with pytest.raises(UrlIngestError):
             create_run(tmp_path, value)
         assert not list(tmp_path.iterdir())
-    assert calls == [("https://b23.tv/Rfx6XG4", {"follow_redirects": False, "timeout": 10})]
+    assert calls == [(short_url, {"follow_redirects": False, "timeout": 10})]

@@ -104,7 +104,7 @@ uv run video-report preflight '完整视频链接或分享文字'
 uv run video-report fetch-source '完整视频链接或分享文字' --output .local/materials
 ```
 
-支持 B 站 BV／分 P／短链／移动链接、YouTube watch／Shorts／youtu.be、抖音分享链接和小红书完整分享链接／短链。自动识别平台，只接受单视频；小红书保留访问所需分享参数。`preflight` 始终匿名，验证字幕正文或读取媒体地址的少量字节，返回 `READY`、`LOGIN_REQUIRED` 或 `UNAVAILABLE`；不会执行 ASR、报告或整段下载。
+支持 B 站 BV／分 P／移动链接和 `b23.tv`、`bili2233.cn` 短链，也支持 YouTube watch／Shorts／youtu.be、抖音分享链接和小红书完整分享链接／短链。自动识别平台，只接受单视频；小红书保留访问所需分享参数。`preflight` 始终匿名，验证字幕正文或读取媒体地址的少量字节，返回 `READY`、`LOGIN_REQUIRED` 或 `UNAVAILABLE`；不会执行 ASR、报告或整段下载。
 
 `fetch-source` 在每个视频子目录保存 `source-material.json`，无字幕时下载媒体并提取音频，止于取材。`transcribe`／`generate` 的自动选源使用同一入口。平台明确要求登录时，可在本机为这三个命令加 `--browser edge` 或 `--cookies 本机文件`。手动选源和画面增强仅支持 B 站。嵌入调用可用 `create_run(..., transcript_mode="auto", source_access=True)`；账号登录须另显式启用 `source_login=True`，并通过执行环境传入 `VIDEO_SOURCE_BROWSER` 或 `VIDEO_SOURCE_COOKIE_FILE`，不把凭据值写入任务。
 

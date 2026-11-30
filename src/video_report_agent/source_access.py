@@ -17,6 +17,8 @@ from yt_dlp.utils import DownloadError
 from .bilibili_subtitles import BilibiliSubtitles, SubtitleError
 from .douyin import extract_douyin, validate_douyin_url
 from .ingest import (
+    BILIBILI_HOSTS,
+    BILIBILI_SHORT_HOSTS,
     BilibiliSource,
     DouyinSource,
     UrlIngestError,
@@ -52,7 +54,7 @@ def resolve_source(value):
         host = urlsplit(link).hostname
     except ValueError:
         raise UrlIngestError("URL_INVALID", "视频链接格式无效。") from None
-    if host in {"www.bilibili.com", "bilibili.com", "m.bilibili.com", "b23.tv"}:
+    if host in BILIBILI_HOSTS or host in BILIBILI_SHORT_HOSTS:
         return validate_bilibili_url(link)
     if host in {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"}:
         return validate_source_url(link, allow_youtube=True)

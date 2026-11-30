@@ -20,6 +20,7 @@ from urllib.parse import parse_qsl, urlsplit
 import httpx
 
 BILIBILI_HOSTS = frozenset({"bilibili.com", "www.bilibili.com", "m.bilibili.com"})
+BILIBILI_SHORT_HOSTS = frozenset({"b23.tv", "bili2233.cn"})
 YOUTUBE_HOSTS = frozenset({"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"})
 _BVID_PATTERN = re.compile(r"BV[0-9A-Za-z]{10}")
 _PAGE_PATTERN = re.compile(r"[0-9]+")
@@ -123,7 +124,7 @@ def _parse_bilibili_url(value: object) -> tuple[str, str, int, str]:
         link = markdown_link.group(1)
     if link.startswith("www."):
         link = "https://" + link
-    if link.startswith("https://b23.tv/"):
+    if any(link.startswith(f"https://{host}/") for host in BILIBILI_SHORT_HOSTS):
         short = urlsplit(link)
         if not re.fullmatch(r"/[A-Za-z0-9]+/?", short.path) or short.fragment:
             raise UrlIngestError("URL_INVALID", "无效的 Bilibili 短链接")
@@ -137,13 +138,10 @@ def _parse_bilibili_url(value: object) -> tuple[str, str, int, str]:
             raise UrlIngestError("URL_RESOLVE_FAILED", "Bilibili 短链接未返回视频地址")
         # Validate the redirect below before any request to its destination.
         link = response.headers.get("location", "")
-    normalized_url = (
-        f"https://www.bilibili.com/video/{link}/"
-        if _BVID_PATTERN.fullmatch(link)
-        else link
-    )
+    elif _BVID_PATTERN.fullmatch(link):
+        link = f"https://www.bilibili.com/video/{link}/"
     try:
-        parsed = urlsplit(normalized_url)
+        parsed = urlsplit(link)
         hostname = parsed.hostname.lower() if parsed.hostname else None
         port = parsed.port
     except ValueError as exc:
@@ -181,7 +179,7 @@ def clean_bilibili_url(value: object) -> str:
 
 
 def validate_bilibili_url(value: object) -> BilibiliSource:
-    """Validate a public BV URL, resolving b23.tv share links when necessary."""
+    """Validate a public BV URL, resolving supported share short links when necessary."""
 
     submitted_url, bvid, page_number, canonical_url = _parse_bilibili_url(value)
     return BilibiliSource(
