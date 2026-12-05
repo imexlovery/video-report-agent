@@ -123,6 +123,7 @@ def fetch_youtube_subtitles(
                 break
         return {
             "title": title, "uploader": uploader, "duration_ms": duration_ms,
+            "description": info.get("description") or "",
             "attribution": f"YouTube；{uploader}；《{title}》；{source.canonical_url}",
             "sources": {"subtitle_track": item},
         }

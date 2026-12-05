@@ -84,7 +84,8 @@ def test_anonymous_subtitles_skip_browser_and_media(module, url, tmp_path, monke
 
     def extract(self, *a, **kw):
         assert not list(self.cookiejar)
-        return {"title": "Title", "duration": 12, "uploader": "Author", "subtitles": {
+        return {"title": "Title", "description": "平台简介", "duration": 12,
+                "uploader": "Author", "subtitles": {
             "en": [{"ext": "srt", "data": SRT.replace("原语言字幕", "translation")}],
             "source": [{"ext": "srt", "data": SRT, "language": "zh-CN"}],
         }}
@@ -93,6 +94,7 @@ def test_anonymous_subtitles_skip_browser_and_media(module, url, tmp_path, monke
     acquire = module.fetch_douyin_media if module is douyin else module.fetch_xiaohongshu_media
     result = acquire(url, tmp_path, browser="edge")
     assert result["source"] == "subtitles" and result["auth_mode"] == "anonymous"
+    assert result["description"] == "平台简介"
     assert "audio_path" not in result
     body = json.loads(Path(result["subtitle_path"]).read_text())
     assert body["body"][0]["content"] == "原语言字幕"
@@ -171,7 +173,7 @@ def test_xhs_decodes_platform_subtitles_and_author(monkeypatch):
         }]}},
     })}
     state = {"note": {"noteDetailMap": {XHS_ID: {"note": {
-        "type": "video", "video": video, "user": {"nickname": "Author"},
+        "type": "video", "video": video, "desc": "笔记简介", "user": {"nickname": "Author"},
     }}}}}
     page = "window.__INITIAL_STATE__=" + json.dumps(state)
     monkeypatch.setattr(xiaohongshu, "_ORIGINAL_EXTRACT", lambda self, url: {"formats": []})
@@ -183,6 +185,7 @@ def test_xhs_decodes_platform_subtitles_and_author(monkeypatch):
         result = xiaohongshu.extract_xiaohongshu(ie, XHS_URL)
     assert result["duration"] == 12.345
     assert result["uploader"] == "Author"
+    assert result["description"] == "笔记简介"
     assert result["subtitles"]["source"][0]["ext"] == "srt"
 
 

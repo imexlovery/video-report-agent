@@ -290,6 +290,17 @@ def test_page_and_subtitle_download_requirements(completed):
     assert reuse_download(validate_bilibili_url(URL), run, request_subtitles=True) == (None, None)
 
 
+@pytest.mark.parametrize("current,expected", [("", "缓存简介"), ("新简介", "新简介")])
+def test_reused_transcript_preserves_available_description(completed, current, expected):
+    previous, metadata = completed
+    metadata["description"] = "缓存简介"
+    pipeline.write_json(previous / "input.json", metadata)
+    run = pipeline.create_run(previous.parent, URL)
+    current_metadata = {**metadata, "description": current}
+    assert reuse_transcript(run, current_metadata) == previous.name
+    assert current_metadata["description"] == expected
+
+
 def test_no_history_runs_normal_pipeline(tmp_path, monkeypatch):
     run = pipeline.create_run(tmp_path, URL)
     calls = []

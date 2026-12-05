@@ -783,6 +783,14 @@ def test_stage_inputs_keeps_finishing_options(tmp_path, inspection, style):
     assert saved["style_edit"] is style
 
 
+def test_stage_inputs_supplies_task_description_to_inspection(tmp_path):
+    (tmp_path / "transcript.md").write_text("synthetic")
+    (tmp_path / "input.json").write_text(json.dumps({"description": "视频简介"}))
+    stage = task_container.stage_inputs(tmp_path)
+    info = json.loads((stage / "download/source.info.json").read_text())
+    assert info["description"] == "视频简介"
+
+
 @docker_test
 @pytest.mark.parametrize("has_routing", [False, True])
 def test_real_docker_style_source_lookup_edit_and_usage(inputs, tmp_path, monkeypatch, has_routing):

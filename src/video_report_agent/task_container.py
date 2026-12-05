@@ -14,6 +14,7 @@ import time
 import uuid
 from pathlib import Path
 
+from .report_content import _read_video_description
 from .task_cleaner import require_cleaner
 from .term_correction import TERM_DOCUMENTS, search_config
 
@@ -44,13 +45,14 @@ def stage_inputs(run: Path) -> Path:
         (stage / "visual").mkdir()
         shutil.copy2(run / "visual" / "observations.jsonl", stage / "visual" / "observations.jsonl")
     info = run / "download" / "source.info.json"
-    if info.is_file():
-        source = json.loads(info.read_text())
+    description = _read_video_description(run)
+    if info.is_file() or description is not None:
+        source = json.loads(info.read_text()) if info.is_file() else {}
         (stage / "download").mkdir()
         (stage / "download" / "source.info.json").write_text(
             json.dumps(
                 {
-                    "description": source.get("description"),
+                    "description": description,
                     **({key: source.get(key) for key in ("title", "uploader")}
                        if metadata.get("term_correction") else {}),
                 },

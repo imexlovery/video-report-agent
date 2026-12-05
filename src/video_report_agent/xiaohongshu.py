@@ -116,7 +116,8 @@ def extract_xiaohongshu(self, url):
     duration = duration_ms / 1000 if isinstance(duration_ms, (int, float)) else (
         video.get("capa", {}).get("duration")
     )
-    return {**info, "duration": duration, "subtitles": subtitles,
+    return {**info, "description": note.get("desc") or info.get("description") or "",
+            "duration": duration, "subtitles": subtitles,
             "uploader": note.get("user", {}).get("nickname") or info.get("uploader_id")}
 
 

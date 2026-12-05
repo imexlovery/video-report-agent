@@ -140,6 +140,7 @@ def test_local_acquisition_isolates_each_video(tmp_path, monkeypatch):
 def test_platform_pipeline_stops_at_transcript_without_report(tmp_path, monkeypatch, url):
     source = source_access.resolve_source(url)
     snapshot = {"title": "Fixture", "uploader": "Author", "attribution": source.platform,
+                "description": "来源简介",
                 "duration_ms": 2000, "sources": {"subtitle_track": {
                     "status": "READY", "count": 1,
                     "body": [{"from": 0, "to": 1, "content": "原语言材料", "cue_index": 0}],
@@ -152,4 +153,5 @@ def test_platform_pipeline_stops_at_transcript_without_report(tmp_path, monkeypa
     run = pipeline.create_run(tmp_path, url, transcript_mode="auto", transcript_only=True)
     result = pipeline.generate(run)
     assert result["state"] == "TRANSCRIPT_READY"
+    assert json.loads((run / "input.json").read_text())["description"] == "来源简介"
     assert "原语言材料" in (run / "transcript.md").read_text()

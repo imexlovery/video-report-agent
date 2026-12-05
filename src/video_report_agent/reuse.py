@@ -277,5 +277,11 @@ def reuse_transcript(run: Path, metadata: dict, *, database_path=None, key=None)
             if key in payload["metadata"]
         }
     )
+    current_description = metadata.get("description")
+    cached_description = payload["metadata"].get("description")
+    if (not isinstance(current_description, str) or not current_description.strip()) and (
+        isinstance(cached_description, str) and cached_description.strip()
+    ):
+        metadata["description"] = cached_description
     store.use_cache(run.name, "transcript", key, row["producer_run"])
     return row["producer_run"]

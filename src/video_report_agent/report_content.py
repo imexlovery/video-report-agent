@@ -12,21 +12,17 @@ VIDEO_DESCRIPTION_END = "<!-- VIDEO_DESCRIPTION_END -->"
 
 
 def _read_video_description(run_dir: Path) -> str | None:
-    metadata_path = run_dir / "download" / "source.info.json"
-    if not metadata_path.is_file():
-        return None
-
-    try:
-        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"Invalid JSON in {metadata_path}") from exc
-
-    if not isinstance(metadata, dict):
-        return None
-    description = metadata.get("description")
-    if not isinstance(description, str) or not description.strip():
-        return None
-    return description
+    for metadata_path in (run_dir / "input.json", run_dir / "download" / "source.info.json"):
+        if not metadata_path.is_file():
+            continue
+        try:
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Invalid JSON in {metadata_path}") from exc
+        description = metadata.get("description") if isinstance(metadata, dict) else None
+        if isinstance(description, str) and description.strip():
+            return description
+    return None
 
 
 def _boundary_span(report_html: str) -> tuple[int, int] | None:

@@ -82,6 +82,7 @@ def metadata_for(source, info):
     return {
         "platform": source.platform, "video_id": source.video_id, "url": source.public_url,
         "title": info.get("title") or source.external_id,
+        "description": info.get("description") or "",
         "uploader": info.get("channel") or info.get("uploader") or "作者未记录",
         "duration_ms": round(duration * 1000),
     }

@@ -182,6 +182,8 @@ def inspect_source(source, *, cookies=None, check_audio=True, on_metadata=None, 
             uploader = info.get("uploader") or info.get("channel") or "作者未记录"
             snapshot.update(title=title, uploader=uploader, duration_ms=round(duration * 1000),
                             attribution=f"{source.platform}；{uploader}；《{title}》；{source.canonical_url}")
+            if info.get("description"):
+                snapshot["description"] = info["description"]
             notify(snapshot)
         else:
             snapshot.update(metadata_for(source, info))

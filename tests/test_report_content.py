@@ -39,6 +39,24 @@ def test_fills_escaped_multiline_description_and_is_idempotent(tmp_path):
     assert before != filled
 
 
+@pytest.mark.parametrize("platform", ["bilibili", "youtube", "douyin", "xiaohongshu"])
+def test_task_metadata_description_wins_over_download_metadata(tmp_path, platform):
+    report = make_run(tmp_path, "旧简介")
+    (tmp_path / "input.json").write_text(json.dumps({
+        "video_id": platform + "-fixture", "description": "简介 <原文>\n第二行",
+    }))
+    fill_video_description(report, tmp_path)
+    assert "简介 &lt;原文&gt;\n第二行" in report.read_text()
+    assert "旧简介" not in report.read_text()
+
+
+def test_empty_task_description_falls_back_to_download(tmp_path):
+    report = make_run(tmp_path, "下载简介")
+    (tmp_path / "input.json").write_text('{"description":" "}')
+    fill_video_description(report, tmp_path)
+    assert "下载简介" in report.read_text()
+
+
 @pytest.mark.parametrize("metadata", [{}, {"description": "   "}, {"description": 123}])
 def test_empty_missing_or_non_string_description_is_omitted(tmp_path, metadata):
     report = make_run(tmp_path, True)

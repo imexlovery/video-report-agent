@@ -185,3 +185,11 @@ def test_youtube_never_chooses_translation_before_original_language(
         assert calls[-1] == expected
     else:
         assert result["status"] == "ABSENT" and not calls
+
+
+def test_youtube_snapshot_retains_description():
+    result = youtube_subtitles.fetch_youtube_subtitles(
+        validate_source_url(WATCH, allow_youtube=True),
+        info={"id": ID, "duration": 10, "description": "原视频简介"},
+    )
+    assert result["description"] == "原视频简介"
