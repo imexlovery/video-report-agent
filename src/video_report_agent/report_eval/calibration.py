@@ -86,6 +86,12 @@ def calibrate(rows, expected):
     return dict(counts=dict(Counter(r["category"] for r in results)), items=results)
 
 
+def _finding_errors(review):
+    # A missing quality rating does not make two identical findings disagree.
+    score_errors = (review.get("quality") or {}).get("errors", [])
+    return [e for e in review["errors"] if e not in score_errors]
+
+
 def stability(rows):
     comparisons = []
     for r in rows:
@@ -119,7 +125,11 @@ def stability(rows):
             for k in sorted(first.keys() | other.keys()):
                 a, b = first.get(k), other.get(k)
                 match = bool(
-                    a and b and a == b and not review["errors"] and not r["reviews"][0]["errors"]
+                    a
+                    and b
+                    and a == b
+                    and not _finding_errors(review)
+                    and not _finding_errors(r["reviews"][0])
                 )
                 comparisons.append(
                     dict(

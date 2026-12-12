@@ -426,6 +426,44 @@
         font-size: 17px;
       }
     }
+    .radar {
+      display:grid;
+      grid-template-columns:minmax(300px, 1fr) minmax(350px,1.13fr);
+      gap: 20px;
+      align-items:center;
+    }
+    .radar svg {display:block; width:100%; max-width:525px; margin:auto}
+    .radar text {font-size:16px; font-weight:600; fill:#263d46}
+    .radar .scale {font-size:12px; font-weight:500; paint-order:stroke; stroke:white; stroke-width:4}
+    .radar .matrix {overflow:auto}
+    .radar table {width:100%; text-align:center; font-variant-numeric:tabular-nums}
+    .radar th, .radar td {text-align:center; padding:10px 7px}
+    .radar th {white-space:normal; min-width:72px}
+    .radar tr.selected {background:#eaf5f2}
+    .radar td button {font-weight:600; text-decoration:none; white-space:nowrap}
+    .radar td b {font-size:17px}
+    .radar td small {display:block; font-size:11px}
+    .rating-list {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:14px}
+    .rating-list .panel {margin:0; border-top:3px solid var(--series)}
+    .rating-list summary {cursor:pointer; margin-top:10px}
+    .rating-list p {margin:5px 0 10px}
+    .rating-list .quote {font-size:13px}
+    .rating-list h3 {display:flex; gap:12px; color:var(--series)}
+    .rating-list h3 b {margin-left:auto; font-size:18px; font-variant-numeric:tabular-nums}
+    .rating-list .mini {border:0;color:var(--ink);padding:0}
+    .axis-note {line-height:1.7; font-size:13px; color:var(--muted); margin:8px 0}
+    @media(max-width:1020px){
+      .radar {display:block}
+      .radar svg {max-width:410px}
+    }
+    @media(max-width:760px){
+      nav {overflow:auto;flex-wrap:wrap}
+      nav button {padding:6px 8px}
+      .radar th, .radar td {padding:7px 3px;min-width:54px}
+      .radar td b {font-size:15px}
+      .radar text {font-size:19px}
+      .radar .scale {font-size:15px}
+    }
   </style>
   <header>
     <div class="logo">
@@ -435,7 +473,7 @@
     </div>
     <nav>
       <button onclick="tab(0)">报告评审</button><button onclick="tab(1)">同源对照</button
-      ><button onclick="tab(2)">校准</button>
+      ><button onclick="tab(2)">校准</button><button id="qualityTab" onclick="tab(3)">六维评分</button>
     </nav>
     <div class="flex space">
       <span id="message"></span><button onclick="document.querySelector('#upload').click()">导入批注</button>
@@ -510,9 +548,10 @@
     const tag = (s, t) => `<span class="pill ${esc(s)}">${esc(t ?? names[s] ?? s)}</span>`,
       n = (v) => (v == null ? "—" : v.toLocaleString("zh-CN")),
       sec = (v) => (v == null ? "—" : n(Math.round(v * 10) / 10) + " s");
+    const hasQuality = rows.some((r) => r.reviews.some((a) => a.quality));
     let idx = 0,
       round = 0,
-      mode = 0,
+      mode = hasQuality ? 3 : 0,
       filter = "issues",
       which = "",
       device = "desktop",
@@ -556,6 +595,7 @@
     }
     function pick(i, k = 0) {
       idx = i;
+      overview = false;
       round = k;
       which = "";
       filter = "issues";
@@ -716,6 +756,139 @@
  <div class="grid pair">${panel(idx, "样本 A") + panel(right, "样本 B")}</div>`
       );
     }
+    const palette = ["#007766", "#6252bc", "#a4510e", "#1f65af", "#9b3975"];
+    const scoreText = (v) => v == null ? "—" : v.toFixed(2);
+    const mean = (values) => values.length && values.every(Number.isFinite)
+      ? values.reduce((x, y) => x + y, 0) / values.length : null;
+    const axes = ["fidelity","coverage","depth","readability","style","visual"];
+    const axisNames = ["事实忠实","核心覆盖","解释深度","阅读连贯","文风自然","视觉呈现"];
+    $("qualityTab").hidden = !hasQuality;
+    let selectedAxis = 4;
+    // Aggregate only a complete panel of the same variants and generation repeat.
+    function panelCases() {
+      const pool = rows.filter((r) => r.repeat === rows[idx].repeat);
+      const names = peers().map(i => rows[i].variant);
+      const cases = [...new Set(pool.map(r => r.case))];
+      return cases.every(c => pool.filter(r => r.case === c).length === names.length &&
+        names.every(v => pool.some(r => r.case === c && r.variant === v))) ? cases : [];
+    }
+    let overview = hasQuality && panelCases().length > 1;
+
+    function seriesFor(i, cases) {
+      const samples = cases.map(c => rows.find(r =>
+        r.case === c && r.repeat === rows[i].repeat && r.variant === rows[i].variant));
+      const values = axes.map(key => {
+        const perCase = samples.map(r => r.reviews.map(a => a.quality?.axes[key]?.score));
+        const score = mean(perCase.map(mean));
+        const all = perCase.flat();
+        return {score, low: score == null ? null : Math.min(...all),
+          high: score == null ? null : Math.max(...all),
+          pending: samples.some(r => r.reviews.some(a => a.quality?.axes[key]?.pending))};
+      });
+      return {i, samples, values};
+    }
+
+    function radar(series) {
+      const pt = (j, r) => [260 + Math.sin(Math.PI*j/3)*r, 195 - Math.cos(Math.PI*j/3)*r];
+      const points = (values) => values.map((n,j) => pt(j, n*24).join(",")).join(" ");
+      let svg = '<svg viewBox="0 0 520 390" role="img" aria-label="六维表现，满分六分。分值见表格">';
+      for(let t=6;t>=1;t--) svg += `<polygon points="${points(axes.map(()=>t))}"
+        stroke="#cad6da" fill="${t%2?"white":"#f4f7f9"}"/>`;
+      axes.forEach((key,j) => {
+        const [x,y] = pt(j,144);
+        const dx = j%3 === 0 ? 0 : j<3 ? 57 : -57;
+        svg += `<path d="M260 195 L${x} ${y}" stroke="#b6c7cc"/>
+          <text x="${x+dx}" y="${y+(j===0?-20:j===3?31:6)}" text-anchor="middle"
+          style="fill:${selectedAxis===j?"#007766":"#334856"}">${axisNames[j]}</text>`;
+      });
+      for(const {values,color,number} of [...series].reverse()){
+        const scores=values.map(t=>t.score);
+        if(scores.every(Number.isFinite)) svg+=`<polygon points="${points(scores)}" stroke="${color}"
+          stroke-width="2.6" stroke-dasharray="${["none","7 4","2 4"][number%3]}" fill="${color}" fill-opacity=".08"/>`;
+        scores.forEach((v,j)=>{
+          if(v==null)return;
+          const [x,y]=pt(j,v*24);
+          const next=(j+1)%scores.length;
+          if(!scores.every(Number.isFinite) && scores[next]!=null){
+            const [toX,toY]=pt(next,scores[next]*24);
+            svg+=`<path d="M${x} ${y} L${toX} ${toY}" stroke="${color}" stroke-width="2.6" stroke-dasharray="3 4"/>`;
+          }
+          svg+=`<g transform="translate(${x} ${y})" stroke="${color}" stroke-width="2" fill="white">
+            ${['<circle r="4"/>','<path d="M0-7 7 0 0 7-7 0Z"/>','<rect x="-7" y="-7" width="14" height="14"/>'][number%3]}</g>`;
+        });
+      }
+      for(let t=0;t<=6;t++)svg+=`<text class="scale" x="271" y="${199-24*t}">${t}</text>`;
+      return svg+"</svg>";
+    }
+
+    function ratingEvidence(r, a, key) {
+      const value = a.quality?.axes[key];
+      if(!value) return '<p class="quote review">本轮无有效评分，查看报告评审中的错误或未评原因。</p>';
+      const actions = { keep:"可直接用", polish:"局部修订", rewrite:"重写", unclear:"难理解" };
+      const edits = value.passages || [];
+      const sample = edits.length ? `<details class="edits"><summary>抽查 ${edits.length} 段 · ${edits.filter(p=>p.action!=="keep").length} 段需修改</summary>
+        ${edits.map(p=>`<div class="quote"><b>${actions[p.action]}</b>　${esc(p.block)}
+        <p>${esc(r.blocks[p.block].text)}</p><small>${esc(p.reason)}</small></div>`).join("")}</details>` : "";
+      const items = value.items.map(p => `<div class="flex"><b>${esc(p.label)}</b>
+        <b class="space">${p.score<0?"待核":p.score+" / 6"}</b></div><p>${esc(p.reason)}</p>
+        ${p.blocks.length?`<details><summary>查看原句 · ${p.blocks.length} 处</summary>
+        ${[...new Set(p.blocks)].map(b=>`<div class="quote"><small>${esc(b)}</small> ${esc(r.blocks[b]?.text)}</div>`).join("")}</details>`:""}`).join("<hr>");
+      const issues = value.checks.map(j=>a.checks[j]).filter(f=>f.status!=="pass");
+      return `${value.score == null ? '<p class="quote review">证据不足或校验失败，本维不计分。</p>' : ""}
+        <p class="sub">质量分 ${scoreText(value.raw)}　${edits.length ? "段落上限 "+scoreText(value.edit_score)+"　":""}问题上限 ${scoreText(value.ceiling)}　待核 ${value.pending}</p>
+        <small>已判定 ${value.judged} 项 · 局部 ${value.counts.minor} 处 · 重要 ${value.counts.major} 处 · 严重 ${value.counts.critical} 处</small>
+        ${sample}<hr>${items}
+        ${issues.length?`<details><summary>问题与待核 · ${issues.length} 条</summary>
+          ${issues.map(f=>`<p>${tag(f.status==="review"?"review":f.severity)} ${esc(f.reason)}
+          ${f.quote?`<br><small>${esc(f.quote)}</small>`:""}</p>`).join("")}</details>`:""}`;
+    }
+
+    function editSummary(samples) {
+      if(selectedAxis !== 4) return "";
+      const groups = samples.flatMap(t=>t.reviews.map(a=>a.quality?.axes.style.passages));
+      if(!groups.length || groups.some(x=>!x)) return "";
+      const all=groups.flat();
+      const count=action=>all.filter(p=>p.action===action).length;
+      return `<p class="axis-note">按轮计共 ${all.length} 段 · 可直接用 ${count("keep")} · 局部修订 ${count("polish")} · 重写 ${count("rewrite")} · 难理解 ${count("unclear")}</p>`;
+    }
+    function qualityPage(r) {
+      const group = panelCases();
+      const cases = overview && group.length>1 ? group : [r.case];
+      const series = peers().map((i,number)=>({...seriesFor(i,cases),number,color:palette[number%palette.length]}));
+      const key = axes[selectedAxis];
+      const count = series.reduce((sum,s)=>sum+s.samples.reduce((n,t)=>n+t.reviews.length,0),0);
+      const bad = series.some(s=>s.samples.some(t=>t.errors.length || t.reviews.some(a=>a.errors.length)));
+      const warning = bad ? '<p class="quote review">部分评审有错误，请在报告评审中核对。受影响的维度暂不显示均值。</p>' : "";
+      const cols = series.map(s=>`<th style="color:${s.color}">${["●","◆","■"][s.number%3]} ${esc(rows[s.i].variant)}</th>`).join("");
+      const matrix = axes.map((k,j)=>`<tr class="${j===selectedAxis?"selected":""}"><td>
+          <button aria-pressed="${j===selectedAxis}" onclick="selectedAxis=${j};draw();if(innerWidth<=760)$('evidence').scrollIntoView()">${axisNames[j]}</button>
+          </td>${series.map(s=>{
+            const {score,low,high,pending}=s.values[j];
+            return `<td><b style="color:${s.color}">${scoreText(score)}</b>
+              ${low!==high?`<small>${scoreText(low)}–${scoreText(high)}</small>`:""}${pending?'<small>含待核</small>':""}</td>`;
+          }).join("")}</tr>`).join("");
+      const evidence = series.map(s=>`<section class="panel" style="--series:${s.color}">
+        <h3>${esc(rows[s.i].variant)}<b>${scoreText(s.values[selectedAxis].score)}</b></h3>
+        ${editSummary(s.samples)}
+        ${s.samples.map(t=>t.reviews.length?t.reviews.map((a,j)=>`
+        <details ${t===s.samples[0] && j===0?"open":""}>
+        <summary>${esc(t.case)} · 第 ${j+1} 轮　${scoreText(a.quality?.axes[key]?.score)}</summary>
+        ${ratingEvidence(t,a,key)}
+        <button class="mini" onclick="mode=0;pick(${rows.indexOf(t)},${j})">查看本轮完整评审 ↗</button></details>`).join(""):'<p>未完成评审</p>').join("")}</section>`).join("");
+      return `<div class="flex"><h1>六维评分</h1>${tag("",data.profile.model)}
+        <div class="space flex">${group.length>1?`<button class="${overview?"active":""}" onclick="overview=true;draw()">${group.length} 例均值</button>`:""}
+        <button class="${cases.length===1?"active":""}" onclick="overview=false;draw()">${esc(r.case)} · #${r.repeat}</button></div></div>
+        <p class="sub">同一生成轮次 · ${series.length} 个方案 · 共 ${count} 次评审。先平均各轮，再平均各视频。小字为单次评分范围。</p>${warning}
+        <section class="panel"><div class="radar">${radar(series)}<div class="matrix">
+          <table><thead><tr><th>维度</th>${cols}</tr></thead><tbody>${matrix}</tbody></table>
+          <p class="axis-note">选择维度查看原句。0 完全失效，3 普通合格，4 清楚可靠，5 成熟，6 示范。缺分显示为 —，不补成满分。</p>
+        </div></div>
+        <details><summary>分数如何计算</summary><p>全文评审按实际表现给分。文风由具体与直接、搭配与句法、视角与归属、节奏与精练四项等权平均。每维上限为 6 减去加权问题数除以已判定检查项数，最低 0。局部每处计 1，重要计 3，出现严重问题上限直接为 0。同块同引文取最重一次。文风再按正文位置均匀抽查最多 16 段，可直接用、局部修订、重写、难理解分别计 6、3、1、0，段落均值限制文风上限。最终取质量分和各上限的最低值，不重复扣分。待核不扣，只有待核时不评分。设备规则、图示与来源绑定另列。分差可能来自单轮波动，建议核对原句。</p></details></section>
+        <h2 id="evidence">${axisNames[selectedAxis]} · 评分依据</h2>
+        <p class="axis-note">展开各轮对照依据。同一段话在不同轮次可能得到不同判定。</p>
+        <div class="rating-list">${evidence}</div>`;
+    }
+
     function calibration() {
       const { counts, items } = data.calibration,
         st = data.stability;
@@ -745,7 +918,7 @@
     function draw() {
       document.querySelectorAll("nav button").forEach((b, i) => b.classList.toggle("active", mode === i));
       sidebar();
-      $("content").innerHTML = [report, compare, calibration][mode](rows[idx]);
+      $("content").innerHTML = [report, compare, calibration, qualityPage][mode](rows[idx]);
     }
     function download() {
       const blob = new Blob([JSON.stringify({ version: 2, auditId, notes }, null, 2)], {

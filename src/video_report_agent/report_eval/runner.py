@@ -134,19 +134,22 @@ def evaluate(case, root, out, profile, rounds, generate=False, adapter=None):
             for n in range(rounds if row["scope"] != "browser" else 1):
                 dest = folder / f"review-{n + 1}"
                 dest.mkdir()
+                quality = None
                 try:
                     if row["scope"] == "focus":
                         rows, errors, receipt = run_focus(
                             v["probes"], data, req, dest, folder, profile["model"], n
                         )
                     else:
-                        rows, errors, receipt = grade(
+                        rows, errors, receipt, quality = grade(
                             req, dest, folder, None if focus else profile, ref[0]
                         )
                 except Exception as exc:
                     path = dest / "receipt.json"
                     rows, errors, receipt = [], [str(exc)], load(path) if path.is_file() else {}
                 review = dict(round=n + 1, checks=rows, errors=errors, receipt=receipt)
+                if quality:
+                    review["quality"] = quality
                 row["reviews"].append(review)
                 save(dest / "review.json", review)
                 print(case["id"], v["name"], n + 1, "errors", errors, flush=True)

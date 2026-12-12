@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .calibration import calibrate, stability
-from .judge import ROOT, Answer, load, material, references, save
+from .judge import ROOT, FullAnswer, load, material, references, save
 from .runner import evaluate, record_settings
 
 
@@ -208,7 +208,7 @@ def execute(argv=None):
     out.mkdir(parents=True)
     save(out / "manifest.json", {**spec, "source_root": str(root)})
     save(out / "profile.json", profile)
-    save(out / "schema.json", Answer.model_json_schema())
+    save(out / "schema.json", FullAnswer.model_json_schema())
     shutil.copyfile(ROOT / "rubric.md", out / "rubric.md")
     rows = []
 

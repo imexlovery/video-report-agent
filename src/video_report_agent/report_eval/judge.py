@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict
 from ..inspect_report import content_candidates
 from ..report_content import _read_video_description
 from .browser import figure_shots
+from .quality import LABELS, WEIGHTS, Passage, Rating, assess, sample_blocks
 
 ROOT = Path(__file__).parent
 CHECKS = {
@@ -142,6 +143,11 @@ class Answer(Strict):
     findings: list[Finding]
 
 
+class FullAnswer(Answer):
+    ratings: list[Rating]
+    passages: list[Passage]
+
+
 def request(data, source, case, ref):
     groups, reference = ref
     checks = CHECKS.copy()
@@ -183,6 +189,7 @@ def request(data, source, case, ref):
     return dict(
         mode=source["mode"],
         checks=checks,
+        style_sample=sample_blocks(data["blocks"]),
         actual=source["actual"],
         description=source["description"],
         notes=data["views"]["desktop"]["notes"],
@@ -268,7 +275,7 @@ def validate_answer(answer, req, groups):
             errors.append(k + " 缺项或结论冲突")
             rows.append(pending(k, errors[-1]))
             continue
-        seen = set()
+        seen = {}
         for f in items:
             try:
                 validate(f, req, groups)
@@ -276,22 +283,31 @@ def validate_answer(answer, req, groups):
                 errors.append(k + " " + str(exc))
                 rows.append(pending(k, errors[-1]))
                 continue
-            position = (f.block, f.quote, f.shot, f.status)
+            position = (f.block, compact(f.quote), f.shot, f.status)
+            if not f.quote:
+                position += (f.reason, tuple((s.id, s.quote) for s in f.source))
             if position not in seen:
+                seen[position] = len(rows)
                 rows.append(dict(**f.model_dump(), origin="judge"))
-            seen.add(position)
+            elif f.status == "fail":
+                index = seen[position]
+                if WEIGHTS[f.severity] > WEIGHTS[rows[index]["severity"]]:
+                    rows[index] = dict(**f.model_dump(), origin="judge")
     return rows, errors
 
 
 def grade(req, folder, assets, profile, groups):
     if not profile:
-        return [pending(k, "未启用 Judge") for k in req["checks"]], [], {}
+        return [pending(k, "未启用 Judge") for k in req["checks"]], [], {}, None
     executable = shutil.which("pi")
     if not executable:
         raise RuntimeError("需要 Pi 运行环境")
     sdk = Path(executable).resolve().parents[2] / "dist/index.js"
     prompt = (ROOT / "rubric.md").read_text() + "\n" + json.dumps(req, ensure_ascii=False)
-    schema = Answer.model_json_schema()
+    schema = FullAnswer.model_json_schema()
+    rating = schema["$defs"]["Rating"]["properties"]
+    rating["key"]["enum"] = list(LABELS)
+    rating["score"]["enum"] = list(range(-1, 7))
     fields = schema["$defs"]["Finding"]["properties"]
     fields["check"]["enum"] = list(req["checks"])
     fields["shot"]["enum"] = ["", *req["shots"]]
@@ -318,9 +334,14 @@ def grade(req, folder, assets, profile, groups):
         )
         if proc.returncode:
             raise RuntimeError("Judge 未完成，见 receipt.json")
-        rows, errors = validate_answer(load(folder / "answer.json"), req, groups)
+        answer = FullAnswer.model_validate(load(folder / "answer.json"))
+        rows, errors = validate_answer({"findings": answer.findings}, req, groups)
+        quality, invalid = assess(answer.ratings, req, rows, answer.passages, errors)
+        errors.extend(invalid)
+        if any(e.startswith("未知检查") for e in errors):
+            quality = None
         receipt["status"] = "invalid" if errors else "validated"
-        return rows, errors, receipt
+        return rows, errors, receipt, quality
     finally:
         receipt.update({**(load(path) if path.exists() else {}), **receipt})
         if receipt.get("status") not in ("validated", "invalid"):
