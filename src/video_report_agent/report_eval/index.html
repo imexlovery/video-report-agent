@@ -1,0 +1,775 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>报告评审 · Report Eval V2</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f5f6f7;
+      color: #202d36;
+      font:
+        14px/1.65 -apple-system,
+        BlinkMacSystemFont,
+        "PingFang SC",
+        sans-serif;
+      --line: #dde3e6;
+      --ink: #086358;
+      --muted: #5c6a79;
+    }
+    button,
+    input,
+    textarea,
+    select {
+      font: inherit;
+      color: inherit;
+    }
+    button,
+    select,
+    .button {
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: white;
+      padding: 6px 11px;
+      cursor: pointer;
+    }
+    button:hover,
+    select:hover,
+    .button:hover {
+      border-color: #629f99;
+      color: var(--ink);
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    button.active,
+    .primary {
+      color: white;
+      background: var(--ink);
+      border-color: var(--ink);
+    }
+    button.primary:hover {
+      color: white;
+      background: #064f47;
+    }
+    header,
+    .flex {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    header {
+      background: #fff;
+      min-height: 68px;
+      border-bottom: 1px solid var(--line);
+      padding: 12px 3vw;
+      gap: 26px;
+    }
+    .logo {
+      display: flex;
+      gap: 9px;
+      align-items: center;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.4px;
+    }
+    .logo svg {
+      background: var(--ink);
+      border-radius: 8px;
+      padding: 5px;
+    }
+    nav {
+      display: flex;
+      gap: 3px;
+    }
+    nav button {
+      border: 0;
+      font-weight: 600;
+      padding: 7px 14px;
+    }
+    nav button.active {
+      background: #e3f2ee;
+      color: var(--ink);
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 24px;
+      line-height: 1.4;
+      letter-spacing: -0.35px;
+      margin: 8px 0;
+    }
+    h2 {
+      font-size: 18px;
+    }
+    h3 {
+      font-size: 15px;
+    }
+    small,
+    .sub {
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .mono {
+      font:
+        12px/1.6 ui-monospace,
+        monospace;
+      letter-spacing: 0.3px;
+    }
+    .space {
+      margin-left: auto;
+    }
+    .pair {
+      grid-template-columns: 1fr 1fr !important;
+    }
+    .wrap {
+      max-width: 1620px;
+      padding: 26px 3vw;
+      margin: auto;
+      display: grid;
+      grid-template-columns: 230px minmax(0, 1fr);
+      gap: 28px;
+    }
+    aside {
+      max-height: calc(100vh - 50px);
+      overflow: auto;
+      position: sticky;
+      top: 18px;
+      align-self: start;
+    }
+    aside button {
+      display: block;
+      width: 100%;
+      border: 1px solid transparent;
+      background: transparent;
+      text-align: left;
+      padding: 10px 12px;
+      margin: 3px 0;
+    }
+    aside button.sel {
+      color: var(--ink);
+      background: white;
+      border-color: #afcdca;
+      box-shadow: 0 2px 5px #0a49360b;
+    }
+    .case {
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      overflow: hidden;
+      font-weight: 600;
+      max-width: 155px;
+    }
+    input[type="search"],
+    textarea {
+      border-radius: 7px;
+      border: 1px solid var(--line);
+      padding: 8px 11px;
+      width: 100%;
+      background: white;
+    }
+    input[type="search"] {
+      margin: 12px 0;
+    }
+    button:disabled {
+      opacity: 0.7;
+    }
+    main,
+    .panel,
+    article,
+    details {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .panel {
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 18px;
+      margin: 16px 0;
+    }
+    .metric {
+      display: flex;
+      gap: 28px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .metric b {
+      font-size: 20px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    .metric div {
+      display: grid;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1.1fr 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+    .stick {
+      position: sticky;
+      top: 10px;
+    }
+    .stick .paper {
+      max-height: 74vh;
+      overflow: auto;
+    }
+    .pill {
+      border-radius: 5px;
+      padding: 2px 7px;
+      background: #edf0f3;
+      color: #55626c;
+      font-size: 12px;
+      display: inline-block;
+      font-weight: 600;
+    }
+    .fail,
+    .misread,
+    .miss,
+    .invalid,
+    .false_positive,
+    .overclaim {
+      background: #faeae7;
+      color: #a5341e;
+    }
+    .pass,
+    .match {
+      color: #176b5d;
+      background: #e6f3ee;
+    }
+    .review,
+    .unresolved {
+      color: #8a5609;
+      background: #fcf1da;
+    }
+    article {
+      padding: 17px 0;
+      border-bottom: 1px solid var(--line);
+    }
+    article:last-child {
+      border: 0;
+    }
+    article p {
+      margin: 8px 0;
+      white-space: pre-line;
+    }
+    .quote {
+      background: #f5f7f8;
+      border-left: 3px solid #b8c5ca;
+      padding: 9px 13px;
+      margin: 9px 0;
+    }
+    .cite {
+      border-color: #72b1a4;
+      background: #f2f8f7;
+    }
+    summary {
+      cursor: pointer;
+      color: var(--ink);
+      padding: 6px 0;
+    }
+    summary:hover {
+      text-decoration: underline;
+    }
+    details {
+      margin: 7px 0;
+    }
+    pre {
+      white-space: pre-wrap;
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }
+    img {
+      display: block;
+      background: white;
+      width: 100%;
+      cursor: zoom-in;
+    }
+    a {
+      color: var(--ink);
+    }
+    .paper {
+      background: #f1f3f5;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      margin-top: 12px;
+    }
+    .mobile img {
+      max-width: 390px;
+      margin: auto;
+    }
+    dialog {
+      max-width: 96vw;
+      max-height: 94vh;
+      padding: 8px;
+      border: none;
+      border-radius: 12px;
+    }
+    dialog img {
+      width: auto;
+      max-width: 100%;
+      cursor: zoom-out;
+    }
+    dialog::backdrop {
+      background: #12212dba;
+    }
+    .list {
+      overflow: auto;
+    }
+    table {
+      border-collapse: collapse;
+      text-align: left;
+      width: 100%;
+      font-variant-numeric: tabular-nums;
+    }
+    th,
+    td {
+      padding: 10px 9px;
+      vertical-align: top;
+      border-bottom: 1px solid var(--line);
+    }
+    th {
+      font-size: 13px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    td button {
+      border: 0;
+      padding: 0;
+      color: var(--ink);
+      text-decoration: underline;
+    }
+    hr {
+      border: 0;
+      border-top: 1px solid var(--line);
+      margin: 14px 0;
+    }
+    .empty {
+      color: var(--muted);
+      padding: 24px 0;
+    }
+    #message {
+      color: #97560b;
+      font-size: 13px;
+    }
+    @media (max-width: 1120px) {
+      .wrap {
+        grid-template-columns: 195px minmax(0, 1fr);
+        gap: 15px;
+      }
+      .grid {
+        grid-template-columns: 1fr;
+      }
+      .stick {
+        position: static;
+      }
+      .pair {
+        grid-template-columns: 1fr 1fr;
+      }
+      .metric {
+        gap: 18px;
+      }
+    }
+    @media (max-width: 760px) {
+      .wrap {
+        display: block;
+        padding: 14px;
+      }
+      aside {
+        position: static;
+        max-height: none;
+      }
+      #cases {
+        display: flex;
+        overflow: auto;
+        margin-bottom: 15px;
+      }
+      aside button {
+        min-width: 176px;
+      }
+      header {
+        gap: 10px;
+        padding: 14px;
+      }
+      header .space {
+        margin: 0;
+      }
+      nav {
+        order: 3;
+        width: 100%;
+      }
+      .grid {
+        display: block;
+      }
+      .panel {
+        padding: 13px;
+      }
+      h1 {
+        font-size: 21px;
+      }
+      header button,
+      .button,
+      select {
+        font-size: 13px;
+      }
+      .metric b {
+        font-size: 17px;
+      }
+    }
+  </style>
+  <header>
+    <div class="logo">
+      <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2">
+        <path d="M4 3h16v18H4zM8 8h8M8 12h4M8 16h5" /></svg
+      >Report Eval <span class="pill">V2</span>
+    </div>
+    <nav>
+      <button onclick="tab(0)">报告评审</button><button onclick="tab(1)">同源对照</button
+      ><button onclick="tab(2)">校准</button>
+    </nav>
+    <div class="flex space">
+      <span id="message"></span><button onclick="document.querySelector('#upload').click()">导入批注</button>
+      <input hidden id="upload" type="file" accept=".json" /><button class="primary" onclick="download()">
+        导出人工验收
+      </button>
+    </div>
+  </header>
+  <div class="wrap">
+    <aside>
+      <div class="flex"><b>评测样本</b><small id="count" class="space"></small></div>
+      <input
+        type="search"
+        id="search"
+        placeholder="搜索标题或方案"
+        aria-label="搜索标题或方案"
+        oninput="sidebar()"
+      />
+      <div id="cases"></div>
+    </aside>
+    <main id="content"></main>
+  </div>
+  <dialog id="zoom" onclick="this.close()"><img alt="原始截图，点击关闭" /></dialog>
+  <!-- prettier-ignore -->
+  <script id="payload" type="application/json">/*RESULTS*/</script>
+  <script>
+    const data = JSON.parse(document.getElementById("payload").textContent);
+    const rows = data.rows,
+      $ = (x) => document.getElementById(x),
+      esc = (x) =>
+        String(x ?? "").replace(
+          /[&<>"']/g,
+          (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[m],
+        );
+    const dim = {
+      fidelity: "事实忠实",
+      coverage: "核心覆盖",
+      depth: "解释深度",
+      readability: "可读性",
+      style: "AI 味",
+      narration: "旁观转述",
+      relation: "图文关联",
+      diagram: "图示语义",
+      visual: "视觉质量",
+      binding: "来源绑定",
+      video: "视频基准",
+    };
+    const names = {
+      pass: "通过",
+      fail: "问题",
+      review: "待核",
+      clear: "未报此处",
+      missing: "缺项",
+      ambiguous: "位置含糊",
+      critical: "严重",
+      major: "重要",
+      minor: "局部",
+      match: "一致",
+      miss: "漏报",
+      misread: "读数不符",
+      invalid: "无效",
+      false_positive: "误报",
+      overclaim: "过度断言",
+      unresolved: "未决",
+      present: "输入已包含",
+      missingInput: "输入缺失或有误",
+      uncertain: "输入有歧义",
+      unknown: "输入未核实",
+    };
+    const scope = { focus: "定向评审", browser: "仅浏览器", full: "全文评审" },
+      groups = { browser: "浏览器", judge: "全文 Judge", focus: "定向 Judge", literal: "固定表达" };
+    const tag = (s, t) => `<span class="pill ${esc(s)}">${esc(t ?? names[s] ?? s)}</span>`,
+      n = (v) => (v == null ? "—" : v.toLocaleString("zh-CN")),
+      sec = (v) => (v == null ? "—" : n(Math.round(v * 10) / 10) + " s");
+    let idx = 0,
+      round = 0,
+      mode = 0,
+      filter = "issues",
+      which = "",
+      device = "desktop",
+      pages = {},
+      right = -1,
+      blind = true,
+      notes = Object.create(null);
+    const auditId = JSON.stringify([
+      data.profile,
+      ...rows.map((r) => [
+        r.case,
+        r.variant,
+        r.repeat,
+        r.title,
+        r.render_seconds,
+        r.reviews.map((v) => v.receipt.seconds),
+      ]),
+    ]);
+    const review = (r) => r.reviews[round] || r.reviews[0] || { checks: [], receipt: {}, errors: [] };
+    const findings = (r) => [...r.rules, ...review(r).checks],
+      problem = (r) => findings(r).filter((f) => f.status === "fail").length;
+    const peers = () =>
+      rows
+        .map((r, i) => i)
+        .filter((i) => rows[i].case === rows[idx].case && rows[i].repeat === rows[idx].repeat);
+    function sidebar() {
+      $("search").hidden = mode === 1 && blind;
+      const q = $("search").value.toLowerCase();
+      $("count").textContent = new Set(rows.map((r) => r.case)).size + " 组 · " + rows.length + " 份";
+      $("cases").innerHTML =
+        mode === 1 && blind
+          ? '<p class="sub">盲看已隐藏方案和用量。关闭盲看可切换样本。</p>'
+          : rows
+              .map((r, i) => {
+                const errors = r.errors.length || review(r).errors.length;
+                if (![r.title, r.case, r.variant].join(" ").toLowerCase().includes(q)) return "";
+                return `<button class="${idx === i ? "sel" : ""}" onclick="pick(${i})"><div class="flex"><span class="case">${esc(r.case)}</span><span class="space">${errors ? tag("fail", "错误") : problem(r) ? tag("fail", problem(r)) : ""}</span></div>
+ <small>${esc(r.variant)} · ${scope[r.scope] || "未完成"}${r.repeat > 1 ? " #" + r.repeat : ""}</small></button>`;
+              })
+              .join("") || "没有匹配的样本";
+    }
+    function pick(i, k = 0) {
+      idx = i;
+      round = k;
+      which = "";
+      filter = "issues";
+      right = -1;
+      pages = {};
+      device = "desktop";
+      if (mode === 2) mode = 0;
+      draw();
+      window.scrollTo(0, 0);
+    }
+    function tab(t) {
+      mode = t;
+      draw();
+    }
+    function details(r) {
+      const a = review(r),
+        g = r.generation;
+      return `<div class="metric">
+ <div><small>生成耗时</small><b>${sec(g.generation_seconds)}</b></div><div><small>生成用量 · tokens</small><b>${n(g.usage?.tokens ?? g.usage?.totalTokens)}</b></div>
+ <div><small>评审耗时</small><b>${sec(a.receipt.seconds)}</b></div><div><small>本轮评审 · tokens</small><b>${n(a.receipt.usage?.totalTokens)}</b></div>
+ <div><small>浏览器</small><b>${sec(r.render_seconds)}</b></div></div>
+ <details><summary>设置与用量明细</summary><pre>${esc(JSON.stringify({ 生成设置: r.settings, 生成: g, 评审: a.receipt }, null, 2))}</pre></details>`;
+    }
+    function screenshot(i) {
+      const r = rows[i],
+        shots = (r.shots || []).filter((s) => s.view === device),
+        m = Math.min(pages[i] || 0, shots.length - 1);
+      if (!shots.length) return '<p class="empty">没有可用截图</p>';
+      const url = esc(r.folder + "/" + shots[m].file);
+      return `<div class="flex"><select aria-label="截图视口" onchange="device=this.value;pages={};draw()"><option value="desktop">桌面 920</option><option value="mobile" ${device === "mobile" ? "selected" : ""}>手机 390</option></select>
+ <button class="space" ${m ? "" : "disabled"} onclick="pages[${i}]=${m - 1};draw()">上一张</button><small>${m + 1} / ${shots.length}</small><button ${m + 1 === shots.length ? "disabled" : ""} onclick="pages[${i}]=${m + 1};draw()">下一张</button></div>
+ <div class="paper ${device}"><img tabindex="0" onclick="zoomIn(this)" onkeydown="if(event.key==='Enter')zoomIn(this)" src="${url}" alt="查看原始截图"></div>`;
+    }
+    function zoomIn(img) {
+      $("zoom").querySelector("img").src = img.src;
+      $("zoom").showModal();
+    }
+    function locate(j) {
+      const r = rows[idx],
+        f = findings(r)[j],
+        y = r.blocks?.[f.block]?.y;
+      const shot =
+        r.shots.find((s) => s.file === f.shot) ||
+        r.shots.find((s) => s.view === "desktop" && s.y <= y && y < s.y + s.height);
+      if (!shot) return;
+      if(device!==shot.view) pages={};
+      device = shot.view;
+      pages[idx] = r.shots.filter((s) => s.view === device).indexOf(shot);
+      $("preview").innerHTML = screenshot(idx);
+      $("preview").scrollIntoView({ block: "nearest" });
+    }
+    function change(key, val) {
+      notes[key] = val;
+      $("message").textContent = "有未导出批注";
+    }
+    function annotate(key, opts) {
+      return `<select aria-label="人工判断" onchange="change('${key}',this.value)">${opts.map((x) => `<option ${notes[key] === x ? "selected" : ""}>${x}</option>`).join("")}</select>`;
+    }
+    function card(f, j, r) {
+      const b = r.blocks?.[f.block],
+        loc = b?.subsection || b?.section || f.block,
+        k = f.check.split(".")[0];
+      return `<article><div class="flex">${tag(f.status, f.status === "fail" ? names[f.severity] : names[f.status])}<b>${dim[k] || esc(k)}</b>
+ <small>${groups[f.origin]}</small><span class="space">${f.shot || b ? `<button onclick="locate(${j})">定位截图</button>` : ""}</span></div>
+ <p>${esc(f.reason)}</p>${loc ? `<small>${esc(loc)} · ${esc(f.block)}</small>` : ""}
+ ${f.quote ? `<div class="quote">${esc(f.quote)}</div>` : ""}
+ ${k === "video" ? tag("", names[f.input_status === "missing" ? "missingInput" : f.input_status] || "输入未核实") : ""}
+ ${f.source?.length ? `<details ${f.status === "fail" ? "open" : ""}><summary>查看来源 · ${f.source.length} 处</summary>${f.source.map((c) => `<div class="quote cite"><div class="mono">${esc(c.id)} ${esc(r.times?.[c.id])}</div>${esc(c.quote)}</div>`).join("")}</details>` : ""}
+ <div class="flex"><small class="mono">${esc(f.check)}</small><span class="space">${annotate(idx + "-" + round + "-" + j, ["未复核", "认可判断", "误报", "漏报", "依据不足"])}</span></div></article>`;
+    }
+    function report(r) {
+      const a = review(r),
+        fs = findings(r),
+        errors = [...r.errors, ...a.errors],
+        k = idx + "-" + round;
+      const filtered = fs
+        .map((f, j) => [f, j])
+        .filter(
+          ([f]) =>
+            (!which || f.check.split(".")[0] === which) &&
+            (filter === "all" || (filter === "issues" && f.status !== "pass") || filter === f.status),
+        );
+      const rank = { critical: 0, major: 1, minor: 2 };
+      filtered.sort(
+        ([a], [b]) =>
+          (rank[a.severity] ?? (a.status === "review" ? 3 : 4)) -
+          (rank[b.severity] ?? (b.status === "review" ? 3 : 4)),
+      );
+      const passed = fs.filter((f) => f.status === "pass").length,
+        failed = problem(r),
+        pending = fs.length - failed - passed;
+      const ts = Object.entries(dim)
+        .map(([key, label]) => {
+          const items = fs.filter((f) => f.check.split(".")[0] === key);
+          const state = ["fail", "review", "pass"].find((x) => items.some((f) => f.status === x));
+          const partial = state === "pass" && items.every((x) => x.origin === "browser") && key !== "binding";
+          const mark = partial
+            ? tag("", "仅规则")
+            : items.length
+              ? tag(state)
+              : tag("", r.na?.some((x) => x.split(".")[0] === key) ? "不适用" : "未评");
+          return `<button ${items.length ? "" : "disabled"} class="${which === key ? "active" : ""}" onclick="which=which==='${key}'?'':'${key}';filter='all';draw()">${label} ${mark}</button>`;
+        })
+        .join("");
+      return `<div class="flex"><span class="mono">${esc(r.case)} / ${esc(r.variant)} · #${r.repeat}</span>${tag("", scope[r.scope] || "未完成")}
+ <span class="space"></span>${r.reviews.map((x, i) => `<button class="${round === i ? "active" : ""}" onclick="round=${i};draw()">评审 ${i + 1}</button>`).join("")}</div>
+ <h1>${esc(r.title || r.case)}</h1><div class="sub">${esc(r.mode)} · ${r.axis === "fixed" ? "固定输入" : "共同视频基准"} · ${esc(data.profile.model || "本地规则")} ${!r.has_input ? " · 无文字输入，忠实度未评" : ""}</div>
+ ${errors.map((e) => `<div class="quote fail">${esc(e)}</div>`).join("")}
+ <section class="panel">${details(r)}<hr><div class="flex">${ts}</div><p class="sub" style="margin-top:10px">${r.scope === "focus" ? "定向判断仅覆盖指定位置。规则只检查可测项目，视觉体验仍需看图。" : r.scope === "browser" ? "仅完成程序检查，语义与视觉体验待核对。" : "分项按已返回检查中最严重的状态显示。"} 缺失用量以 — 表示。</p></section>
+ <div class="grid"><section>
+ <div class="panel" style="margin-top:0"><div class="flex"><h2>${which ? dim[which] : "检查记录"}</h2>${tag("fail", failed + " 问题") + tag("review", pending + " 待核") + tag("pass", passed + " 通过")}
+ <select class="space" aria-label="筛选检查" onchange="filter=this.value;draw()">${Object.entries({
+   issues: "问题与待核",
+   fail: "仅问题",
+   pass: "仅通过",
+   all: "所有记录",
+ })
+   .map(([v, l]) => `<option value="${v}" ${filter === v ? "selected" : ""}>${l}</option>`)
+   .join("")}</select></div>
+ ${filtered.map(([f, j]) => card(f, j, r)).join("") || '<p class="empty">当前筛选内没有记录。</p>'}
+ <button onclick="which='';filter='all';draw()">展开全部分项</button></div>
+ <section class="panel"><div class="flex"><h3>人工验收</h3>${annotate("decision-" + k, ["尚未验收", "接受", "退回", "需要回查"])}</div>
+ <textarea rows="3" style="margin-top:10px" placeholder="补充漏报位置、原句和依据" oninput="change('note-${k}',this.value)">${esc(notes["note-" + k])}</textarea><small>请在关闭前导出批注。机器判断将保留。</small></section>
+ <details class="panel"><summary>视频检查点 · ${r.checkpoints.length}</summary>${r.checkpoints.map((t) => `<p>${esc(t.criterion)}</p><small>${esc(t.human_status)}</small>${t.evidence.map((e) => `<div class="quote cite">${esc(e.unit_id)} ${esc(e.time)}<br>${esc(e.quote)}</div>`).join("")}`).join("")}</details>
+ <details class="panel"><summary>文风候选 · ${Object.keys(r.candidates || {}).length} 个位置</summary>${Object.keys(
+   r.candidates || {},
+ )
+   .map((b) => `<p class="quote">${esc(b)} · ${esc(r.blocks[b].text)}</p>`)
+   .join("")}</details>
+ </section><section id="preview" class="panel stick" style="margin-top:0">${screenshot(idx)}</section></div>`;
+    }
+    function compare(r) {
+      const ids = peers().filter((i) => i !== idx);
+      if (!ids.includes(right)) right = ids[0];
+      const top = `<div class="flex"><h2>同源对照</h2><button class="space" onclick="blind=!blind;draw()">${blind ? "显示方案与用量" : "盲看"}</button></div>`;
+      if (!ids.length)
+        return top + '<p class="empty">该样本没有同轮次的其他方案。请在报告评审中选择有对照的样本。</p>';
+      const panel = (
+        i,
+        label,
+      ) => `<section class="panel"><h2>${blind ? label : esc(rows[i].variant)}</h2><h3>${esc(rows[i].title)}</h3>
+ ${
+   blind
+     ? ""
+     : details(rows[i]) +
+       "<hr>" +
+       findings(rows[i])
+         .filter((f) => f.status === "fail")
+         .map((f) => `<p class="quote">${esc(f.reason)}</p>`)
+         .join("")
+ }
+ ${screenshot(i)}</section>`;
+      return (
+        top +
+        `<p class="sub">${r.axis === "fixed" ? "转写与模式相同，可能有多项设置差异。" : "共用同一视频参考，实际输入可不同。"} 两侧可独立翻页。</p>
+ ${!blind ? `<select aria-label="选择对照方案" onchange="right=Number(this.value);draw()">${ids.map((i) => `<option value="${i}" ${right === i ? "selected" : ""}>${esc(rows[i].variant)}</option>`).join("")}</select>` : ""}
+ ${annotate("pair-" + idx + "-" + right, ["未选择", "偏好左侧", "偏好右侧", "相当", "无法判断"])}
+ <div class="grid pair">${panel(idx, "样本 A") + panel(right, "样本 B")}</div>`
+      );
+    }
+    function calibration() {
+      const { counts, items } = data.calibration,
+        st = data.stability;
+      return `<h1>校准与稳定性</h1><p class="sub">每个标注位置逐轮核对。重复一致不保证判断正确。点击样本回到证据。</p>
+ <section class="panel metric">${Object.entries({
+   match: "一致",
+   false_positive: "误报",
+   miss: "漏报",
+   unresolved: "未决",
+   misread: "读数不符",
+   invalid: "缺失或歧义",
+   overclaim: "过度断言",
+ })
+   .map(([k, v]) => `<div><small>${v}</small><b>${counts[k] || 0}</b></div>`)
+   .join("")}
+ <div><small>重复检查一致</small><b>${st.total ? st.same + " / " + st.total : "—"}</b></div></section>
+ ${st.differences.length ? `<details class="panel"><summary>不一致项 · ${st.differences.length}</summary><pre>${esc(JSON.stringify(st.differences, null, 2))}</pre></details>` : ""}
+ <section class="panel list"><table><thead><tr><th>样本 / 评审轮</th><th>依据与位置</th><th>预期</th><th>实际</th><th>核对</th></tr></thead><tbody>${items
+   .map((t) => {
+     const i = rows.findIndex(
+       (r) => r.case === t.case && r.variant === t.variant && r.repeat === (t.repeat || 1),
+     );
+     return `<tr><td><button ${i < 0 ? "disabled" : ""} onclick="pick(${i},${t.round - 1});which='';filter='all';draw()">${esc(t.case)} / ${esc(t.variant)} · ${t.round}</button></td><td>${esc(t.label || t.check)}<br><small>${esc(t.anchor)}</small></td><td>${tag(t.want)}</td><td>${tag(t.actual)}</td><td>${tag(t.category)}</td></tr>`;
+   })
+   .join("")}</tbody></table>${items.length ? "" : '<p class="empty">本次未加载预设判断。</p>'}</section>`;
+    }
+    function draw() {
+      document.querySelectorAll("nav button").forEach((b, i) => b.classList.toggle("active", mode === i));
+      sidebar();
+      $("content").innerHTML = [report, compare, calibration][mode](rows[idx]);
+    }
+    function download() {
+      const blob = new Blob([JSON.stringify({ version: 2, auditId, notes }, null, 2)], {
+        type: "application/json",
+      });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "human-review.json";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      $("message").textContent = "已导出";
+    }
+    $("upload").onchange = async (e) => {
+      try {
+        const saved = JSON.parse(await e.target.files[0].text());
+        if (saved.auditId !== auditId || !saved.notes) throw Error();
+        notes = Object.assign(Object.create(null), saved.notes);
+        draw();
+        $("message").textContent = "已导入";
+      } catch {
+        $("message").textContent = "批注文件与本批次不符";
+      }
+      e.target.value = "";
+    };
+    draw();
+  </script>
+</html>

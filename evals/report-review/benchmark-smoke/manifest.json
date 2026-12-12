@@ -1,0 +1,7 @@
+{
+  "description": "Synthetic known-positive and seeded-error calibration. Not real video quality evidence.",
+  "cases": [
+    {"id": "positive", "run": "positive", "variant": "synthetic", "repeat": 1},
+    {"id": "faulty", "run": "faulty", "variant": "synthetic", "repeat": 1}
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "cases": [{
+    "id": "fan",
+    "axis": "video",
+    "video_id": "fictional-fan-test",
+    "reference": "reference.md",
+    "checkpoints": [{
+      "id": "order",
+      "criterion": "测试开始时，测温和启动计时器的顺序",
+      "evidence": [{"unit_id": "unit-1", "time": "0–5s", "quote": "先记录温度，再启动计时器"}],
+      "human_status": "合成校准"
+    }],
+    "variants": [
+      {"name": "A", "run": "transcript", "settings": {"preprocessing":"asr"}},
+      {"name": "B", "run": "native", "native": true, "settings": {"preprocessing":"native"}}
+    ]
+  }]
+}

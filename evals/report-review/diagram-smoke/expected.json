@@ -1,0 +1,6 @@
+[
+  {"case":"route","variant":"A","check":"diagram.g1","want":"pass"},
+  {"case":"route","variant":"A","check":"relation.g1","want":"pass"},
+  {"case":"route","variant":"B","check":"diagram.g1","want":"fail"},
+  {"case":"route","variant":"B","check":"relation.g1","want":"fail"}
+]

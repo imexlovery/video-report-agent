@@ -20,6 +20,7 @@ dependencies = [
 
 [project.scripts]
 video-report = "video_report_agent.cli:main"
+report-eval = "video_report_agent.report_eval.__main__:main"
 
 [project.optional-dependencies]
 enhancement = [

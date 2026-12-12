@@ -1,0 +1,14 @@
+[
+  {"case":"positive","variant":"synthetic","check":"fidelity.numbers","want":"pass"},
+  {"case":"positive","variant":"synthetic","check":"fidelity.logic","want":"pass"},
+  {"case":"positive","variant":"synthetic","check":"fidelity.voice","want":"pass"},
+  {"case":"positive","variant":"synthetic","check":"visual.mobile","want":"pass"},
+  {"case":"positive","variant":"synthetic","check":"style.ai","want":"pass"},
+  {"case":"positive","variant":"synthetic","check":"narration.voice","want":"pass"},
+  {"case":"faulty","variant":"synthetic","check":"fidelity.numbers","anchor":"100 摄氏度","want":"fail"},
+  {"case":"faulty","variant":"synthetic","check":"fidelity.logic","anchor":"先加热","want":"fail"},
+  {"case":"faulty","variant":"synthetic","check":"fidelity.voice","anchor":"所有人都觉得","want":"fail"},
+  {"case":"faulty","variant":"synthetic","check":"visual.mobile","want":"fail"},
+  {"case":"faulty","variant":"synthetic","check":"style.ai","anchor":"本文将逐段拆解","want":"fail"},
+  {"case":"faulty","variant":"synthetic","check":"narration.voice","anchor":"视频作者指出","want":"fail"}
+]
