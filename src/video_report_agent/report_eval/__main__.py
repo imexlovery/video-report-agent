@@ -210,6 +210,7 @@ def execute(argv=None):
     save(out / "profile.json", profile)
     save(out / "schema.json", FullAnswer.model_json_schema())
     shutil.copyfile(ROOT / "rubric.md", out / "rubric.md")
+    shutil.copyfile(ROOT / "reader.md", out / "reader.md")
     rows = []
 
     def run(c):

@@ -7,19 +7,31 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, StrictInt
 
 AXES = {
-    "fidelity": ("事实忠实", ["fidelity"]),
-    "coverage": ("核心覆盖", ["coverage"]),
-    "depth": ("解释深度", ["depth"]),
-    "readability": ("阅读连贯", ["readability"]),
+    "fidelity": ("事实忠实", ["fidelity", "logic", "attribution"]),
+    "coverage": ("核心覆盖", ["coverage", "conditions", "basis"]),
+    "depth": ("解释深度", ["depth", "mechanism", "application"]),
+    "readability": ("内容可读性", ["readability"]),
     "style": ("文风自然", ["concrete", "wording", "voice", "rhythm"]),
-    "visual": ("视觉呈现", ["visual"]),
+    "visual": ("视觉呈现", ["visual", "desktop", "mobile"]),
 }
 LABELS = {
-    **{key: name for key, (name, _) in AXES.items() if key != "style"},
+    "fidelity": "事实与数量",
+    "logic": "关系与顺序",
+    "attribution": "归属与判断强度",
+    "coverage": "核心答案",
+    "conditions": "条件与例外",
+    "basis": "关键依据",
+    "depth": "为什么成立",
+    "mechanism": "推导与过程",
+    "application": "实例与迁移",
+    "readability": "上下文衔接",
     "concrete": "具体与直接",
     "wording": "搭配与句法",
     "voice": "视角与归属",
     "rhythm": "节奏与精练",
+    "visual": "层级与定位",
+    "desktop": "桌面阅读",
+    "mobile": "手机阅读",
 }
 WEIGHTS = {"minor": 1, "major": 3, "critical": 6}
 GROUP = {"narration": "style", "video": "coverage"}
@@ -72,7 +84,7 @@ def assess(ratings, req, checks, passages, evidence_errors=()):
         if not -1 <= item.score <= 6 or not item.reason.strip():
             errors.append(f"分数或理由无效 {key}")
         if any(
-            b not in req["blocks"] or (key != "visual" and not b.startswith("b"))
+            b not in req["blocks"] or (key not in AXES["visual"][1] and not b.startswith("b"))
             for b in item.blocks
         ):
             errors.append(f"评分引用不存在 {key}")
@@ -139,7 +151,7 @@ def assess(ratings, req, checks, passages, evidence_errors=()):
         judged = len({f["check"] for _, f in records if f["status"] != "review"})
         ceiling = None
         if judged:
-            ceiling = 0 if counts["critical"] else max(0, 6 - loss / judged)
+            ceiling = 0 if counts["critical"] else max(1, 6 - loss / judged)
         edit_score = None
         extra = {}
         if key == "style":
@@ -163,4 +175,43 @@ def assess(ratings, req, checks, passages, evidence_errors=()):
             ceiling=ceiling,
             score=min(raw, ceiling, 6 if edit_score is None else edit_score) if available else None,
         )
-    return {"version": 1, "axes": axes, "errors": errors.copy()}, errors
+    return {"version": 2, "axes": axes, "errors": errors.copy()}, errors
+
+
+class Reading(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    block: str
+    burden: Literal["direct", "reread", "infer", "blocked"]
+    retelling: str
+    reason: str
+
+
+class ReaderAnswer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    readings: list[Reading]
+
+
+READ_SCALE = {"direct": 6, "reread": 4, "infer": 2, "blocked": 0}
+
+
+def apply_readings(quality, sample, readings):
+    """Reading effort is assessed without the transcript or the full judge's answer."""
+    axis = quality["axes"]["readability"]
+    axis["score"] = None
+    if not sample:
+        return
+    if sorted(r.block for r in readings) != sorted(sample) or any(
+        not r.retelling.strip() or not r.reason.strip() for r in readings
+    ):
+        raise ValueError("初读抽查有遗漏、重复、越界或缺少复述依据")
+    effort = mean(READ_SCALE[r.burden] for r in readings)
+    axis.update(readings=[r.model_dump() for r in readings], reader_score=effort)
+    if axis["raw"] is not None and not axis["invalid"]:
+        # The full judge's flow findings apply only to the flow component.
+        # A critical error still overrides the whole axis.
+        flow = axis["items"][0]["score"]
+        axis["raw"] = (flow + 2 * effort) / 3
+        axis["flow_ceiling"] = axis["ceiling"]
+        axis["score"] = (
+            0 if axis["counts"]["critical"] else (min(flow, axis["flow_ceiling"]) + 2 * effort) / 3
+        )

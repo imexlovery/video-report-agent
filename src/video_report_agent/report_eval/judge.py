@@ -13,7 +13,16 @@ from pydantic import BaseModel, ConfigDict
 from ..inspect_report import content_candidates
 from ..report_content import _read_video_description
 from .browser import figure_shots
-from .quality import LABELS, WEIGHTS, Passage, Rating, assess, sample_blocks
+from .quality import (
+    LABELS,
+    WEIGHTS,
+    Passage,
+    Rating,
+    ReaderAnswer,
+    apply_readings,
+    assess,
+    sample_blocks,
+)
 
 ROOT = Path(__file__).parent
 CHECKS = {
@@ -221,7 +230,13 @@ def validate(f, req, groups):
         raise ValueError("理由或严重性不符")
     if f.shot and f.shot not in req["shots"]:
         raise ValueError("截图不存在")
-    if f.block or f.quote:
+    # An omitted point has no verbatim report text. An optional locator
+    # identifies the paragraph where it should have appeared.
+    omission = f.status == "fail" and k.startswith(("coverage.", "video.")) and not f.quote
+    if omission:
+        if f.block and (f.block not in req["blocks"] or not f.block.startswith("b")):
+            raise ValueError("遗漏位置不存在")
+    elif f.block or f.quote:
         if not check_quote(f.quote, req["blocks"].get(f.block, {}).get("text", "")):
             raise ValueError("报告引文或位置不匹配")
     for c in f.source:
@@ -314,32 +329,27 @@ def grade(req, folder, assets, profile, groups):
     # Large reports can exceed the provider's schema enum limit.
     if len(req["blocks"]) + len(req["shots"]) + len(req["checks"]) < 800:
         fields["block"]["enum"] = ["", *req["blocks"]]
-    payload = dict(
-        config=profile,
-        artifacts=str(folder),
-        prompt=prompt,
-        schema=schema,
-        images=[str(assets / s) for s in req["shots"]],
-    )
     start = time.monotonic()
     path = folder / "receipt.json"
     receipt = {}
     try:
-        proc = subprocess.run(
-            ["node", str(ROOT / "judge.mjs"), str(sdk)],
-            text=True,
-            capture_output=True,
-            input=json.dumps(payload),
-            timeout=900,
-        )
-        if proc.returncode:
-            raise RuntimeError("Judge 未完成，见 receipt.json")
+        invoke(sdk, folder, profile, prompt, schema, [assets / s for s in req["shots"]])
         answer = FullAnswer.model_validate(load(folder / "answer.json"))
         rows, errors = validate_answer({"findings": answer.findings}, req, groups)
         quality, invalid = assess(answer.ratings, req, rows, answer.passages, errors)
         errors.extend(invalid)
         if any(e.startswith("未知检查") for e in errors):
             quality = None
+        if quality and "readability.flow" in req["checks"]:
+            try:
+                error = check_reading(req, folder, profile, sdk, quality, receipt)
+            except (OSError, ValueError):
+                # A failed reader artifact cannot erase the completed source audit.
+                quality["axes"]["readability"].update(score=None, invalid=True)
+                error = "独立初读文件读写失败"
+            if error:
+                quality["errors"].append(error)
+                errors.append(error)
         receipt["status"] = "invalid" if errors else "validated"
         return rows, errors, receipt, quality
     finally:
@@ -348,3 +358,53 @@ def grade(req, folder, assets, profile, groups):
             receipt["status"] = "error"
         receipt["seconds"] = round(time.monotonic() - start, 2)
         save(path, receipt)
+
+
+def invoke(sdk, folder, profile, prompt, schema, images):
+    payload = dict(
+        config=profile,
+        artifacts=str(folder),
+        prompt=prompt,
+        schema=schema,
+        images=[str(path) for path in images],
+    )
+    proc = subprocess.run(
+        ["node", str(ROOT / "judge.mjs"), str(sdk)],
+        text=True,
+        capture_output=True,
+        input=json.dumps(payload),
+        timeout=900,
+    )
+    if proc.returncode:
+        raise RuntimeError("Judge 未完成，见 receipt.json")
+
+
+def check_reading(req, folder, profile, sdk, quality, receipt):
+    sample = req["style_sample"]
+    axis = quality["axes"]["readability"]
+    axis["score"] = None
+    if not sample or axis["invalid"]:
+        return None
+    dest = folder / "reader"
+    dest.mkdir()
+    body = {k: b["text"] for k, b in req["blocks"].items() if k.startswith("b")}
+    material = dict(body=body, sample=sample)
+    save(dest / "request.json", material)
+    prompt = (ROOT / "reader.md").read_text() + "\n" + json.dumps(material, ensure_ascii=False)
+    started = time.monotonic()
+    meta = {}
+    try:
+        invoke(sdk, dest, profile, prompt, ReaderAnswer.model_json_schema(), [])
+        readings = ReaderAnswer.model_validate(load(dest / "answer.json")).readings
+        apply_readings(quality, sample, readings)
+        meta["status"] = "validated"
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as e:
+        axis["invalid"] = True
+        meta["status"] = "error"
+        return f"初读复述未通过核验（{type(e).__name__}），见 reader 目录"
+    finally:
+        path = dest / "receipt.json"
+        meta = {**(load(path) if path.exists() else {}), **meta}
+        meta["seconds"] = round(time.monotonic() - started, 2)
+        save(path, meta)
+        receipt["reader"] = meta
