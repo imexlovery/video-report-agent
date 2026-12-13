@@ -47,8 +47,12 @@ MEASURE = r"""blocks => {
     const el=document.querySelector(block.selector);
     block.y=Math.round(rect(el).top);
     block.frames=el.closest('[data-source-frames]')?.getAttribute('data-source-frames')||'';
+    block.source_evidence=el.closest('[data-source-evidence]')?.dataset.sourceEvidence||'';
   }
-  return {blocks, issues, width:document.documentElement.clientWidth,
+  const evidence_refs = [...document.querySelectorAll('[data-source-evidence]')].map(el=>({
+    ids:el.dataset.sourceEvidence, text:el.textContent.trim().slice(0,160)
+  }));
+  return {blocks, issues, evidence_refs, width:document.documentElement.clientWidth,
     scroll:document.documentElement.scrollWidth, height:document.documentElement.scrollHeight,
     scale:visualViewport.scale,client:document.documentElement.clientHeight,
     brief:[...document.querySelectorAll('.brief-section')].map(
@@ -237,8 +241,8 @@ def inspect(data, units, mode):
             "fail" if desktop["brief"] > 2400 else "pass",
             f"速览正文 {desktop['brief']} 字，上限 2400",
         )
-    for attr, prefix in (("refs", "unit-"), ("frame_refs", "frame-")):
-        refs = desktop[attr]
+    for attr, prefix in (("refs", "unit-"), ("frame_refs", "frame-"), ("evidence_refs", "av-")):
+        refs = desktop.get(attr)
         if not refs:
             continue
         if not any(u.startswith(prefix) for u in units):

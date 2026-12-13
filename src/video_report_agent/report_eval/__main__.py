@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .calibration import calibrate, stability
 from .judge import ROOT, FullAnswer, load, material, references, save
+from .reliability import mark_pairs, reliability
 from .runner import evaluate, record_settings
 
 
@@ -130,7 +131,9 @@ def export(out, expected=None):
         if expected.resolve() != path:
             save(path, labels)
     labels = load(path) if path.exists() else []
+    mark_pairs(rows)
     report = dict(
+        reliability=reliability(rows),
         version=2,
         profile=load(out / "profile.json"),
         rows=rows,
@@ -157,7 +160,14 @@ def export(out, expected=None):
 
 
 def execute(argv=None):
-    p = argparse.ArgumentParser(description=__doc__)
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["summarize"]:
+        from .benchmark import summarize
+
+        return summarize(argv[1:])
+    p = argparse.ArgumentParser(
+        description=__doc__, epilog="离线实验汇总见 report-eval summarize -h"
+    )
     src = p.add_mutually_exclusive_group(required=True)
     src.add_argument("--run", type=Path, help="目录或 HTML 文件")
     src.add_argument("--manifest", type=Path)

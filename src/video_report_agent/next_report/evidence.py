@@ -1,0 +1,102 @@
+"""Time-aligned source records. Observations supplement, never patch, the transcript."""
+
+import re
+from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+
+UNIT = re.compile(r"\[(unit-\d+) \| (\d+(?:\.\d{1,3})?)–(\d+(?:\.\d{1,3})?)s\] (.+)")
+LINE = Annotated[str, Field(min_length=1, pattern=r"^[^\r\n]+$")]
+CHANNELS = {"audio": "听到", "screen": "画面", "subtitle": "字幕"}
+
+
+class Observation(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    id: str = Field(pattern=r"^av-[a-zA-Z0-9_-]+$")
+    unit_id: str = Field(pattern=r"^unit-\d+$")
+    quote: LINE
+    start_ms: int = Field(ge=0)
+    end_ms: int = Field(gt=0)
+    channel: Literal["audio", "screen", "subtitle"]
+    status: Literal["observed", "uncertain"]
+    text: LINE
+    conflicts_with: str | None = None
+
+
+def _ms(seconds: str) -> int:
+    whole, _, fraction = seconds.partition(".")
+    return int(whole) * 1000 + int(fraction.ljust(3, "0"))
+
+
+class Evidence:
+    def __init__(self, transcript: str, observations: str = "[]"):
+        self.header = []
+        self.units = {}
+        self.observations = {}
+        self.by_unit = {}
+        self.transcript = transcript
+        for index, line in enumerate(transcript.splitlines(), 1):
+            match = UNIT.fullmatch(line)
+            if not match:
+                if not line.strip():
+                    continue
+                if not self.units and not line.startswith("["):
+                    self.header.append(line)
+                    continue
+                raise ValueError(f"第 {index} 行不符合 Core 转写格式")
+            uid, start, end, text = match.groups()
+            a, b = _ms(start), _ms(end)
+            if uid in self.units or b <= a or not text.strip():
+                raise ValueError(f"转写编号重复、时间无效或正文为空，见 {uid}")
+            self.units[uid] = dict(id=uid, start_ms=a, end_ms=b, text=text)
+        if not self.units:
+            raise ValueError("需要包含时间和 unit 编号的 Core transcript.md")
+
+        for obs in TypeAdapter(list[Observation]).validate_json(observations):
+            unit = self.units.get(obs.unit_id)
+            if obs.id in self.observations:
+                raise ValueError(f"音画编号重复，见 {obs.id}")
+            if not unit or obs.quote not in unit["text"]:
+                raise ValueError(f"音画锚点与转写不匹配，见 {obs.id}")
+            if max(unit["start_ms"], obs.start_ms) >= min(unit["end_ms"], obs.end_ms):
+                raise ValueError(f"音画时间与锚点不相交，见 {obs.id}")
+            self.observations[obs.id] = obs
+            self.by_unit.setdefault(obs.unit_id, []).append(obs)
+        for obs in self.observations.values():
+            other = obs.conflicts_with
+            if other is not None and (other == obs.id or (
+                other not in self.units and other not in self.observations
+            )):
+                raise ValueError(f"冲突指向无效，见 {obs.id}")
+
+    def prompt(self) -> str:
+        writing = Path(__file__).with_name("writing.txt").read_text()
+        return writing + "\n" + self.material()
+
+    def material(self) -> str:
+        """The exact source portion, independent of later writing rule changes."""
+        if not self.observations:
+            return "来源材料\n" + self.transcript
+        lines = ["来源材料（unit 是转写，av 是局部音画记录，二者可分别引用）"]
+        for line in self.transcript.splitlines():
+            lines.append(line)
+            match = UNIT.fullmatch(line)
+            if match:
+                for obs in self.by_unit.get(match[1], []):
+                    status = "存疑" if obs.status == "uncertain" else "观察"
+                    if obs.conflicts_with:
+                        status += f"，与 {obs.conflicts_with} 冲突"
+                    lines.append(
+                        f"[{obs.id} | {obs.start_ms/1000:.3f}–{obs.end_ms/1000:.3f}s"
+                        f" | {CHANNELS[obs.channel]}·{status}] {obs.text}"
+                    )
+        return "\n".join(lines)
+
+    def records(self) -> list[dict]:
+        rows = []
+        for unit in self.units.values():
+            rows.append(unit)
+            for obs in self.by_unit.get(unit["id"], []):
+                rows.append({**obs.model_dump(exclude_none=True), "channel": CHANNELS[obs.channel]})
+        return rows

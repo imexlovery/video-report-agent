@@ -73,6 +73,31 @@ def material(run):
         path = run / "transcript.md"
     text = path.read_text() if path.exists() else ""
     actual = units(text)
+    mode = "standard"
+    observations = {}
+    if (run / "input.json").is_file():
+        mode = load(run / "input.json").get("report_mode", mode)
+    elif (run / "draft.txt").is_file() and (run / "result.json").is_file():
+        result = load(run / "result.json")
+        if isinstance(result, dict) and result.get("report_mode") == "next":
+            mode = "next"
+            # Evidence attached during reflow was never sent to the writer.
+            if result["mode"] == "generate":
+                from ..next_report.evidence import Evidence
+
+                path = run / "observations.json"
+                records = path.read_text(encoding="utf-8") if path.is_file() else "[]"
+                source = Evidence(text, records)
+                if len(source.observations) != result["observations"]:
+                    raise ValueError("Next 音画记录数量与回执不符")
+                prompt = (run / "prompt.txt").read_text(encoding="utf-8")
+                if not prompt.endswith("\n" + source.material()):
+                    raise ValueError("Next 转写或音画记录与写作输入不符")
+                for key, obs in source.observations.items():
+                    actual[key] = obs.text
+                    observations[key] = obs.model_dump(
+                        exclude={"id", "text", "quote"}, exclude_none=True
+                    )
     for name in ("visual/observations.jsonl", "visual-observations.jsonl", "ocr.jsonl"):
         if (run / name).is_file():
             for line in (run / name).read_text().splitlines():
@@ -97,10 +122,9 @@ def material(run):
     return dict(
         actual=actual,
         description=_read_video_description(run),
-        mode=load(run / "input.json").get("report_mode", "standard")
-        if (run / "input.json").exists()
-        else "standard",
+        mode=mode,
         transcript=text,
+        **({"observations": observations} if observations else {}),
     )
 
 
@@ -165,7 +189,9 @@ def request(data, source, case, ref):
     candidates = {}
     blocks = {}
     for key, b in data["blocks"].items():
-        block = {k: b[k] for k in ("text", "source_units", "frames") if b.get(k)}
+        block = {
+            k: b[k] for k in ("text", "source_units", "source_evidence", "frames") if b.get(k)
+        }
         blocks[key] = block
         if key.startswith("g"):
             block["shots"] = figure_shots(data, b)
@@ -200,6 +226,7 @@ def request(data, source, case, ref):
         checks=checks,
         style_sample=sample_blocks(data["blocks"]),
         actual=source["actual"],
+        observations=source.get("observations", {}) if source["actual"] else {},
         description=source["description"],
         notes=data["views"]["desktop"]["notes"],
         reference=reference,

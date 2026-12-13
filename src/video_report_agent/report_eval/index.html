@@ -834,7 +834,9 @@
         const selected = samples.map(r => {
           const sameCase = rows.filter(t=>t.case===r.case && t.repeat===r.repeat);
           return r.reviews.filter(a=>!matchRounds || sameCase.every(t=>
-            t.reviews.some(b=>b.round===a.round && Number.isFinite(b.quality?.axes[key]?.score))));
+            t.reviews.some(b=>b.round===a.round && b.pair_axes.includes(key) &&
+              b.quality?.version===a.quality?.version &&
+              b.pair_judge.every((v,i)=>v===a.pair_judge[i]))));
         });
         const perCase=selected.map(group=>group.map(a=>a.quality?.axes[key]?.score));
         const score = mean(perCase.map(mean));
@@ -989,7 +991,7 @@
         <p class="sub">同一生成轮次 · ${series.length} 个方案 · 共 ${count} 次评审。先平均各轮，再平均各视频。小字为单次评分范围。</p>${warning}
         <section class="panel"><div class="flex" style="margin-bottom:8px">
         <label><input type="checkbox" ${matchRounds?"checked":""} onchange="matchRounds=this.checked;draw()"> 仅比共同有效轮次</label>
-        <small>${matchRounds?"各维只比较同一案例所有方案都有分的轮次。任一案例没有共同轮次则不显示均值。":"默认每一轮都要有效，缺分保留空白。"}</small></div>${picker}<div class="radar${series.length>4?' many':''}">${radar(series)}<div class="matrix">
+        <small>${matchRounds?"排除出错或无有效回执的整轮，各维只比较同一案例所有方案都有分的轮次。任一案例没有共同轮次则不显示均值。":"默认每一轮都要有效，缺分保留空白。"}</small></div>${picker}<div class="radar${series.length>4?' many':''}">${radar(series)}<div class="matrix">
           <table><thead><tr><th>维度</th>${cols}<th>分差</th></tr></thead><tbody>${matrix}</tbody></table>
           <p class="axis-note">选择维度查看原句。分差为最高与最低均分之差，使用未舍入值。— 表示缺分或无法比较。小差距可能来自评审波动。</p>
         </div></div>
@@ -1015,6 +1017,11 @@
    .map(([k, v]) => `<div><small>${v}</small><b>${counts[k] || 0}</b></div>`)
    .join("")}
  <div><small>重复检查一致</small><b>${st.total ? st.same + " / " + st.total : "—"}</b></div></section>
+ ${hasQuality && withReader ? `<section class="panel"><h2>同稿复评误差</h2>
+ <p class="sub">同一成稿、同一评委配置的有效轮次两两取绝对分差，先在稿内平均，再按稿平均。无效轮次 ${data.reliability.invalid} 次。误差尺度只描述本批波动。</p>
+ <table><thead><tr><th>维度</th><th>可复评稿数</th><th>轮次对</th><th>平均绝对差</th><th>稿间中位数</th></tr></thead>
+ <tbody>${Object.values(data.reliability.axes).map(a=>`<tr><td>${esc(a.label)}</td><td>${a.reports}</td><td>${a.pairs}</td><td>${scoreText(a.mae)}</td><td>${scoreText(a.median)}</td></tr>`).join("")}</tbody></table></section>` : ""}
+ ${st.excluded ? `<p>逐项一致率已排除 ${st.excluded} 对有错误的评审轮次。</p>` : ""}
  ${st.differences.length ? `<details class="panel"><summary>不一致项 · ${st.differences.length}</summary><pre>${esc(JSON.stringify(st.differences, null, 2))}</pre></details>` : ""}
  <section class="panel list"><table><thead><tr><th>样本 / 评审轮</th><th>依据与位置</th><th>预期</th><th>实际</th><th>核对</th></tr></thead><tbody>${items
    .map((t) => {

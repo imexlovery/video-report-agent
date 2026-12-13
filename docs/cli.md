@@ -71,6 +71,39 @@ uv run video-report transcribe 'https://www.youtube.com/watch?v=VIDEO_ID'
 
 输出目录为 `runs/<run-id>/`。`transcribe` 交付 `transcript.md`；`generate` 继续生成 `report.html` 和 `report.png`。截图失败时 HTML 仍可完成，可查看 `status.json` 的 `image_error`。
 
+<a id="next"></a>
+## Next 从已有转写写作或重排
+
+这一实验命令直接使用 Core 输出的 `transcript.md`。每次指定一个**不存在的新目录**。以下三个选项互斥。
+
+```sh
+# 离线检查实际写作输入，输出 prompt.txt
+uv run video-report next transcript.md --prepare --output runs/prepared
+
+# 离线排版已有正文，可选附带独立核查记录
+uv run video-report next transcript.md --import-html article.html --evidence observations.json --output runs/replay
+
+# 显式调用已配置的 Local Pi 模型，可能产生费用
+uv run video-report next transcript.md --generate --output runs/article
+```
+
+三种操作均可加 `--evidence`。输入为 JSON 数组，只填实际听到或看到的局部内容。以下合成示例对应转写 `[unit-000001 | 1.230–3.000s] 刻度可能是七。`
+
+```json
+[{
+  "id": "av-1", "unit_id": "unit-000001", "quote": "可能是七",
+  "start_ms": 1500, "end_ms": 2200, "channel": "screen",
+  "status": "uncertain", "text": "指针似乎靠近刻度六。",
+  "conflicts_with": "unit-000001"
+}]
+```
+
+`quote` 必须是该单元的连续原文，毫秒区间须与单元相交。通道为 `audio`、`screen` 或 `subtitle`，状态为 `observed` 或 `uncertain`。可选的 `conflicts_with` 指向另一条已有的转写或观察。不要把参考答案、评语或改写建议放进记录。此命令不读取视频，也不自动核实记录内容。
+
+新稿须交付带唯一 h1 和段落的语义 HTML 片段，关键段落、列表项或表格行用 `data-source-units="unit-000001 av-1"` 绑定来源。可只引转写或只引音画。未知编号、无引用的新稿和不支持的内容会停止交付。导入接受同类片段或带 `main` 的 Standard 文字、列表、表格类报告，可无引用。旧页导航、样式和脚本不会沿用，暂不支持 SVG、图片及帧绑定。导入时须选择同一来源的转写，片段缺少源链接时程序无法确认是否同源。
+
+打开 `report.html`，点段侧引号查看直接引用及相关记录，或用“对照原文”搜索。文件内嵌完整转写和附加记录，分享前须考虑其内容。`draft.txt` 保留排版前的文本，`result.json` 记录成功操作及绑定数。生成需要输入能放入模型上下文，限定 Local 单模型。原有 `generate` 及服务默认路径保持不变。
+
 ## 选择字幕与转写来源
 
 CLI 默认使用 `auto`。B 站依次尝试作者字幕、B 站 AI 自动字幕 `ai-zh`；YouTube 依次尝试原语言作者字幕、原语言自动字幕；抖音和小红书优先使用可用的原语言平台字幕。没有可用字幕时才提取音频，默认用 Paraformer V2 转写。仅 B 站支持通过 `--sources` 手动选源：

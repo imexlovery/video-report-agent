@@ -22,11 +22,19 @@
 | [reuse.py](../src/video_report_agent/reuse.py)、[retention.py](../src/video_report_agent/retention.py) | 兼容输入复用与媒体清理 |
 | [trace.py](../src/video_report_agent/trace.py)、[usage.py](../src/video_report_agent/usage.py) | 阶段事件、调用用量和费用估算缓存 |
 | [inspect_report.py](../src/video_report_agent/inspect_report.py)、[evaluate_report.py](../src/video_report_agent/evaluate_report.py) | 程序检查与受控比较；不提供自动语义验收 |
-| [report_eval](../src/video_report_agent/report_eval/) | 独立[报告评测](report-evaluation.md)，按需做生成对照、浏览器取证、评审和校准，不接入产品调用链 |
+| [report_eval](../src/video_report_agent/report_eval/) | 独立[报告评测](report-evaluation.md)，V2 按需生成对照、取证和评审，V3 只读汇总实验与历史校准，均不接入产品调用链 |
 
 自动路由先确定可用来源，再按来源尝试完整转写复用；确需 ASR 时才检查媒体与 ASR 复用。随后构建完整转写供 Agent 阅读。单任务主链路顺序执行，长音频 ASR 的两段并发不改变单 Agent 架构。没有向量检索或多 Agent 调度。
 
 下载由 `ingest.py` 监督 `download_worker.py` 中的 yt-dlp，最多两次尝试、合计 120 秒运行预算，随后做有限进程清理。每 30 秒检查进度：最近 10 秒无进展，或未到 90% 且 ETA 不在 30 秒以内时，首轮中断并重新解析，优先选择平台返回的不同备用 URL；无备用则使用新解析的主 URL。第二轮不再增加重试。保持断点续传和外层 Worker 进程组，关闭 yt-dlp 内部额外重试，网络等待上限 10 秒。`download.log` 持续保留进度与切换原因，不打印签名媒体 URL。120 秒是体验预算，不是所有视频都能在此范围内完成的保证。
+
+## Next 文字稿入口
+
+[`next_report`](../src/video_report_agent/next_report/) 是 [`video-report next`](cli.md#next) 的独立入口。直接读取 Core 的 `transcript.md`。可选音画记录按单元 ID、原文摘录和时间交集定位。原稿与观察保留各自的编号、状态和冲突指向。准备输入时只在对应原文之后插入一次局部记录。没有记录的转写整体原样使用。程序只校验定位关系，无法判定哪种说法正确。
+
+`--generate` 使用 [Next 写作要求](../src/video_report_agent/next_report/writing.txt)，通过 Local Pi RPC 一次提交完整输入，不提供文件或命令工具。与原入口共用进程管理、事件消费和完成判断。只取正常结束的最终助手文本。导入旧稿直接从正文处理开始，无 Pi 会话。程序按允许的语义标签重建正文、校验引用，把文字来源与音画来源分别写进 `data-source-units` 和 `data-source-evidence`，最后套用内置阅读器。直接引用与关联的核查记录分开展示。未绑定的导入稿只提供转写检索。
+
+此路径写入独立新目录，无共享缓存或数据库操作。输入须能放进所选模型的上下文。它省去模板读写、二次校订和图示，暂不支持 Docker、模型切换、下载和转写。原有流水线及其默认选项独立保留。
 
 ## 任务数据与接口
 

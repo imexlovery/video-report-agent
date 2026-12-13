@@ -178,6 +178,10 @@ def test_full_judge_and_radar_offline(tmp_path, monkeypatch):
         shown.locator(".edits summary").click()
         assert "先核对姓名" in shown.locator(".edits").inner_text()
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        page.evaluate("rows[1].reviews[1].pair_judge[1]='different-judge'; draw()")
+        assert page.locator(".radar table tr.selected b").all_inner_texts() == ["—", "—"]
+        page.get_by_text("校准", exact=True).click()
+        assert "同稿复评误差" in page.locator("#content").inner_text()
         browser.close()
 
 

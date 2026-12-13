@@ -12,7 +12,6 @@ from .pipeline import create_run
 
 
 def main():
-    load_dotenv(PROJECT_ROOT / ".env")
     parser = argparse.ArgumentParser()
     parser.add_argument("--runs", type=Path, default=Path("runs"))
     parser.add_argument(
@@ -66,7 +65,29 @@ def main():
     login = material.add_mutually_exclusive_group()
     login.add_argument("--browser")
     login.add_argument("--cookies", type=Path)
+    nxt = sub.add_parser("next", help="用已有 Core 转写制作可对照原文的报告")
+    nxt.add_argument("transcript", type=Path, help="带单元编号和时间的 transcript.md")
+    nxt.add_argument("--output", required=True, type=Path, help="本次新建的输出目录")
+    nxt.add_argument("--evidence", type=Path, help="可选的局部音画记录 JSON")
+    action = nxt.add_mutually_exclusive_group(required=True)
+    action.add_argument("--prepare", action="store_true", help="离线导出写作输入")
+    action.add_argument("--import-html", type=Path, help="离线重排现有正文或 Standard 成稿")
+    action.add_argument("--generate", action="store_true", help="调用已配置的 Pi 模型生成新稿")
     args = parser.parse_args()
+    if args.command != "next" or args.generate:
+        load_dotenv(PROJECT_ROOT / ".env")
+    if args.command == "next":
+        from .next_report import run_next
+        from .pi import PiError
+
+        try:
+            result = run_next(args.transcript, args.output, evidence=args.evidence,
+                              import_html=args.import_html, generate=args.generate)
+        except (OSError, ValueError, PiError) as exc:
+            print(json.dumps({"error": str(exc)}, ensure_ascii=False))
+            return 1
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
     if args.command in {"preflight", "fetch-source"}:
         from .audio import extract_audio
         from .ingest import UrlIngestError

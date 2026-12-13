@@ -71,6 +71,12 @@ uv run video-report transcribe 'https://www.youtube.com/watch?v=VIDEO_ID'
 
 Outputs live in `runs/<run-id>/`. `transcribe` writes `transcript.md`; `generate` continues to `report.html` and `report.png`. If image export fails, the HTML remains available and `status.json` records `image_error`.
 
+## Next with an existing Core transcript
+
+The experimental `video-report next transcript.md --output runs/new` command requires a fresh directory and one explicit action. Use `--prepare` to export the writing input offline, `--import-html article.html` to reflow a semantic fragment or a text-based Standard report offline, or `--generate` to call the configured Local Pi model. Generation can incur charges and requires the complete input to fit in context. The original `generate` command is unchanged.
+
+All actions accept [optional timestamped observations](cli.md#next). The reader embeds **the entire transcript** and supplied observations in `report.html`. Check them before sharing. Paragraph references provide navigation and do not validate the meaning of a claim.
+
 ## Choose subtitle and transcript sources
 
 The CLI defaults to `auto`. Bilibili tries creator subtitles, then Bilibili AI subtitles (`ai-zh`). YouTube tries original-language creator subtitles, then original-language automatic captions. Douyin and Xiaohongshu prefer usable original-language platform subtitles. When no usable subtitles are available, the CLI extracts audio and defaults to Paraformer V2. Manual selection with `--sources` is available for Bilibili:

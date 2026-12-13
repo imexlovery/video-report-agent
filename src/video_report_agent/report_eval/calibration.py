@@ -94,6 +94,7 @@ def _finding_errors(review):
 
 def stability(rows):
     comparisons = []
+    excluded = 0
     for r in rows:
 
         def signatures(review):
@@ -121,16 +122,13 @@ def stability(rows):
             continue
         first = signatures(r["reviews"][0])
         for review in r["reviews"][1:]:
+            if r.get("errors") or _finding_errors(review) or _finding_errors(r["reviews"][0]):
+                excluded += 1
+                continue
             other = signatures(review)
             for k in sorted(first.keys() | other.keys()):
                 a, b = first.get(k), other.get(k)
-                match = bool(
-                    a
-                    and b
-                    and a == b
-                    and not _finding_errors(review)
-                    and not _finding_errors(r["reviews"][0])
-                )
+                match = bool(a and b and a == b)
                 comparisons.append(
                     dict(
                         case=r["case"],
@@ -144,6 +142,7 @@ def stability(rows):
                     )
                 )
     return dict(
+        excluded=excluded,
         total=len(comparisons),
         same=sum(x["match"] for x in comparisons),
         differences=[x for x in comparisons if not x["match"]],
