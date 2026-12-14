@@ -27,3 +27,18 @@ def test_main_and_block_boundaries():
     assert plain(doc) == "甲\n乙"
     with pytest.raises(ValueError):
         check_probes(doc, ["合并"], '[["命中","甲乙"],5]')
+
+
+def test_rhythm():
+    from video_report_agent.report_eval.paired import rhythm
+
+    result = rhythm("<p>我说。我想。我看。</p><p>解释原因。</p>")
+    assert result["paragraphs"] == 2 and result["fragment_runs"] == 1
+    assert result["repeated_first_person"] == 1
+
+
+def test_rhythm_skips_footer():
+    from video_report_agent.report_eval.paired import rhythm
+
+    r = rhythm("<main><p>正文。</p></main><footer><p>我。我。我。</p></footer>")
+    assert r["paragraphs"] == 1 and r["repeated_first_person"] == 0 and r["fragment_runs"] == 0

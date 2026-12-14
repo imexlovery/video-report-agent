@@ -181,3 +181,68 @@ def test_empty_track(tmp_path):
     assert media.extract(path, 0, 0.08)["type"] == "input_audio"
     with pytest.raises(subprocess.CalledProcessError):
         media.extract(path, 1, 1)
+
+
+def test_reuse_verbatim_prefix(tmp_path):
+    from video_report_agent.report_runtime import shared_material
+
+    shared = shared_material(T)
+    prompts = []
+
+    def call(model, effort, prompt, media, limit):
+        prompts.append(prompt)
+        return dict(
+            model=model,
+            status="completed",
+            text=D if len(prompts) > 1 else '["unit-000001"]',
+            usage=dict(
+                input_tokens=15, input_tokens_details=dict(cached_tokens=0), output_tokens=2
+            ),
+        )
+
+    s = Session(tmp_path / "cached", call, ASTRA, "low", shared=shared)
+    s.run(T, plugins=[select])
+    assert len(prompts) == 2
+    for p in prompts:
+        blocks = api.content_blocks(p, [], shared)
+        assert blocks[0]["text"] == shared and "prompt_cache_breakpoint" in blocks[0]
+        assert p.count(T) == 1 and "prompt_cache_breakpoint" not in blocks[1]
+    assert "prompt_cache_breakpoint" not in api.content_blocks("media", [], shared)[0]
+    with pytest.raises(ValueError, match="前缀"):
+        Session(tmp_path / "other", call, ASTRA, "low", shared=shared).run(T + "变更")
+
+
+def test_missing_usage_not_free(tmp_path):
+    def call(*args):
+        return dict(model=ASTRA, usage=None, status="completed", text=D)
+
+    s = Session(tmp_path / "run", call, ASTRA, "low")
+    s.run(T)
+    assert not json.loads((s.output / "receipt.json").read_text())["priced"]
+
+
+def test_invalid_terms_retains_receipt(tmp_path, monkeypatch):
+    import sys
+
+    from video_report_agent.report_runtime.__main__ import main
+
+    f = tmp_path / "input"
+    f.write_text("invalid")
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "test",
+            "--terms",
+            "--transcript",
+            str(f),
+            "--model",
+            ASTRA,
+            "--output",
+            str(tmp_path / "out"),
+        ],
+    )
+    with pytest.raises(ValueError):
+        main()
+    assert json.loads((tmp_path / "out/receipt.json").read_text())["status"] == "failed"

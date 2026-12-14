@@ -17,3 +17,11 @@ uv run python -m video_report_agent.report_runtime --model gpt-6.3-astra --nativ
 - 本地结果包括 receipt.json、run.trace.jsonl、请求正文、各轮答案、可选 observations.json、draft.txt 和 report.html。回执含耗时、调用次数、用量和标准美元估价，未返回用量的失败不可推断免费。总耗时含本地取证与等待，不含下载和既有转写。
 
 对照时分别冻结输入、写作规则、模型和档位。Pi Standard 同题比较的是整条工作流。要隔离编排影响，用 Pi 的 write_article 和相同的 Evidence.prompt() 做对照并说明系统提示差异。评审使用[双向盲评与事实探针](report-evaluation.md#双向盲评与事实探针)，不得把评测答案放进插件。同步查看成功率、实际命中与统一无命中假设的成本。
+
+## 缓存与工具边界
+
+Codex 的开发工具和产品请求相互隔离。CLI 直连 Responses，不转发宿主的 MCP、Skill 列表或本机凭据文件，也不依赖 Codex 工具名。媒体由本地 FFmpeg 读取。运行前核对工作树的 uv 导入路径、模型、输入可读性与本地解码支持。工具名称与插件不能重复注册。
+
+启用疑点定位且有多次请求预算时，CLI 将完整原始转写作为固定首块。定位与写作使用相同模型、档位、传输和原文，显式缓存断点仅放在该块末尾。不同的阶段要求、音画观察和修订内容放在后面。局部核查只接收片段，不为命中而重复发送转写。该请求沿用显式模式但不设断点，以免写入只用一次的音画。其他路线保留 API 隐式缓存。命中需以回执为准，短输入、不同模型或配置和过期都可能影响命中。空用量记录为未定价。参见 [OpenAI 缓存指南](https://developers.openai.com/api/docs/guides/prompt-caching)。
+
+阅读偏好对照固定同一转写，先核实含义，再看总长、段落、主语及衔接。用 paired.rhythm 定位段落中过密的“我”和连续短句，不能据此判定视角、质量或直接删词。改动写作规则后不要混入先前同提示组。

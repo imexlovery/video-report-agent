@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 from ..report_eval.costs import RATES
-from . import ASTRA, Session
+from . import ASTRA, Session, shared_material
 from .api import responses
 from .media import direct_video
 from .plugins import select, verify
@@ -42,16 +42,19 @@ def main():
         stages.append(select)
     if a.verify:
         stages.append(verify)
+    text = a.transcript.read_text() if a.transcript else None
+    shared = shared_material(text) if a.terms and a.max_calls > 1 else ""
     engine = Session(
         a.output,
-        responses(os.getenv("OPENAI_API_KEY")),
+        responses(os.getenv("OPENAI_API_KEY"), shared=shared),
         a.model,
         a.effort,
         max_calls=a.max_calls,
+        shared=shared,
         native=bool(a.native),
     )
     engine.run(
-        a.transcript.read_text() if a.transcript else None,
+        text,
         video=a.video or a.native,
         plugins=stages,
         repair=a.repair,
