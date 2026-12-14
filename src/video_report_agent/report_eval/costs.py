@@ -7,7 +7,19 @@ from pathlib import Path
 
 # USD per million tokens, short context, standard, 2026-12-14.
 # https://developers.openai.com/api/docs/pricing
-RATES = {"gpt-6.3-astra": ("8", "0.40", "40")}
+RATES = {
+    "gpt-6.3-astra": ("8", "0.40", "40"),
+    "gpt-6.2-sol": ("2", "0.10", "10"),
+    "gpt-6.1-terra": ("1", "0.05", "5"),
+    "gpt-6-luna": ("0.10", "0.01", "0.5"),
+}
+# Explicit prices rather than multipliers (rounding differs for small models).
+WRITE = {
+    "gpt-6.3-astra": ("10", "20"),
+    "gpt-6.2-sol": ("2.50", "5"),
+    "gpt-6.1-terra": ("1.25", "2.50"),
+    "gpt-6-luna": ("0.125", "0.25"),
+}
 
 
 def estimate(usage, rates):
@@ -44,6 +56,32 @@ def estimate(usage, rates):
     )
 
 
+def responses_cost(model, raw):
+    """Price one raw Responses usage. Both cache TTLs are subsets of total input."""
+    details = raw["input_tokens_details"]
+    ttl = details.get("cache_write_tokens_details") or {}
+    half, long = ttl.get("ttl_30m_tokens", 0), ttl.get("ttl_12h_tokens", 0)
+    count = details.get("cache_write_tokens", 0)
+    total = raw["input_tokens"]
+    if (
+        any(type(n) is not int or n < 0 for n in (half, long, count, total))
+        or count != half + long
+        or raw.get("total_tokens", total + raw["output_tokens"]) != total + raw["output_tokens"]
+    ):
+        raise ValueError("缓存写入或总量不一致")
+    usage = dict(
+        input_tokens=total - count,
+        cached_input_tokens=details["cached_tokens"],
+        output_tokens=raw["output_tokens"],
+    )
+    bill = estimate(usage, RATES[model])
+    a, b = map(Decimal, WRITE[model])
+    charge = (half * a + long * b) / 1_000_000
+    bill.update(write_30m=half, write_12h=long, write_usd=charge)
+    bill["total_usd"] += charge
+    return bill
+
+
 def invoice(records, rates=RATES):
     """A receipt id identifies a single billed turn or a disjoint session total."""
     rows = {}
@@ -53,7 +91,14 @@ def invoice(records, rates=RATES):
             raise ValueError("回执编号缺失或重复")
         if model not in rates:
             raise ValueError(f"未配置模型单价 {model}")
-        rows[key] = dict(model=model, **estimate(record.get("usage"), rates[model]))
+        usage = record.get("usage")
+        if isinstance(usage, dict) and "input_tokens_details" in usage:
+            if rates is not RATES:
+                raise ValueError("原始 Responses 用量须使用内置含缓存写入的费率")
+            bill = responses_cost(model, usage)
+        else:
+            bill = estimate(usage, rates[model])
+        rows[key] = dict(model=model, **bill)
     if not rows:
         raise ValueError("没有可计价回执")
     return dict(rates=rates, rows=rows, total_usd=sum(r["total_usd"] for r in rows.values()))

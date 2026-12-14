@@ -41,3 +41,20 @@ def test_incomplete_or_invalid(rows):
 def test_invalid_price_string():
     with pytest.raises(ValueError):
         invoice([receipt()], {"gpt-6.3-astra": "840"})
+
+
+def test_cache_write_split():
+    usage = dict(
+        input_tokens=100,
+        output_tokens=10,
+        input_tokens_details=dict(
+            cached_tokens=30,
+            cache_write_tokens=60,
+            cache_write_tokens_details=dict(ttl_30m_tokens=50, ttl_12h_tokens=10),
+        ),
+    )
+    bill = invoice([dict(receipt(), usage=usage)])["rows"]["a"]
+    assert bill["fresh"] == 10 and bill["total_usd"] == Decimal(".001192")
+    usage["input_tokens_details"]["cache_write_tokens"] = 61
+    with pytest.raises(ValueError):
+        invoice([dict(receipt(), usage=usage)])
