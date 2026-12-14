@@ -25,5 +25,8 @@ def normalize(draft, source):
 
         return match[1] + " ".join(mapped(i) for i in match[2].split()) + match[3]
 
+    # Some writers insert a zero-width space after '<'. Only mend exact emphasis
+    # tags, never normalize arbitrary markup, attributes, or source text.
+    draft = re.sub(r"<\u200b+(/?strong)>", r"<\1>", draft)
     draft = WRAPPER.sub(r'<\1 data-source-units="\3">\2</\1>', draft)
     return BINDING.sub(bind, draft)

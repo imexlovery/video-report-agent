@@ -13,6 +13,7 @@ from ..next_report.evidence import Evidence
 from ..next_report.render import Article
 from ..trace import RunTrace
 from . import media, shared_material
+from .config import MODELS, RESPONSES
 from .normalize import normalize
 
 
@@ -57,6 +58,7 @@ class Writer:
         self.s = session
         self.repair = repair
         self.draft = ""
+        self.rejected = ""
         self.pending = list(session.windows)
         self.attachments = session.media
         self.feedback = ""
@@ -237,7 +239,7 @@ class Writer:
     def check(self, text):
         s = self.s
         draft = normalize(text, s.source) if self.repair else text
-        article = Article(draft, s.source, imported=False)
+        article = Article(draft, s.source, imported=False, standard=not s.brief)
         seen = {w["id"] for w in s.windows}
         for refs in article.references:
             for uid in refs:
@@ -252,6 +254,7 @@ class Writer:
         if not body:
             raise ValueError("请附完整草稿")
         self.draft, _ = self.check(body)
+        self.rejected = ""
         (self.s.output / f"draft-{len(self.s.calls)}.txt").write_text(self.draft)
         self.feedback = "已保存，结构与来源编号有效。语义仍由你判断。"
 
@@ -261,7 +264,7 @@ class Writer:
         _, article = self.check(self.draft)
         lines = [
             f"{article.paragraphs} 个自然段，{article.bindings} 处来源绑定。"
-            "请核对数值、条件、说话人及证据冲突。以下为按正文顺序列出的出处。"
+            "请核对数值、条件、说话人及证据冲突。以下按正文顺序摘录部分出处。"
         ]
         source = self.s.source
         for i, refs in enumerate(article.references[:24], 1):
@@ -279,13 +282,18 @@ class Writer:
                 )
             )
         self.feedback = "\n".join(lines)[:4000]
+        if not self.s.brief:
+            self.feedback += "\n" + article.review_notes()
 
     def edit(self, args, body):
-        lines = self.draft.splitlines()
+        lines = (self.draft or self.rejected).splitlines()
         if not args.start <= args.end <= len(lines):
             raise ValueError("替换范围须在现有稿件内")
         lines[args.start - 1 : args.end] = body.splitlines()
         text = "\n".join(lines)
+        if self.rejected and not self.draft:
+            # Preserve incremental fixes even if another line still fails validation.
+            self.rejected = text
         if args.submit:
             return self.check(text)
         self.save(args, text)
@@ -295,7 +303,7 @@ class Writer:
 
     def prompt(self, remaining):
         s = self.s
-        writing = s.source.writing_rules()
+        writing = s.source.writing_rules(standard=not s.brief)
         rules = [
             s.shared or shared_material(s.source.transcript),
             "你是本次报告的唯一作者。当前任务是选择下一步。你的答复会交给报告程序，"
@@ -325,7 +333,7 @@ class Writer:
                 "请发出取材请求，等看到反馈再判断。尤其留意影响理解的细节，"
                 "例如并列项中突兀的词、读数、关键操作或前后说法不一。"
                 "不要默默删去存疑的关键项，也别把猜测写成定论。"
-                "没有值得核查之处就交稿。"
+                "没有值得核查之处可继续写作或交稿。"
             )
         if "frames" in self.tools and "clip" in self.tools:
             rules.append("画面文字和图表先看静帧，声音和连续动作才需要有原声的片段。")
@@ -368,13 +376,24 @@ class Writer:
                 rules.append("有原声的片段还可使用 audio 记录听到的内容。")
         if self.pending or s.source.observations:
             rules.append(
-                "正文采纳音画记录时同时标 data-source-evidence 对应 av 编号和原 unit 引用。"
+                "引用音画时，给同一元素的 data-source-evidence 标 av 编号，\n"
+                "data-source-units 包含该编号对应的原 unit。不同位置的证据不能借用。"
             )
-        if self.draft:
+        if self.draft or self.rejected:
+            title = "当前草稿" if self.draft else "被拒的初稿，修正后可用 edit 提交"
+            lines = (self.draft or self.rejected).splitlines()
             rules.append(
-                "当前草稿，行号仅用于编辑\n"
-                + "\n".join(f"{i} {line}" for i, line in enumerate(self.draft.splitlines(), 1))
+                f"{title}，行号仅用于编辑\n"
+                + "\n".join(f"{i} {line}" for i, line in enumerate(lines, 1))
             )
+        elif not s.native and not s.brief and remaining > 1:
+            minutes = max(u["end_ms"] for u in s.source.units.values()) // 60_000
+            if minutes >= 30:
+                rules.append(
+                    f"本片约 {minutes} 分钟。长片优先选 review 并附完整初稿，"
+                    "可看到没被引用的长区间，检查中后段有无被压掉的独立问题、例证或不同声音。"
+                    "若已充分覆盖可直接提交。"
+                )
         rules.extend((self.feedback, f"含本轮还可回答 {remaining} 次。"))
         if remaining == 1:
             rules.append("最后一轮，只能 submit 或 edit 并提交。")
@@ -418,7 +437,9 @@ class Writer:
             remaining = s.max_calls - len(s.calls)
             turn = len(s.calls) + 1
             attachments = self.attachments
-            raw = s.ask(f"turn-{turn}", self.prompt(remaining), attachments)
+            # Full Standard drafts include citations and reasoning in the output budget.
+            limit = 16000 if not s.brief and s.provider == RESPONSES and s.model in MODELS else 6000
+            raw = s.ask(f"turn-{turn}", self.prompt(remaining), attachments, limit=limit)
             self.attachments = []
             row = dict(turn=turn, name="invalid", status="failed")
             s.stages.append(row)
@@ -442,10 +463,12 @@ class Writer:
                     if remaining == 1:
                         raise ValueError("无法提交有效报告") from None
                     self.feedback = "上次操作未完成：" + reason
-                    if row["name"] == "submit" and "<h1" in raw:
-                        self.feedback += (
-                            "\n上次被拒的稿件，修正后可重新提交\n" + raw[raw.find("<h1") :][:16000]
-                        )
+                    if row["name"] in ("submit", "save", "review") and "<h1" in raw:
+                        rejected = raw[raw.find("<h1") :]
+                        if not self.draft:
+                            self.rejected = rejected
+                        else:
+                            self.feedback += "\n上次未通过的修改\n" + rejected[:16000]
                     row["status"] = "rejected"
                 finally:
                     row["seconds"] = time.monotonic() - start

@@ -74,20 +74,26 @@ def generate_report(run: Path, metadata: dict, video=None):
         )
         if options["verify"] and options.get("native_media", True) != session.supports_native:
             raise ValueError("音画授权范围已变化")
-        session.run(text, video=video, plugins=stages, repair=True)
+        article = session.run(text, video=video, plugins=stages, repair=True)
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         raise NativeFailure(f"Next 生成失败（{type(exc).__name__}）") from None
     # The internal reader includes the complete transcript. Never export it to hosted reports.
     html = (dest / "report.html").read_text()
     if options["public"]:
-        html = (
-            html.split("<dialog ", 1)[0].replace('<button class="open">对照原文</button>', "")
-            + "</body></html>"
-        )
+        if article.standard:
+            from ..next_report.standard import render_standard
+
+            html = render_standard(article, public=True)
+        else:
+            html = (
+                html.split("<dialog ", 1)[0].replace('<button class="open">对照原文</button>', "")
+                + "</body></html>"
+            )
         if 'id="sources"' in html or "<script" in html:
             raise ValueError("未能移除原文数据")
     output = run / "report.html"
-    output.write_text(html.replace("</h1>", "</h1>{{VIDEO_DESCRIPTION}}", 1))
+    boundary = "</header>" if article.standard else "</h1>"
+    output.write_text(html.replace(boundary, boundary + "{{VIDEO_DESCRIPTION}}", 1))
     fill_video_description(output, run)
     return session
 

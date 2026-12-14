@@ -1,0 +1,301 @@
+"""The Next author provides relations. Only trusted code supplies the Standard layout."""
+
+import re
+from copy import deepcopy
+from html import escape
+from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit
+from xml.etree import ElementTree as ET
+
+from .render import URL, _attribution, source_panel
+
+COMPONENTS = {
+    "dl": ("definitions", "evidence", "viewpoints", "comparison", "metrics", "percent"),
+    "p": ("callout", "keyline"),
+    "ul": ("branches",),
+    "ol": ("steps",),
+}
+
+
+def component_for(tag, classes):
+    return next((item for item in COMPONENTS.get(tag, ()) if item in classes), "")
+
+
+def parse_body(fragment):
+    """Only parse the escaped, allowlisted output of Article, never raw provider markup."""
+    xml = re.sub(r"<(br|col)(\s[^<>]*)?>", r"<\1\2/>", fragment)
+    try:
+        body = ET.fromstring("<root>" + xml + "</root>")
+    except ET.ParseError:
+        raise ValueError("正文含无效字符或未配对标签") from None
+    if body[0].tag != "h1" or len(body.findall("h2")) != len(body.findall(".//h2")):
+        raise ValueError("h1 和 h2 直接放在正文顶层，无需外壳")
+    for group in body.iter("dl"):
+        if not group.get("class"):
+            continue
+        if not len(group) or (group.text or "").strip():
+            raise ValueError("dl 需要一个或多个分组项")
+        for item in group:
+            if (
+                item.tag != "div"
+                or [child.tag for child in item] != ["dt", "dd"]
+                or (item.text or "").strip()
+                or (item.tail or "").strip()
+                or any((c.tail or "").strip() or not "".join(c.itertext()).strip() for c in item)
+            ):
+                raise ValueError("dl 每项用 div 包含一个非空 dt 和 dd，来源放 div 上")
+    return body
+
+
+def review_notes(article):
+    """Suggest passages for rereading, never infer semantic omissions from a time gap."""
+    referenced = {uid for group in article.references for uid in group}
+    gaps = []
+    pending = []
+
+    def finish():
+        if not pending:
+            return
+        first, last = pending[0], pending[-1]
+        length = last["end_ms"] - first["start_ms"]
+        gaps.append((length, first, pending[len(pending) // 2], last))
+        pending.clear()
+
+    for unit in article.source.units.values():
+        if unit["id"] in referenced:
+            finish()
+        else:
+            pending.append(unit)
+    finish()
+    lines = []
+    if gaps:
+        lines.append(
+            "以下连续片段没有直接引用，按跨度列出。回查是否漏掉独立观点、条件或反例；"
+            "无关材料跳过，不能靠多填编号补内容。"
+        )
+        for length, first, middle, last in sorted(gaps, key=lambda g: -g[0])[:6]:
+            lines.append(
+                f"{first['id']}–{last['id']}（约{length // 1000}秒）"
+                f"{first['text'][:50]} … {middle['text'][:50]} … {last['text'][:50]}"
+            )
+    if not any(
+        n.tag in ("table", "dl", "ol", "ul") or n.get("class") in ("callout", "keyline")
+        for n in article.body.iter()
+    ):
+        lines.append(
+            "当前主要是段落。若有同组分类、对照、操作或分歧，考虑直接用组件呈现；"
+            "叙事与连续论证可保留段落。"
+        )
+    return "\n".join(lines)
+
+
+def _element(tag, css):
+    return ET.Element(tag, {"class": css})
+
+
+def _html(node):
+    return ET.tostring(node, encoding="unicode", method="html")
+
+
+def _format_group(group):
+    """Preserve item order, text and bindings. Never split a group to fill a grid."""
+    kind = group.get("class")
+    if not kind or kind == "viewpoints":
+        return
+    if kind == "definitions":
+        # Long entries need the full reading width. Keep the entire set together.
+        if max(len("".join(item[1].itertext())) for item in group) > 180:
+            group.set("class", "categories categories-detailed")
+            for i, item in enumerate(group):
+                item.set("class", "category")
+                item.set("data-tone", ("rust", "plum", "ochre")[i % 3])
+        return
+    if kind == "percent":
+        values = ["".join(item[1].itertext()).strip() for item in group]
+        if any(len(item[1]) for item in group) or not all(
+            re.fullmatch(r"(?:100(?:\.0+)?|[0-9]{1,2}(?:\.[0-9]+)?)[%％]", v) for v in values
+        ):
+            group.set("class", "definitions")
+            return
+        for item, value in zip(group, values, strict=True):
+            ET.SubElement(
+                item[1],
+                "meter",
+                min="0",
+                max="100",
+                value=value[:-1],
+                attrib={"aria-hidden": "true"},
+            )
+        return
+    if kind == "metrics":
+        if any(len("".join(item[1].itertext()).strip()) > 22 for item in group):
+            group.set("class", "definitions")
+            return
+        group.set("class", "stats")
+        for item in group:
+            item.set("class", "stat")
+            item[0].set("class", "caption")
+            item[1].set("class", "value")
+        return
+    if kind == "comparison":
+        group.tag = "div"
+        for item in group:
+            item[0].tag = "h3"
+            item[1].tag = "div"
+        return
+    if kind == "evidence":
+        group.tag = "ol"
+        group.set("class", "evidence-rows")
+        for item in group:
+            item.tag = "li"
+            title, detail = item
+            title.tag = "h3"
+            cap = _element("div", "evidence-topic")
+            cap.append(title)
+            detail.tag = "div"
+            detail.set("class", "evidence-body")
+            item[:] = [cap, detail]
+
+
+def _stamp(nodes, source):
+    unit_ids = {
+        u for node in nodes for el in node.iter() for u in el.get("data-source-units", "").split()
+    }
+    if not unit_ids:
+        return ""
+    first = min(source.units[u]["start_ms"] for u in unit_ids) // 1000
+    last = (max(source.units[u]["end_ms"] for u in unit_ids) + 999) // 1000
+    hours = any(unit["end_ms"] >= 3600000 for unit in source.units.values())
+
+    def clock(seconds):
+        prefix = f"{seconds // 3600:02}:" if hours else ""
+        return f"{prefix}{seconds // 60 % 60:02}:{seconds % 60:02}"
+
+    label = f"{clock(first)}–{clock(last)}"
+    matches = URL.findall("\n".join(source.header))
+    if matches:
+        try:
+            parts = urlsplit(matches[-1])
+            host = parts.hostname or ""
+            if any(
+                host == domain or host.endswith("." + domain)
+                for domain in ("bilibili.com", "youtube.com", "youtu.be")
+            ):
+                yt = (
+                    host == "youtu.be"
+                    or host.endswith(".youtu.be")
+                    or host == "youtube.com"
+                    or host.endswith(".youtube.com")
+                )
+                query = [
+                    (k, v)
+                    for k, v in parse_qsl(parts.query, keep_blank_values=True)
+                    if k not in ("t", "start", "time_continue")
+                ]
+                query.append(("t", f"{first}s" if yt else str(first)))
+                link = escape(parts._replace(query=urlencode(query)).geturl())
+                label = f'<a href="{link}" target="_blank" rel="noreferrer">{label}</a>'
+        except ValueError:
+            pass
+    return f'<span class="section-time">{label}</span>'
+
+
+def _sections(body, source):
+    groups, preamble = [], []
+    for el in body:
+        if el.tag == "h2":
+            groups.append((el, []))
+        elif groups:
+            groups[-1][1].append(el)
+        else:
+            preamble.append(el)
+    nav, sections = [], list(map(_html, preamble))
+    for index, (heading, children) in enumerate(groups, 1):
+        label = escape("".join(heading.itertext()).strip())
+        num = ""
+        if len(groups) > 1:
+            nav.append(f'<a href="#s{index}">{label}</a>')
+            num = f'<span class="num">{index}</span>'
+        sections.append(
+            f'<section id="s{index}"><h2>{num}<span class="section-title">{label}</span>'
+            + _stamp(children, source)
+            + "</h2>"
+            + "".join(map(_html, children))
+            + "</section>"
+        )
+    if nav:
+        sections.insert(
+            0,
+            '<nav class="report-nav" aria-label="章节导航">'
+            '<span class="report-nav-title">目录</span>' + "".join(nav) + "</nav>",
+        )
+    return "".join(sections)
+
+
+def render_standard(article, *, origin="精读", public=False):
+    """Assemble the trusted template without passing its scripts or styles to the model."""
+    template = (
+        Path(__file__).parents[1] / "skills/video-report/assets/report-template.html"
+    ).read_text()
+    before, marker, rest = template.partition('<header class="intro">')
+    _, footer, after = rest.partition("<footer>")
+    if not marker or not footer or "{{BODY}}" not in rest:
+        raise ValueError("Standard 模板缺少题头、正文或页脚")
+    before = before.replace("width=900", "width=device-width,initial-scale=1")
+    before = before.replace(
+        '<meta charset="utf-8">',
+        '<meta charset="utf-8"><meta name="referrer" content="no-referrer">',
+    )
+    css = Path(__file__).with_name("standard.css").read_text()
+    panel = ""
+    if public:
+        # Public exports must contain neither the transcript nor executable script.
+        before = re.sub(r"<script>.*?</script>", "", before, flags=re.S)
+        after = re.sub(r"<script>.*?</script>", "", after, flags=re.S)
+    else:
+        css = Path(__file__).with_name("sources.css").read_text() + "\n" + css
+        panel = source_panel(article.source)
+    before = before.replace("</style>", css + "</style>").replace(
+        "{{TITLE}}", escape(article.titles[0])
+    )
+    after = after.replace("</body>", panel + "</body>")
+    body = deepcopy(article.body)
+    for parent in list(body.iter()):
+        for pos, child in enumerate(parent):
+            if child.tag == "ul" and child.get("class") == "branches":
+                wrapper = _element("div", child.attrib.pop("class"))
+                wrapper.append(child)
+                parent[pos] = wrapper
+    for group in list(body.iter("dl")):
+        _format_group(group)
+    title = body[0]
+    body.remove(title)
+    intro = _html(title)
+    if len(body) and body[0].tag == "p" and not body[0].get("class"):
+        lead = body[0]
+        body.remove(lead)
+        lead.set("class", "lead")
+        intro += _html(lead)
+    credit = _attribution(article.source)
+    if credit:
+        intro += f'<p class="meta">{credit}</p>'
+    if not public:
+        before += '<button type="button" class="open meta" hidden>对照原文</button>'
+    notes = (
+        "仅依据本次实际选取的原声音画片段。"
+        if origin == "音画直读"
+        else "根据视频转写及实际取用的辅助材料整理。"
+    )
+    notes += "章节时间表示引用材料的最早起点和最晚终点，中间可能不连续。"
+    return (
+        before
+        + marker
+        + intro
+        + "</header>"
+        + _sections(body, article.source)
+        + "<details><summary>来源说明</summary>"
+        + notes
+        + "</details>"
+        + footer
+        + after
+    )

@@ -32,7 +32,7 @@ def _semantics(tag, attr):
     if tag == "th" and attr.get("scope") in {"row", "col", "rowgroup", "colgroup"}:
         result += f' scope="{attr["scope"]}"'
     if tag == "ol" and "reversed" in attr:
-        result += " reversed"
+        result += ' reversed="reversed"'
     if tag == "ol" and attr.get("type") in {"1", "a", "A", "i", "I"}:
         result += f' type="{attr["type"]}"'
     numbers = {
@@ -50,7 +50,8 @@ def _semantics(tag, attr):
 
 
 class Article(HTMLParser):
-    def __init__(self, draft: str, source: Evidence, *, imported: bool):
+    def __init__(self, draft: str, source: Evidence, *, imported: bool, standard=False):
+        self.standard = standard
         super().__init__()
         self.source = source
         self.document = imported and bool(re.match(r"\s*<(?:!doctype\s+html|html\b)", draft, re.I))
@@ -72,6 +73,15 @@ class Article(HTMLParser):
         if not imported and not self.bindings:
             raise ValueError("新稿没有来源绑定")
         self.html = "".join(self.out)
+        if standard:
+            from .standard import parse_body
+
+            self.body = parse_body(self.html)
+
+    def review_notes(self):
+        from .standard import review_notes
+
+        return review_notes(self)
 
     def _references(self, tag, attrs):
         refs = [v for k, v in attrs if k in ("data-source-units", "data-source-evidence")]
@@ -118,6 +128,8 @@ class Article(HTMLParser):
             self._check_source(attr.get("href") or "")
         if self.skip or (self.document and (
             tag in {"nav", "footer", "details", "script", "style"} or classes & DECORATION
+            or (tag == "button" and "open" in classes and "hidden" in attr)
+            or (tag == "meter" and attr.get("aria-hidden") == "true")
         )):
             if tag not in VOID:
                 self.skip += 1
@@ -125,6 +137,8 @@ class Article(HTMLParser):
         if tag == "br":
             self.out.append("<br>")
             return
+        if self.standard and len(self.stack) >= 80:
+            raise ValueError("正文嵌套过深，请改用并列条目")
         if tag not in TAGS or "data-source-frames" in attr:
             raise ValueError(f"不支持的正文或画面绑定 <{tag}>")
         parent = self.stack[-1][0] if self.stack else ""
@@ -140,6 +154,12 @@ class Article(HTMLParser):
         if tag == "col":
             self.out.append(f"<col{attributes}>")
             return
+        if self.standard:
+            from .standard import component_for
+
+            component = component_for(tag, classes)
+            if component:
+                attributes += f' class="{component}"'
         if self.document and (classes & COMPONENTS):
             attributes += f' class="{" ".join(sorted(classes & COMPONENTS))}"'
         if tag == "table":
@@ -201,7 +221,17 @@ def _attribution(source):
             + escape(text[url.end():]))
 
 
+def source_panel(source):
+    records = json.dumps(source.records(), ensure_ascii=False, separators=(",", ":"))
+    template = Path(__file__).with_name("sources.html").read_text()
+    return template.replace("{{records}}", records.replace("<", r"\u003c"))
+
+
 def render(article: Article, *, origin: str) -> str:
+    if article.standard:
+        from .standard import render_standard
+
+        return render_standard(article, origin=origin)
     source = article.source
     template = Path(__file__).with_name("reader.html").read_text()
     anchors = "".join(
@@ -220,7 +250,7 @@ def render(article: Article, *, origin: str) -> str:
         "nav": f'<nav aria-label="章节"><b>目录</b>{anchors}</nav>' if anchors else "",
         "origin": escape(origin),
         "attribution": _attribution(source),
-        "records": json.dumps(source.records(), ensure_ascii=False, separators=(",", ":"))
-        .replace("<", r"\u003c"),
+        "panel": source_panel(source),
+        "source_css": Path(__file__).with_name("sources.css").read_text(),
     }
     return re.sub(r"\{\{(\w+)\}\}", lambda match: fields[match[1]], template)

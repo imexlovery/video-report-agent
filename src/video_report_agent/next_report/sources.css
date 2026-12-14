@@ -1,0 +1,26 @@
+.cited{position:relative}
+.cite{position:absolute;right:-42px;top:0;width:36px;height:34px;color:#999;line-height:1;font:600 20px Georgia,serif}
+.cite::after{content:"“";display:block;border:1px solid #dedede;border-radius:50%;width:20px;height:20px;line-height:26px;margin:auto}
+.cited:hover>.cite,.cite:focus-visible,.cite:hover{color:#111;text-decoration:none}
+.cited:hover>.cite:after,.cite:focus-visible:after{border-color:#333}
+td>.cite,th>.cite,pre>.cite{position:static;display:block;margin-top:4px}
+.highlight{background:#f4f4f4;outline:5px solid #f4f4f4}
+dialog{width:min(506px,100%);height:100dvh;max-height:none;max-width:none;border:0;border-left:1px solid var(--line);margin:0 0 0 auto;padding:0;color:inherit;background:white}
+dialog::backdrop{background:#12121238}
+dialog[open]{display:flex;flex-direction:column}
+.panel{padding:22px 24px 0;border-bottom:1px solid var(--line)}
+.dialog-head{font-size:19px;font-weight:600}
+.close{font-size:26px;line-height:32px;width:32px;margin-left:auto}
+#query{border:1px solid #ddd;border-radius:7px;width:100%;margin:16px 0 8px;padding:8px 12px;background:#fcfcfc}
+.tabs button{font-size:14px;color:#666;padding:10px 0;border-bottom:2px solid transparent}
+.tabs [aria-pressed=true]{color:#111;border-color:#111;font-weight:600}
+#rows{margin:0;padding:6px 24px 40px;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
+#rows section{padding:17px 0;border-bottom:1px solid var(--line)}
+#rows p{margin:.45em 0 0;line-height:1.8}
+#rows .marked{border-left:2px solid #333;padding-left:14px}
+.stamp{font-size:13px;gap:9px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.stamp button{margin-left:auto;text-decoration:underline;text-underline-offset:3px}
+.stamp strong{font-weight:600}
+.note{color:#686868;font-size:14px;padding:12px 0}
+#rows .excerpt{background:#f6f6f6;padding:14px 16px;margin-top:10px}
+.excerpt summary{font-size:13px;color:var(--muted);cursor:pointer}

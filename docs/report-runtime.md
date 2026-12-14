@@ -104,6 +104,15 @@ flowchart TD
 
 例如，原文只有一个清楚的结论时可以当轮交稿。遇到读数分歧时，作者可以先查两处画面，保存草稿后对照原句，再回听其中一句，最后只改一行并提交。程序没有为不同视频指定不同的步骤。
 
+### Standard 写作与排版
+
+独立模块及 URL 入口在选用 Next、agent、精读时自动使用 Standard。转写和原生音画共用同一套规则。速览、旧 workflow、离线导入与默认 Pi 生成保持原有入口。无需额外模型或排版调用。
+
+- 每轮都发送[共用编辑要求](../src/video_report_agent/next_report/writing.txt)的内容部分与[精读组件说明](../src/video_report_agent/next_report/standard.txt)。作者决定主线、论据、例子、分歧和章节。长转写建议先让同一作者用 `review` 对照初稿，工具会列出跨度较大的未直接引用区间。引用稀疏只能提示回查，不能据此判断遗漏。作者仍可直接提交。
+- 程序从通过校验的语义 HTML 重建正文。分类、依据、观点、对比、同口径数字与百分比均用 `dl` 表达，每个 `div` 包含一对 `dt` 与 `dd`，定位在正文项上。组件不限制同组项数。长定义改用整组通栏详解。百分比不是单个有效百分数时整组回到文字。列表、表格、解释框和归纳框同样按内容选用。模型不能传入 CSS、脚本和任意页面属性。
+- [程序渲染器](../src/video_report_agent/next_report/standard.py)直接复用 Pi 的 Standard 母版，补齐题头、归属、章节链接和深浅主题。章节时间取本章所引原文的最早起点和最晚终点。单机报告可打开段落旁的引号核查原文。公开导出独立生成，不嵌入来源面板、脚本或完整转写。
+- 初稿未通过时，作者可以根据行号执行 `edit` 后直接提交。连续修正不丢失前一步，已有有效稿只有在新稿通过后才会更新。启用 `--repair` 时本地还可去除紧贴强调标签开头的零宽空格。已识别 GPT 型号通过 Responses 生成精读时，每轮输出上限为 16000 token，含推理。其余传输和速览沿用原有长度策略，订阅以客户端回执为准。
+
 ### 证据、预算与失败
 
 - 原文与媒体分开保存，转写不被改写。正文用 `data-source-units` 绑定单元。引用 `data-source-evidence` 的 av 编号须在同处引用对应 unit。原生模式禁止引用未提供过的片段。程序能确认发送范围，不能保证模型读懂了材料。
@@ -122,4 +131,4 @@ flowchart TD
 
 ## 评测
 
-采用[双向盲评与事实探针](report-evaluation.md#双向盲评与事实探针)，固定同一转写、模型、档位和写作要求，分开比较编排和供应商。订阅与 API 的系统上下文、缓存和计量不同。程序验证引用不能替代事实核查。测试用 `uv run pytest -q tests/test_next_agent.py tests/test_next_providers.py tests/test_next_bridge.py`，使用 HTTP Mock 与合成转写。
+采用[双向盲评与事实探针](report-evaluation.md#双向盲评与事实探针)，固定同一转写、模型、档位和写作要求，分开比较编排和供应商。订阅与 API 的系统上下文、缓存和计量不同。程序验证引用不能替代事实核查。测试用 `uv run pytest -q tests/test_next_standard.py tests/test_next_agent.py tests/test_next_providers.py tests/test_next_bridge.py`，使用 HTTP Mock 与合成转写。
