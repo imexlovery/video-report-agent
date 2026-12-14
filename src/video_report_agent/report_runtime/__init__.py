@@ -8,11 +8,11 @@ from typing import Protocol
 
 from ..next_report.evidence import Evidence
 from ..next_report.render import Article, render
-from ..report_eval.costs import RATES, estimate, responses_cost
 from ..trace import RunTrace
+from .accounting import record_result
+from .config import ASTRA as ASTRA
+from .config import CODEX, media_capable
 from .normalize import normalize
-
-ASTRA = "gpt-6.3-astra"
 
 
 def shared_material(transcript):
@@ -30,6 +30,7 @@ class Session:
     model: str
     effort: str
     max_calls: int = 3
+    provider: str = field(kw_only=True)
     calls: list = field(default_factory=list, init=False)
     stages: list = field(default_factory=list, init=False)
     source: Evidence | None = field(default=None, init=False)
@@ -42,7 +43,16 @@ class Session:
     brief: bool = False
     trace_root: Path | None = None
 
+    @property
+    def billing(self):
+        return "subscription" if self.provider == CODEX else "api"
+
+    @property
+    def supports_media(self):
+        return media_capable(self.provider, self.model)
+
     def snapshot(self, data):
+        data.update(provider=self.provider, billing=self.billing)
         path = self.output / "receipt.json"
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, default=str, indent=2))
@@ -51,25 +61,22 @@ class Session:
     def ask(self, name, prompt, media=None, limit=6000):
         if len(self.calls) >= self.max_calls or any(c["name"] == name for c in self.calls):
             raise ValueError("请求超额或重复")
-        if media and self.model != ASTRA:
+        if media and not self.supports_media:
             raise ValueError("此模型未启用音画输入")
         start = time.monotonic()
-        record = dict(name=name, status="failed")
+        record = dict(
+            name=name,
+            status="failed",
+            provider=self.provider,
+            billing=self.billing,
+        )
         self.calls.append(record)
         self.snapshot(dict(status="running", model=self.model, calls=self.calls))
         (self.output / f"request-{len(self.calls)}.txt").write_text(prompt)
         try:
             with RunTrace(self.trace_root or self.output).span("model", operation=name):
                 result = self.backend(self.model, self.effort, prompt, media or [], limit)
-            record.update(model=result["model"], usage=result["usage"])
-            if result.get("subscription"):
-                record.update(billing="subscription", media_reads=result.get("media_reads", 0))
-                if result["model"] in RATES and result["usage"] is not None:
-                    u = result["usage"]
-                    if not u.get("cache_write_input_tokens"):
-                        record["api_equivalent"] = estimate(u, RATES[result["model"]])
-            elif result["model"] in RATES and result["usage"] is not None:
-                record["cost"] = responses_cost(result["model"], result["usage"])
+            record_result(record, self.provider, result)
             if result["status"] != "completed" or not result["text"].strip():
                 raise ValueError("未正常成稿")
             record["status"] = "ok"
@@ -104,7 +111,7 @@ class Session:
             self.video = video
             if not 1 <= self.max_calls <= 6:
                 raise ValueError("请求上限须为 1 到 6")
-            if self.native and (not video or self.model != ASTRA):
+            if self.native and (not video or not self.supports_media):
                 raise ValueError("直读仅限已提供视频的 Astra")
             plugins, filters = tuple(plugins), tuple(filters)
             pipeline = (*plugins, *filters)
@@ -181,3 +188,43 @@ class Session:
                 max_calls=self.max_calls,
             )
             self.snapshot(data)
+
+
+def build_session(
+    output,
+    chosen,
+    *,
+    transcript=None,
+    terms=False,
+    verify=False,
+    native=False,
+    max_calls=4,
+    brief=False,
+    trace_root=None,
+):
+    """One factory for URL workers, embedded use and the standalone CLI."""
+    from .config import selection
+    from .providers import bind
+
+    if set(chosen) != {"provider", "model", "thinking"} or any(not v for v in chosen.values()):
+        raise ValueError("缺少冻结的 Provider、Model 或 Thinking")
+    chosen = selection(**chosen, defaults=False)
+    if (native or verify) and not media_capable(chosen["provider"], chosen["model"]):
+        raise ValueError("当前 Provider 和模型不支持音画")
+    if native and (terms or verify or transcript is not None):
+        raise ValueError("直读与转写插件不兼容")
+    if verify and not terms:
+        raise ValueError("局部核查需要疑点定位")
+    shared = shared_material(transcript) if terms and transcript and max_calls > 1 else ""
+    return Session(
+        output,
+        bind(chosen, shared),
+        chosen["model"],
+        chosen["thinking"],
+        provider=chosen["provider"],
+        max_calls=max_calls,
+        shared=shared,
+        native=native,
+        brief=brief,
+        trace_root=trace_root,
+    )

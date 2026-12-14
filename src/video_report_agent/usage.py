@@ -155,7 +155,7 @@ def _llm_costs(run):
     for event in next_calls(run):
         calls += 1
         usage = event["message"]["usage"]
-        tokens += usage["totalTokens"]
+        tokens += usage.get("totalTokens", 0)
         if "cost" in usage:
             estimates.append(usage["cost"]["total"])
         else:

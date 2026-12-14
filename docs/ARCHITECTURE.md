@@ -34,7 +34,7 @@
 
 `--generate` 使用 [Next 写作要求](../src/video_report_agent/next_report/writing.txt)，通过 Local Pi RPC 一次提交完整输入，不提供文件或命令工具。与原入口共用进程管理、事件消费和完成判断。只取正常结束的最终助手文本。导入旧稿直接从正文处理开始，无 Pi 会话。程序按允许的语义标签重建正文、校验引用，把文字来源与音画来源分别写进 `data-source-units` 和 `data-source-evidence`，最后套用内置阅读器。直接引用与关联的核查记录分开展示。未绑定的导入稿只提供转写检索。
 
-单独的[运行时实验入口](report-runtime.md)复用这里的证据与阅读器，直接调用模型并按请求上限运行可选插件。默认 CLI 和 Next 的 Pi 入口保持独立。
+单独的[运行时实验入口](report-runtime.md)复用这里的证据与阅读器，通过显式 Provider 绑定 Codex 订阅、Responses 或 Chat Completions 并按预算运行可选插件。默认 CLI 和 Next 的 Pi 入口保持独立。
 
 此路径写入独立新目录，无共享缓存或数据库操作。输入须能放进所选模型的上下文。它省去模板读写、二次校订和图示，暂不支持 Docker、模型切换、下载和转写。原有流水线及其默认选项独立保留。
 

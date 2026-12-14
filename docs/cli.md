@@ -1,7 +1,6 @@
 # Video Report CLI 使用指南
 
-新的[独立运行时](report-runtime.md)通过 generate --runtime next 或 python -m video_report_agent.report_runtime 选择，可在不安装 Pi 的环境里用已登录 ChatGPT 的 Codex CLI 成稿。
-
+[Next 独立运行时](report-runtime.md)支持 Codex 订阅、OpenAI Responses、兼容 Chat Completions 和 DeepSeek 官方接口。URL 任务选 `generate --runtime next --provider …`，已有转写或本地视频选 `python -m video_report_agent.report_runtime --provider …`。Next 需要明确指定 Provider。
 
 简体中文 | [English](cli.en.md) · [项目首页](../README.md)
 

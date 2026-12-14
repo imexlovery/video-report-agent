@@ -30,7 +30,7 @@ from .media_config import is_mlx_model, resolve_media_config
 from .paraformer import CloudAsrError, ParaformerBackend
 from .pi import PI_AGENT_DIR, PiError, PiRunner, initialize_pi_config
 from .report_image import render_report_image
-from .report_runtime.bridge import NativeFailure
+from .report_runtime.bridge import NativeFailure, validate_route
 from .retention import cleanup_media
 from .reuse import (
     acquire_cache,
@@ -142,12 +142,11 @@ def create_run(
         if transcript_sources is None or "asr" in transcript_sources
         else {}
     )
-    native={}
+    native = {}
     if runtime_name not in ("pi", "next"):
         raise ValueError("未知生成运行时")
     if runtime_name == "next" and not transcript_only:
-        from .report_runtime import ASTRA
-        from .report_runtime.config import credential, selection, settings
+        from .report_runtime.config import credential, media_capable, selection, settings
 
         if model_recovery or report_inspection:
             raise ValueError("Next 不使用 Pi 的回退或检查器")
@@ -155,12 +154,17 @@ def create_run(
         if not isinstance(spec, dict) or set(spec) - {"provider", "model", "thinking"}:
             raise ValueError("Next 只接受模型和档位")
         model_selection = selection(**spec)
-        if visual_enhancement and model_selection["model"] != ASTRA:
+        if visual_enhancement and not media_capable(
+            model_selection["provider"], model_selection["model"]
+        ):
             raise ValueError("局部核查需要 Astra")
         if db is None:
-            credential()
+            credential(model_selection["provider"])
         native["next_runtime"] = settings(
-            terms=term_correction, verify=visual_enhancement, public=hosted
+            terms=term_correction,
+            verify=visual_enhancement,
+            public=hosted,
+            provider=model_selection["provider"],
         )
         diagrams = style_edit = False
     diagrams = diagrams and report_mode != "brief"
@@ -248,6 +252,8 @@ def generate(
 
     trace = RunTrace(run)
     try:
+        if metadata.get("next_runtime"):
+            validate_route(metadata)
         documents = store.documents(run.name)
         prepared = json.loads(documents["source-preparation.json"]) if (
             documents.get("source-preparation.json")

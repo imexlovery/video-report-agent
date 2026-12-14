@@ -21,10 +21,11 @@ def main():
     for command in ("generate", "transcribe"):
         run = sub.add_parser(command)
         run.add_argument("url")
-        if command=="generate":
-            run.add_argument("--runtime",choices=["pi","next"])
-            run.add_argument("--model",help="Next 模型")
-            run.add_argument("--effort",choices=["low","medium","high"])
+        if command == "generate":
+            run.add_argument("--runtime", choices=["pi", "next"])
+            run.add_argument("--provider")
+            run.add_argument("--model", help="Next 模型")
+            run.add_argument("--thinking", "--effort", dest="effort")
         login = run.add_mutually_exclusive_group()
         login.add_argument("--browser", help="仅需要登录时读取本机所选浏览器")
         login.add_argument("--cookies", type=Path, help="仅需要登录时读取本机 Cookie 文件")
@@ -160,10 +161,11 @@ def main():
             engine = args.runtime or runtime()
             if engine == "next":
                 extra = dict(
-                    runtime_name="next", model_selection=selection(args.model, args.effort)
+                    runtime_name="next",
+                    model_selection=selection(args.model, args.effort, provider=args.provider),
                 )
-            elif args.model or args.effort:
-                parser.error("--model 和 --effort 仅适用于 Next")
+            elif args.provider or args.model or args.effort:
+                parser.error("--provider、--model 和 --thinking 仅适用于 Next")
         status = generate(
             create_run(
                 args.runs,

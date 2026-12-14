@@ -1,11 +1,19 @@
-"""Native model routing. Persist the selection, never the credential or an endpoint."""
+"""Resolve a logical route without inspecting unrelated credentials or loading Pi."""
 
 import os
+from hashlib import blake2s
+from urllib.parse import urlsplit
 
-from ..report_eval.costs import RATES
+from ..report_eval.direct import auth_headers
 from .codex import login
 
-MODELS = tuple(RATES)
+CODEX = "openai-codex"
+RESPONSES = "openai-responses"
+CHAT = "openai-chat"
+DEEPSEEK = "deepseek"
+PROVIDERS = (CODEX, RESPONSES, CHAT, DEEPSEEK)
+ASTRA = "gpt-6.3-astra"
+MODELS = (ASTRA, "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna")
 LEVELS = ("low", "medium", "high")
 
 
@@ -16,24 +24,113 @@ def runtime():
     return name
 
 
-def selection(model=None, thinking=None, *, provider="openai-codex"):
-    if provider != "openai-codex":
-        raise ValueError("Next 仅使用 Codex 的 ChatGPT 订阅")
+def provider_name(value=None):
+    name = os.getenv("VREPORT_PROVIDER") if value is None else value
+    if name not in PROVIDERS:
+        raise ValueError("请显式选择有效的 VREPORT_PROVIDER 或 --provider")
+    return name
+
+
+def levels(provider):
+    if provider == CHAT:
+        return ("default", "none", "minimal", *LEVELS, "xhigh")
+    if provider == DEEPSEEK:
+        return ("default", "none", "low", "high", "max")
+    if provider == RESPONSES:
+        return ("default", "none", *LEVELS, "xhigh")
+    return LEVELS
+
+
+def media_capable(provider, model):
+    return provider in (CODEX, RESPONSES) and model == ASTRA
+
+
+def selection(model=None, thinking=None, *, provider=None, defaults=True):
+    provider = provider_name(provider)
+    if defaults and model is None:
+        model = os.getenv("VREPORT_MODEL")
+    if defaults and thinking is None:
+        thinking = os.getenv("VREPORT_THINKING")
     if model is None:
-        model = os.getenv("VREPORT_MODEL") or "gpt-6.2-sol"
+        model = {CODEX: "gpt-6.2-sol", RESPONSES: "gpt-6.2-sol", DEEPSEEK: "deepseek-flash"}.get(
+            provider
+        )
+    if (
+        not isinstance(model, str)
+        or not model.strip()
+        or model != model.strip()
+        or not model.isprintable()
+    ):
+        raise ValueError("请指定有效的 Next 模型 ID")
+    if provider == CODEX and model not in MODELS:
+        raise ValueError("Codex 未配置该模型")
     if thinking is None:
-        thinking = os.getenv("VREPORT_THINKING", "high" if model == "gpt-6.2-sol" else "low")
-    if model not in MODELS or thinking not in LEVELS:
-        raise ValueError("Next 模型或思考档位无效，请检查 VREPORT_MODEL 和 VREPORT_THINKING")
+        if provider in (CHAT, DEEPSEEK) or model not in MODELS:
+            thinking = "default"
+        else:
+            thinking = "high" if model == "gpt-6.2-sol" else "low"
+    if thinking not in levels(provider):
+        raise ValueError("所选 Provider 不支持该思考档位")
     return dict(provider=provider, model=model, thinking=thinking)
 
 
-def credential():
-    login()
-    return "codex-chatgpt"
+def chat_url():
+    base = os.getenv("VREPORT_CHAT_BASE_URL", "").strip().rstrip("/")
+    try:
+        url = urlsplit(base)
+        host = url.hostname
+        port = url.port
+    except ValueError:
+        raise ValueError("Chat API 地址无效") from None
+    local = host in ("localhost", "127.0.0.1", "::1")
+    if (
+        not host
+        or url.username is not None
+        or url.password is not None
+        or url.query
+        or url.fragment
+        or "\\" in base
+        or port == 0
+        or any(c.isspace() for c in base)
+        or not base.isprintable()
+        or url.scheme not in (("http", "https") if local else ("https",))
+    ):
+        raise ValueError("VREPORT_CHAT_BASE_URL 需为无凭据 HTTPS 地址，本机可用 HTTP")
+    return base if base.endswith("/chat/completions") else base + "/chat/completions"
 
 
-def settings(*, terms=False, verify=False, public=False):
+def chat_limit():
+    name = os.getenv("VREPORT_CHAT_TOKEN_FIELD", "max_tokens")
+    if name not in ("max_tokens", "max_completion_tokens", "omit"):
+        raise ValueError("VREPORT_CHAT_TOKEN_FIELD 配置无效")
+    return name
+
+
+def endpoint_id(provider):
+    # Compare the configured route on resume without persisting a private URL or key.
+    if provider != CHAT:
+        return None
+    return blake2s(chat_url().encode(), digest_size=16).hexdigest()
+
+
+def credential(provider=None):
+    name = provider_name(provider)
+    if name == CODEX:
+        login()
+        return "codex-chatgpt"
+    if name == CHAT:
+        chat_url()
+        chat_limit()
+    env = {RESPONSES: "OPENAI_API_KEY", CHAT: "VREPORT_CHAT_API_KEY", DEEPSEEK: "DEEPSEEK_API_KEY"}[
+        name
+    ]
+    if not os.getenv(env):
+        raise ValueError(f"缺少 {env}")
+    auth_headers(os.environ[env])
+    return env
+
+
+def settings(*, terms=False, verify=False, public=False, provider=None):
     try:
         limit = int(os.getenv("VREPORT_MAX_CALLS", "4"))
     except ValueError:
@@ -42,4 +139,7 @@ def settings(*, terms=False, verify=False, public=False):
         raise ValueError("VREPORT_MAX_CALLS 范围为 1 到 6")
     if public and verify:
         raise ValueError("Public 暂不接受媒体插件")
-    return dict(terms=bool(terms or verify), verify=bool(verify), public=public, max_calls=limit)
+    options = dict(terms=bool(terms or verify), verify=bool(verify), public=public, max_calls=limit)
+    if provider == CHAT:
+        options.update(endpoint_id=endpoint_id(provider), token_field=chat_limit())
+    return options

@@ -1,0 +1,72 @@
+"""One non-streaming Chat Completions call. Only completion text enters the report."""
+
+import httpx
+
+from ..report_eval.direct import auth_headers
+
+
+def usage(raw):
+    if not isinstance(raw, dict):
+        return None
+    inputs, output = raw.get("prompt_tokens"), raw.get("completion_tokens")
+    if any(type(v) is not int or v < 0 for v in (inputs, output)):
+        return None
+    details = raw.get("prompt_tokens_details")
+    hit = details.get("cached_tokens") if isinstance(details, dict) else None
+    hit = raw.get("prompt_cache_hit_tokens", hit)
+    miss = raw.get("prompt_cache_miss_tokens")
+    if hit is None and type(miss) is int:
+        hit = inputs - miss
+    if (
+        type(hit) is not int
+        or not 0 <= hit <= inputs
+        or (miss is not None and (type(miss) is not int or miss + hit != inputs))
+    ):
+        hit = None
+    result = dict(input_tokens=inputs, output_tokens=output, total_tokens=inputs + output)
+    if hit is not None:
+        result["cached_input_tokens"] = hit
+    details = raw.get("completion_tokens_details")
+    reasoning = details.get("reasoning_tokens") if isinstance(details, dict) else None
+    if type(reasoning) is int and 0 <= reasoning <= output:
+        result["reasoning_output_tokens"] = reasoning
+    return result
+
+
+def chat(key, url, *, deepseek=False, token_field="max_tokens"):
+    headers = auth_headers(key)
+
+    def request(model, effort, prompt, media, limit):
+        if media:
+            raise ValueError("Chat 路径只支持文字")
+        payload = dict(model=model, messages=[dict(role="user", content=prompt)])
+        if token_field != "omit":
+            payload[token_field] = limit
+        if effort != "default":
+            if deepseek:
+                payload["thinking"] = {"type": "disabled" if effort == "none" else "enabled"}
+            if not deepseek or effort != "none":
+                payload["reasoning_effort"] = effort
+        res = httpx.post(url, json=payload, headers=headers, timeout=240, follow_redirects=False)
+        res.raise_for_status()
+        data = res.json()
+        choices = data.get("choices")
+        choice = choices[0] if isinstance(choices, list) and len(choices) == 1 else {}
+        msg = choice.get("message") or {}
+        text = msg.get("content")
+        valid = (
+            choice.get("finish_reason") == "stop"
+            and isinstance(text, str)
+            and not msg.get("tool_calls")
+            and not msg.get("function_call")
+            and not msg.get("refusal")
+            and not data.get("error")
+        )
+        return dict(
+            model=data.get("model") or model,
+            usage=usage(data.get("usage")),
+            text=text if valid else "",
+            status="completed" if valid else "failed",
+        )
+
+    return request

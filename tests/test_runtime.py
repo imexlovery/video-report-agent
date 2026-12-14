@@ -20,7 +20,13 @@ def run(tmp_path, replies, model=ASTRA, budget=3, **kwargs):
 
     seq = iter(replies)
     s = Session(
-        tmp_path / "a", call, model, "low", max_calls=budget, native=kwargs.pop("native", False)
+        tmp_path / "a",
+        call,
+        model,
+        "low",
+        provider="openai-responses",
+        max_calls=budget,
+        native=kwargs.pop("native", False),
     )
     s.run(None if s.native else T, **kwargs)
     return s
@@ -162,7 +168,7 @@ def test_generator_plugins_and_response_model(tmp_path):
     def marker(s):
         s.hints.append("test")
 
-    s = Session(tmp_path / "test", call, ASTRA, "low")
+    s = Session(tmp_path / "test", call, ASTRA, "low", provider="openai-responses")
     s.run(T, plugins=iter([marker]))
     assert s.hints == ["test"]
     assert float(s.calls[0]["cost"]["total_usd"]) == 0.000006
@@ -200,7 +206,7 @@ def test_reuse_verbatim_prefix(tmp_path):
             ),
         )
 
-    s = Session(tmp_path / "cached", call, ASTRA, "low", shared=shared)
+    s = Session(tmp_path / "cached", call, ASTRA, "low", provider="openai-responses", shared=shared)
     s.run(T, plugins=[select])
     assert len(prompts) == 2
     for p in prompts:
@@ -209,14 +215,16 @@ def test_reuse_verbatim_prefix(tmp_path):
         assert p.count(T) == 1 and "prompt_cache_breakpoint" not in blocks[1]
     assert "prompt_cache_breakpoint" not in api.content_blocks("media", [], shared)[0]
     with pytest.raises(ValueError, match="前缀"):
-        Session(tmp_path / "other", call, ASTRA, "low", shared=shared).run(T + "变更")
+        Session(
+            tmp_path / "other", call, ASTRA, "low", provider="openai-responses", shared=shared
+        ).run(T + "变更")
 
 
 def test_missing_usage_not_free(tmp_path):
     def call(*args):
         return dict(model=ASTRA, usage=None, status="completed", text=D)
 
-    s = Session(tmp_path / "run", call, ASTRA, "low")
+    s = Session(tmp_path / "run", call, ASTRA, "low", provider="openai-responses")
     s.run(T)
     assert not json.loads((s.output / "receipt.json").read_text())["priced"]
 
@@ -226,6 +234,7 @@ def test_invalid_terms_retains_receipt(tmp_path, monkeypatch):
 
     from video_report_agent.report_runtime.__main__ import main
 
+    monkeypatch.setenv("VREPORT_PROVIDER", "openai-codex")
     f = tmp_path / "input"
     f.write_text("invalid")
     monkeypatch.setattr("video_report_agent.report_runtime.config.login", lambda: "test")

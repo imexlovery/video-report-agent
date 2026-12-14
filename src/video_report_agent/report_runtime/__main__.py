@@ -1,4 +1,4 @@
-"""Run Next using an existing Codex ChatGPT login."""
+"""Run Next with one selected provider."""
 
 import argparse
 import json
@@ -6,9 +6,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from . import ASTRA, Session, shared_material
-from .codex import codex
-from .config import MODELS, credential, selection, settings
+from . import build_session
+from .config import CODEX, PROVIDERS, credential, media_capable, selection, settings
 from .media import direct_video
 from .plugins import select, verify
 
@@ -25,8 +24,9 @@ def main(argv=None):
     p.add_argument("--video", type=Path)
     p.add_argument("--output", type=Path)
     p.add_argument("--brief", action="store_true")
-    p.add_argument("--model", choices=MODELS)
-    p.add_argument("--effort", choices=["low", "medium", "high"])
+    p.add_argument("--provider", choices=PROVIDERS)
+    p.add_argument("--model")
+    p.add_argument("--thinking", "--effort", dest="effort")
     p.add_argument("--seconds-per-frame", type=int, default=40)
     p.add_argument("--sample-seconds", type=int)
     p.add_argument("--max-calls", type=int)
@@ -35,13 +35,14 @@ def main(argv=None):
     p.add_argument("--repair", action="store_true")
     a = p.parse_args(argv)
     try:
-        config = selection(a.model, a.effort)
-        name = credential()
+        config = selection(a.model, a.effort, provider=a.provider)
+        name = credential(config["provider"])
         if a.max_calls is None:
-            a.max_calls = settings()["max_calls"]
+            a.max_calls = settings(provider=config["provider"])["max_calls"]
     except ValueError as exc:
         p.error(str(exc))
-    a.model, a.effort = config["model"], config["thinking"]
+    capable = media_capable(config["provider"], config["model"])
+    billing = "subscription" if config["provider"] == CODEX else "api"
     if not 1 <= a.max_calls <= 6:
         p.error("请求上限须为 1 到 6")
     if a.doctor:
@@ -53,7 +54,8 @@ def main(argv=None):
                     **config,
                     credential_source=name,
                     max_calls=a.max_calls,
-                    media_capable=a.model == ASTRA,
+                    media_capable=capable,
+                    billing=billing,
                     ffmpeg=bool(shutil.which("ffmpeg")),
                     ffprobe=bool(shutil.which("ffprobe")),
                     network_checked=False,
@@ -63,9 +65,9 @@ def main(argv=None):
         return
     if not a.output:
         p.error("需要 --output")
-    if a.native and (a.model != ASTRA or a.video or a.terms or a.verify):
+    if a.native and (not capable or a.video or a.terms or a.verify):
         p.error("直读仅限 Astra，不能同时使用转写插件")
-    if a.verify and (not a.video or not a.terms or a.model != ASTRA):
+    if a.verify and (not a.video or not a.terms or not capable):
         p.error("局部核查需指定 Astra、--terms 和 --video")
     if not a.native and (a.sample_seconds or a.seconds_per_frame != 40):
         p.error("采样参数仅供直读使用")
@@ -77,15 +79,14 @@ def main(argv=None):
     if a.verify:
         stages.append(verify)
     text = a.transcript.read_text() if a.transcript else None
-    shared = shared_material(text) if a.terms and a.max_calls > 1 else ""
-    engine = Session(
+    engine = build_session(
         a.output,
-        codex,
-        a.model,
-        a.effort,
-        max_calls=a.max_calls,
-        shared=shared,
+        config,
+        transcript=text,
+        terms=a.terms,
+        verify=a.verify,
         native=bool(a.native),
+        max_calls=a.max_calls,
         brief=a.brief,
     )
     engine.run(
@@ -99,7 +100,11 @@ def main(argv=None):
             dict(
                 report=str(a.output.resolve() / "report.html"),
                 calls=len(engine.calls),
-                billing="subscription",
+                **config,
+                billing=billing,
+                estimated_usd=sum(float(c["cost"]["total_usd"]) for c in engine.calls)
+                if all("cost" in c for c in engine.calls)
+                else None,
                 api_equivalent_usd=sum(
                     float(c["api_equivalent"]["total_usd"]) for c in engine.calls
                 )

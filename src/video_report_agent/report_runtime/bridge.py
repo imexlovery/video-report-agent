@@ -6,9 +6,9 @@ import httpx
 
 from ..report_content import fill_video_description
 from ..usage import read_object
-from . import Session, shared_material
-from .codex import codex
-from .config import selection
+from . import build_session
+from .accounting import counts
+from .config import CHAT, chat_limit, endpoint_id
 from .plugins import select, verify
 
 
@@ -16,8 +16,27 @@ class NativeFailure(RuntimeError):
     pass
 
 
+def validate_route(metadata):
+    from .config import credential, selection
+
+    try:
+        chosen = metadata["model_selection"]
+        options = metadata["next_runtime"]
+        if set(chosen) != {"provider", "model", "thinking"} or not all(chosen.values()):
+            raise ValueError("缺少冻结的配置")
+        selection(**chosen, defaults=False)
+        if chosen["provider"] == CHAT and (
+            options.get("endpoint_id") != endpoint_id(CHAT)
+            or options.get("token_field") != chat_limit()
+        ):
+            raise ValueError("Chat 端点或参数已变更")
+        credential(chosen["provider"])
+    except (KeyError, ValueError, TypeError):
+        raise NativeFailure("Next Provider 配置不可用或与提交时不同") from None
+
+
 def generate_report(run: Path, metadata: dict, video=None):
-    chosen = selection(**metadata["model_selection"])
+    chosen = metadata["model_selection"]
     options = metadata["next_runtime"]
     text = (run / "transcript.md").read_text()
     stages = []
@@ -27,19 +46,19 @@ def generate_report(run: Path, metadata: dict, video=None):
         if not video or options["public"]:
             raise ValueError("取证缺少受支持的视频")
         stages.append(verify)
-    prefix = shared_material(text) if stages and options["max_calls"] > 1 else ""
     dest = run / "next"
-    session = Session(
-        dest,
-        codex,
-        chosen["model"],
-        chosen["thinking"],
-        max_calls=options["max_calls"],
-        shared=prefix,
-        brief=metadata["report_mode"] == "brief",
-        trace_root=run,
-    )
     try:
+        validate_route(metadata)
+        session = build_session(
+            dest,
+            chosen,
+            transcript=text,
+            terms=options["terms"],
+            verify=options["verify"],
+            max_calls=options["max_calls"],
+            brief=metadata["report_mode"] == "brief",
+            trace_root=run,
+        )
         session.run(text, video=video, plugins=stages, repair=True)
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         raise NativeFailure(f"Next 生成失败（{type(exc).__name__}）") from None
@@ -67,29 +86,28 @@ def calls(run):
     provider = (
         read_object(run / "input.json").get("model_selection", {}).get("provider", "openai-codex")
     )
-    for item in data.get("calls", []):
-        raw = item.get("usage") or {}
-        details = raw.get("input_tokens_details", {})
-        read = raw.get("cached_input_tokens", details.get("cached_tokens", 0))
-        write = raw.get("cache_write_input_tokens", details.get("cache_write_tokens", 0))
-        inputs = raw.get("input_tokens", 0)
-        outputs = raw.get("output_tokens", 0)
-        usage = dict(
-            input=inputs - read - write,
-            output=outputs,
-            cacheRead=read,
-            cacheWrite=write,
-            totalTokens=inputs + outputs,
-        )
+    frozen = read_object(run / "input.json").get("model_selection", {})
+    if not isinstance(data.get("calls"), list):
+        return []
+    for item in data["calls"]:
+        if not isinstance(item, dict):
+            continue
+        model = item.get("model")
+        if not isinstance(model, str) or not model.strip():
+            model = frozen.get("model") or data.get("model")
+        if not isinstance(model, str) or not model.strip():
+            model = "unknown"
+        usage = counts(item.get("usage"))
         if item.get("cost"):
             usage["cost"] = {"total": float(item["cost"]["total_usd"])}
         results.append(
             dict(
                 stage=item["name"],
+                billing=item.get("billing", data.get("billing")),
                 received_at=item.get("finished_at"),
                 message=dict(
                     provider=provider,
-                    model=item.get("model", data["model"]),
+                    model=model,
                     usage=usage,
                     stopReason="stop" if item["status"] == "ok" else "error",
                 ),

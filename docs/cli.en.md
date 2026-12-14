@@ -1,5 +1,8 @@
 # Video Report CLI
 
+[Next](report-runtime.md) supports Codex with ChatGPT sign-in, the OpenAI Responses API, OpenAI-compatible Chat Completions, and DeepSeek. Set `VREPORT_RUNTIME=next` and explicitly choose `VREPORT_PROVIDER` or pass `--runtime next --provider …` to generate. Use `uv run python -m video_report_agent.report_runtime --provider openai-codex --doctor` for a local check. API adapters require their own keys and never fall back to the subscription.
+
+
 [简体中文](cli.md) | English · [Project README](../README.en.md)
 
 Use a single-video URL or share text containing one link from Bilibili, YouTube, Douyin or Xiaohongshu. Export a transcript or continue to a Standard or Brief report:

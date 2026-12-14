@@ -4,7 +4,6 @@ import subprocess
 from pathlib import Path
 
 from ..next_report.evidence import Evidence
-from . import ASTRA
 
 
 def duration(video: Path):
@@ -70,7 +69,7 @@ def direct_video(seconds_per_frame=40, sample_seconds=None):
     """Full sound or selected audio plus sparse timestamped images, no ASR."""
 
     def native(session):
-        if not session.native or session.model != ASTRA:
+        if not session.native or not session.supports_media:
             raise ValueError("请启用直读模式")
         n = duration(session.video)
         if not 0 < n <= 1200 or not 5 <= seconds_per_frame <= 300:

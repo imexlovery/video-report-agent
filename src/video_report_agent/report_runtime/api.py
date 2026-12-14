@@ -23,11 +23,12 @@ def responses(key, *, shared=""):
     def request(model, effort, prompt, media, limit):
         payload = dict(
             model=model,
-            reasoning=dict(effort=effort),
             store=False,
             max_output_tokens=limit,
             input=[dict(role="user", content=content_blocks(prompt, media, shared))],
         )
+        if effort != "default":
+            payload["reasoning"] = {"effort": effort}
         if shared:
             payload["prompt_cache_options"] = {"mode": "explicit"}
         payload["stream"] = True

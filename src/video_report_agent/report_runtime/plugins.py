@@ -3,7 +3,6 @@
 import json
 
 from ..next_report.evidence import Evidence
-from . import ASTRA
 from .media import clips, duration
 
 
@@ -48,7 +47,7 @@ def select(session):
 
 def verify(session):
     """A single read of bounded audio windows. Labels are tied to original units."""
-    if session.native or session.model != ASTRA or not session.video:
+    if session.native or not session.supports_media or not session.video:
         return "skip:capability"
     if not session.windows:
         return "skip:no_candidates"

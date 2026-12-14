@@ -1,7 +1,7 @@
 import pytest
 
 from video_report_agent import pipeline, usage
-from video_report_agent.report_runtime import bridge, config
+from video_report_agent.report_runtime import config, providers
 from video_report_agent.storage import Store
 
 URL = "BV1qxn16yEvP"
@@ -56,10 +56,11 @@ def fake(key, **kwargs):
 @pytest.mark.parametrize("hosted", [True, False])
 def test_report_and_statistics(tmp_path, monkeypatch, hosted):
     monkeypatch.setenv("VREPORT_OPENAI_API_KEY", "canary-not-persisted")
+    monkeypatch.setenv("VREPORT_PROVIDER", "openai-codex")
     monkeypatch.setenv("VREPORT_MODEL", "gpt-6.2-sol")
     monkeypatch.setattr(config, "login", lambda: "test")
     monkeypatch.setenv("VREPORT_THINKING", "high")
-    monkeypatch.setattr(bridge, "codex", fake(None))
+    monkeypatch.setattr(providers, "codex", fake(None))
     monkeypatch.setattr(pipeline, "PiRunner", lambda **kwargs: pytest.fail("Pi invoked"))
     run = pipeline.create_run(
         tmp_path,
@@ -88,6 +89,7 @@ def test_report_and_statistics(tmp_path, monkeypatch, hosted):
 
 
 def test_no_credential_fallback(monkeypatch):
+    monkeypatch.setenv("VREPORT_PROVIDER", "openai-codex")
     monkeypatch.setenv("PI_API_KEY", "not-openai")
     monkeypatch.setenv("OPENAI_API_KEY", "do-not-use")
     monkeypatch.setenv("PATH", "")
@@ -105,13 +107,14 @@ def test_no_credential_fallback(monkeypatch):
 
 def test_request_error(tmp_path, monkeypatch):
     monkeypatch.setenv("VREPORT_OPENAI_API_KEY", "demo")
+    monkeypatch.setenv("VREPORT_PROVIDER", "openai-codex")
     monkeypatch.setenv("VREPORT_MODEL", "gpt-6.2-sol")
     monkeypatch.setattr(config, "login", lambda: "test")
 
     def raise_error(*args, **kwargs):
         raise ValueError("invalid response")
 
-    monkeypatch.setattr(bridge, "codex", raise_error)
+    monkeypatch.setattr(providers, "codex", raise_error)
     run = pipeline.create_run(
         tmp_path, URL, runtime_name="next", transcript_mode="auto", prepared_source=source()
     )
