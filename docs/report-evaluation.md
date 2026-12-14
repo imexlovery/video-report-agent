@@ -22,6 +22,12 @@ uv run --offline --frozen report-eval summarize .local/evals/experiment \
 
 分享前检查人工选录。只有 HTML 面向分享。它默认用匿名编号，不嵌入原始文件名、报告、提示、日志、便笺和评委原文。公开别名、摘要及便笺摘录只取自操作者提供的 `--guide`。原始材料、说明、CSV 和 JSON 留在本地忽略目录。
 
+### 模型费用与单次调用基线
+
+用 `uv run python -m video_report_agent.report_eval.costs receipts.json` 离线折算美元。输入为单条回执或回执数组，每项含唯一的 `id`、`model` 和 `usage`，或按运行编号保存且每项有 `meta` 的生成账本。只放互不重叠的回执，重试单列。输入总数 `input_tokens` 减去 `cached_input_tokens` 后按未命中价算，输出 `output_tokens` 已含推理。用量不全、未定价模型和非零缓存写入会报错。默认采用 2026-12-14 [Astra 标准短上下文价](https://developers.openai.com/api/docs/pricing)，可用 `--rates rates.json` 整体替换，如 `{"example":[8,0.4,40]}` 依次表示每百万未命中、命中、输出美元价。不同计价时段或服务档位分开算。结果不含转写、工具调用附加费及折扣，不能充当订阅或 API 账单。
+
+显式执行 `uv run python -m video_report_agent.report_eval.direct transcript.md 新目录 [--image grid.jpg]` 会从环境读取 `DEEPSEEK_API_KEY`，向 DeepSeek 官方付费接口发送转写和可选的 JPEG 拼图。仅使用获准提交的材料。固定非思考模式、一次请求、最多 6000 输出 token，复用 Next 规则、来源检查和阅读器。对照时固定转写和规则，只切换拼图。用量保存在 `receipt.json`，有回执仍须检查成稿是否通过渲染。图片未绑定独立证据编号，转写定位不能证明图中事实。此入口仅用于实验，默认生成仍由 Pi 负责。
+
 ### 输入约定
 
 每次生成一个 `jobs/<id>/`，追加批次也可放在 `plus/runs/<id>/`。同目录 `task.txt` 只计字符，`report.html` 只解析结构和文本量。读取 `result.json`，缺结果时保留 `running.json`。以下是最小示例。
