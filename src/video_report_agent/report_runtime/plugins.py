@@ -71,7 +71,7 @@ def verify(session):
         "术语、动作和读数有用的直接观察。禁止猜测前后关系。不清楚就省略。"
         "仅输出 JSON 数组，每项为 [unit编号, audio或screen或subtitle, 观察原文]，"
         "每项观察不超过120字。",
-        clips(session.video, selected.values()),
+        getattr(session.backend, "windows", clips)(session.video, selected.values()),
         limit=1400,
     )
     try:

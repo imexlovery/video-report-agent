@@ -90,7 +90,7 @@ def direct_video(seconds_per_frame=40, sample_seconds=None):
         if sum(len(w["frames"]) for w in session.windows) > 100:
             raise ValueError("帧数超限")
         session.source = Evidence("\n".join(lines))
-        session.media = clips(session.video, session.windows)
+        session.media = getattr(session.backend, "windows", clips)(session.video, session.windows)
         session.hints.append("只依所附音频和画面写作。按片段编号引用，未看到的过程不可补写。")
 
     return native

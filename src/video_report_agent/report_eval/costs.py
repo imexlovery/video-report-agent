@@ -9,6 +9,7 @@ from pathlib import Path
 # https://developers.openai.com/api/docs/pricing
 RATES = {
     "gpt-6.3-astra": ("8", "0.40", "40"),
+    "gpt-6.1-sol": ("2", "0.10", "10"),
     "gpt-6.2-sol": ("2", "0.10", "10"),
     "gpt-6.1-terra": ("1", "0.05", "5"),
     "gpt-6-luna": ("0.10", "0.01", "0.5"),
@@ -16,6 +17,7 @@ RATES = {
 # Explicit prices rather than multipliers (rounding differs for small models).
 WRITE = {
     "gpt-6.3-astra": ("10", "20"),
+    "gpt-6.1-sol": ("2.50", "5"),
     "gpt-6.2-sol": ("2.50", "5"),
     "gpt-6.1-terra": ("1.25", "2.50"),
     "gpt-6-luna": ("0.125", "0.25"),

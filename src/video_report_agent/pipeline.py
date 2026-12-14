@@ -30,6 +30,7 @@ from .media_config import is_mlx_model, resolve_media_config
 from .paraformer import CloudAsrError, ParaformerBackend
 from .pi import PI_AGENT_DIR, PiError, PiRunner, initialize_pi_config
 from .report_image import render_report_image
+from .report_runtime.bridge import NativeFailure
 from .retention import cleanup_media
 from .reuse import (
     acquire_cache,
@@ -89,6 +90,8 @@ def create_run(
     source_access=False,
     source_login=False,
     prepared_source=None,
+    runtime_name="pi",
+    hosted=False,
 ) -> Path:
     if report_mode not in ("standard", "brief"):
         raise ValueError("report_mode must be standard or brief")
@@ -139,11 +142,33 @@ def create_run(
         if transcript_sources is None or "asr" in transcript_sources
         else {}
     )
+    native={}
+    if runtime_name not in ("pi", "next"):
+        raise ValueError("未知生成运行时")
+    if runtime_name == "next" and not transcript_only:
+        from .report_runtime import ASTRA
+        from .report_runtime.config import credential, selection, settings
+
+        if model_recovery or report_inspection:
+            raise ValueError("Next 不使用 Pi 的回退或检查器")
+        spec = model_selection or {}
+        if not isinstance(spec, dict) or set(spec) - {"provider", "model", "thinking"}:
+            raise ValueError("Next 只接受模型和档位")
+        model_selection = selection(**spec)
+        if visual_enhancement and model_selection["model"] != ASTRA:
+            raise ValueError("局部核查需要 Astra")
+        if db is None:
+            credential()
+        native["next_runtime"] = settings(
+            terms=term_correction, verify=visual_enhancement, public=hosted
+        )
+        diagrams = style_edit = False
     diagrams = diagrams and report_mode != "brief"
     drawing = diagram_model_config(diagram_model_selection) if diagrams else None
     run = root.resolve() / uuid.uuid4().hex
     metadata = {
-        **(search_config(search_provider, search_model) if term_correction else {}),
+        **native,
+        **(search_config(search_provider, search_model) if term_correction and not native else {}),
         **({"model_selection": model_selection} if model_selection else {}),
         **({"model_recovery": model_recovery} if model_recovery else {}),
         **({"diagram_model_selection": drawing} if drawing else {}),
@@ -636,18 +661,32 @@ def generate(
             runner_options = dict(metadata.get("model_selection", {}))
             if metadata.get("model_recovery"):
                 runner_options["model_recovery"] = metadata["model_recovery"]
-            runner = PiRunner(review=metadata.get("report_inspection", False), **runner_options)
+            native=metadata.get("next_runtime")
+            runner = None if native else PiRunner(
+                review=metadata.get("report_inspection", False), **runner_options
+            )
+            video=None
             if metadata.get("visual_enhancement", False):
                 update("VISUAL_ANALYSIS")
-                initialize_pi_config(PI_AGENT_DIR)
+                if not native:
+                    initialize_pi_config(PI_AGENT_DIR)
                 with trace.span("visual", input={"artifact": "transcript.md"}) as detail:
-                    video = next((p for p in (run / "download").glob("source.*")
-                                  if p.suffix in {".mp4", ".mkv", ".webm"}), None)
+                    video = next(
+                        (
+                            p
+                            for p in (run / "download").glob("source.*")
+                            if p.suffix in {".mp4", ".mkv", ".webm"}
+                        ),
+                        None,
+                    )
                     if metadata.get("download_audio_only"):
                         video = None
                     if video is None:
                         media, reused = reuse_download(
-                            source, run, request_subtitles=False, audio_only=False,
+                            source,
+                            run,
+                            request_subtitles=False,
+                            audio_only=False,
                             database_path=store.path,
                         )
                         if media is None:
@@ -661,36 +700,65 @@ def generate(
                         for info in (run / "download").glob("*.info.json"):
                             store.document(run.name, "download/" + info.name, info.read_text())
                         detail.update(reused_from=reused)
-                    try:
-                        manifest = sample_frames(video, run, run / "canonical-transcript.jsonl")
-                        invocation = describe_frames(
-                            run, provider=runner.provider, model=runner.model,
-                            thinking=runner.thinking, api_key=runner.api_key,
-                            agent_dir=PI_AGENT_DIR,
-                        )
-                        detail.update(output={"frames": manifest["actual_frames"],
-                                              "artifact": "visual/observations.jsonl"},
-                                      request_seconds=invocation["request_seconds"])
-                    finally:
-                        store.capture(run, execution_id, names=VISUAL_DOCUMENTS)
-                        for frame in (run / "visual" / "frames").glob("*.jpg"):
-                            store.artifact(run.name, str(frame.relative_to(run)), frame, "resource")
+                    if not native:
+                        try:
+                            manifest = sample_frames(video, run, run / "canonical-transcript.jsonl")
+                            invocation = describe_frames(
+                                run,
+                                provider=runner.provider,
+                                model=runner.model,
+                                thinking=runner.thinking,
+                                api_key=runner.api_key,
+                                agent_dir=PI_AGENT_DIR,
+                            )
+                            detail.update(
+                                output={
+                                    "frames": manifest["actual_frames"],
+                                    "artifact": "visual/observations.jsonl",
+                                },
+                                request_seconds=invocation["request_seconds"],
+                            )
+                        finally:
+                            store.capture(run, execution_id, names=VISUAL_DOCUMENTS)
+                            for frame in (run / "visual" / "frames").glob("*.jpg"):
+                                store.artifact(
+                                    run.name, str(frame.relative_to(run)), frame, "resource"
+                                )
             update("GENERATING")
             with trace.span(
                 "agent",
-                backend=runner.provider,
-                model=runner.model,
+                backend="next" if native else runner.provider,
+                model=runner_options["model"] if native else runner.model,
                 input={"artifact": "transcript.md"},
             ) as detail:
-                asyncio.run(runner.run(run))
+                if native:
+                    from .report_runtime.bridge import generate_report
+
+                    try:
+                        session = generate_report(run, metadata, video)
+                        detail.update(runtime="next", requests=len(session.calls))
+                    finally:
+                        store.capture(
+                            run,
+                            execution_id,
+                            names=("next/receipt.json", "next/observations.json", "next/draft.txt"),
+                        )
+                else:
+                    asyncio.run(runner.run(run))
                 style_started = time.monotonic()
                 try:
-                    style = (edit_report(run, runner) if metadata.get("style_edit", True)
-                             else {"status": "skipped"})
+                    style = (
+                        edit_report(run, runner)
+                        if not native and metadata.get("style_edit", True)
+                        else {"status": "skipped"}
+                    )
                 except Exception as exc:
                     recover_interrupted_style(run)
-                    style = {"status": "fallback", "reason": "style_runtime_error",
-                             "error_type": type(exc).__name__}
+                    style = {
+                        "status": "fallback",
+                        "reason": "style_runtime_error",
+                        "error_type": type(exc).__name__,
+                    }
                 status["style_edit"] = {
                     key: style[key] for key in ("status", "reason") if key in style
                 }
@@ -723,6 +791,8 @@ def generate(
             (run / "failure.log").write_text(traceback.format_exc())
         if isinstance(exc, CloudAsrError):
             category = "EXTERNAL_API_FAILURE"
+        elif isinstance(exc, NativeFailure):
+            category="EXTERNAL_MODEL_FAILURE"
         elif isinstance(exc, PiError):
             category = exc.category
         elif isinstance(exc, UrlIngestError):

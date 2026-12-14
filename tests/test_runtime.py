@@ -228,7 +228,7 @@ def test_invalid_terms_retains_receipt(tmp_path, monkeypatch):
 
     f = tmp_path / "input"
     f.write_text("invalid")
-    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.setattr("video_report_agent.report_runtime.config.login", lambda: "test")
     monkeypatch.setattr(
         sys,
         "argv",

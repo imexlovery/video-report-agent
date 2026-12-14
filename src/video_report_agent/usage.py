@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from .media_config import QWEN_FILETRANS_MODEL
 
 # Bump for schema OR counting/pricing semantics changes, even if fields stay identical.
-USAGE_CACHE_VERSION = 5
+USAGE_CACHE_VERSION = 6
 
 
 def read_object(path):
@@ -150,6 +150,16 @@ def _llm_costs(run):
                     estimates.append(cost)
                 else:
                     unknown += 1
+    from .report_runtime.bridge import calls as next_calls
+
+    for event in next_calls(run):
+        calls += 1
+        usage = event["message"]["usage"]
+        tokens += usage["totalTokens"]
+        if "cost" in usage:
+            estimates.append(usage["cost"]["total"])
+        else:
+            unknown += 1
     visual = _visual_call(run)
     if visual:
         calls += 1
@@ -249,6 +259,8 @@ def execution_statistics(run, status):
                                 "received_at": event.get("_trace_received_at"),
                             }
                         )
+    from .report_runtime.bridge import calls as next_calls
+    calls.extend(next_calls(run))
     if visual := _visual_call(run):
         calls.append(visual)
     pipeline_events = []
@@ -344,9 +356,12 @@ def _write_cache(path, data):
 def cached_call_costs(run, status, asr_rate):
     """Reuse LLM estimates and ASR metadata; recalculate ASR cost for each call."""
     path = run / "pi.events.jsonl"
-    signature = {"pi": _signature(path),
-                 "visual_usage": _signature(run / "visual" / "usage.json"),
-                 "visual_invocation": _signature(run / "visual" / "invocation.json")}
+    signature = {
+        "pi": _signature(path),
+        "next": _signature(run / "next/receipt.json"),
+        "visual_usage": _signature(run / "visual" / "usage.json"),
+        "visual_invocation": _signature(run / "visual" / "invocation.json"),
+    }
     cache_path = run / "usage.json"
     cache = read_object(cache_path)
     llm = cache.get("llm")
@@ -357,9 +372,12 @@ def cached_call_costs(run, status, asr_rate):
         and _valid_llm(llm)
     ):
         llm = _llm_costs(run)
-        if signature == {"pi": _signature(path),
-                         "visual_usage": _signature(run / "visual" / "usage.json"),
-                         "visual_invocation": _signature(run / "visual" / "invocation.json")}:
+        if signature == {
+            "pi": _signature(path),
+            "next": _signature(run / "next/receipt.json"),
+            "visual_usage": _signature(run / "visual" / "usage.json"),
+            "visual_invocation": _signature(run / "visual" / "invocation.json"),
+        }:
             _write_cache(
                 cache_path,
                 {

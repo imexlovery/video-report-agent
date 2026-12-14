@@ -21,6 +21,10 @@ def main():
     for command in ("generate", "transcribe"):
         run = sub.add_parser(command)
         run.add_argument("url")
+        if command=="generate":
+            run.add_argument("--runtime",choices=["pi","next"])
+            run.add_argument("--model",help="Next 模型")
+            run.add_argument("--effort",choices=["low","medium","high"])
         login = run.add_mutually_exclusive_group()
         login.add_argument("--browser", help="仅需要登录时读取本机所选浏览器")
         login.add_argument("--cookies", type=Path, help="仅需要登录时读取本机 Cookie 文件")
@@ -72,11 +76,23 @@ def main():
     action = nxt.add_mutually_exclusive_group(required=True)
     action.add_argument("--prepare", action="store_true", help="离线导出写作输入")
     action.add_argument("--import-html", type=Path, help="离线重排现有正文或 Standard 成稿")
-    action.add_argument("--generate", action="store_true", help="调用已配置的 Pi 模型生成新稿")
+    action.add_argument("--generate", action="store_true", help="生成新稿（默认 Pi）")
     args = parser.parse_args()
     if args.command != "next" or args.generate:
         load_dotenv(PROJECT_ROOT / ".env")
     if args.command == "next":
+        if args.generate:
+            from .report_runtime.config import runtime
+
+            if runtime() == "next":
+                if args.evidence:
+                    parser.error("独立 Next 不导入外部旁证，请使用 --import-html 离线重排")
+                from .report_runtime.__main__ import main as run_native
+
+                run_native(
+                    ["--transcript", str(args.transcript), "--output", str(args.output), "--repair"]
+                )
+                return 0
         from .next_report import run_next
         from .pi import PiError
 
@@ -137,10 +153,22 @@ def main():
         print(output)
         return 0 if json.loads((output / "status.json").read_text())["state"] == "COMPLETE" else 1
     if args.command in {"generate", "transcribe"}:
+        extra = {}
+        if args.command == "generate":
+            from .report_runtime.config import runtime, selection
+
+            engine = args.runtime or runtime()
+            if engine == "next":
+                extra = dict(
+                    runtime_name="next", model_selection=selection(args.model, args.effort)
+                )
+            elif args.model or args.effort:
+                parser.error("--model 和 --effort 仅适用于 Next")
         status = generate(
             create_run(
                 args.runs,
                 args.url,
+                **extra,
                 report_mode=args.report_mode,
                 term_correction=args.term_correction,
                 report_inspection=args.report_inspection,
@@ -160,8 +188,10 @@ def main():
                 database_path=args.database,
             ),
             database_path=args.database,
-            env={"VIDEO_SOURCE_BROWSER": args.browser or "",
-                 "VIDEO_SOURCE_COOKIE_FILE": str(args.cookies.resolve()) if args.cookies else ""},
+            env={
+                "VIDEO_SOURCE_BROWSER": args.browser or "",
+                "VIDEO_SOURCE_COOKIE_FILE": str(args.cookies.resolve()) if args.cookies else "",
+            },
         )
         print(json.dumps(status, ensure_ascii=False, indent=2))
         return 0 if status["state"] in {"RENDERED", "TRANSCRIPT_READY"} else 1
