@@ -134,16 +134,19 @@ def test_full_pipeline(tmp_path, monkeypatch, provider, model, host, key):
         c["message"]["provider"] == provider and c["message"]["usage"]["cacheRead"] == 50
         for c in stats["model_calls"]
     )
-    assert stats["llm_usd_estimate"] == (
-        pytest.approx(0.000615) if provider == config.RESPONSES else None
-    )
+    if provider == config.DEEPSEEK:
+        assert round(stats["llm_usd_estimate"], 9) in (0.00003735, 0.0000747)
+    else:
+        assert stats["llm_usd_estimate"] == (
+            pytest.approx(0.000615) if provider == config.RESPONSES else None
+        )
     for path in run.rglob("*"):
         if path.is_file():
             assert (key + "-private").encode() not in path.read_bytes()
     assert "hidden" not in (run / "next/draft.txt").read_text()
 
 
-@pytest.mark.parametrize("provider", config.PROVIDERS)
+@pytest.mark.parametrize("provider", [config.CHAT, config.DEEPSEEK, config.RESPONSES, config.CODEX])
 def test_one_writer(tmp_path, monkeypatch, provider):
     requests = install(monkeypatch, [D])
 

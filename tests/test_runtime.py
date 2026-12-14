@@ -49,7 +49,7 @@ def test_no_media(tmp_path):
     s = run(
         tmp_path,
         ['["unit-000001"]', D],
-        model="gpt-6-luna",
+        model="unknown-text-model",
         video=tmp_path / "bad",
         plugins=[select, verify],
     )

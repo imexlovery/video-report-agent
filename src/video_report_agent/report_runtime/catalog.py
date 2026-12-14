@@ -1,0 +1,257 @@
+"""Offline models.dev metadata. Catalog entries can never change credentials or URLs."""
+
+import gzip
+import json
+import logging
+import math
+import os
+import tempfile
+import time
+import zlib
+from datetime import datetime, timezone
+from functools import lru_cache
+from pathlib import Path
+
+import httpx
+
+BUNDLE = Path(__file__).with_name("models-dev.json.gz")
+URL = "https://models.dev/api.json"
+FIXED = {
+    "openai-codex": "openai",
+    "openai-responses": "openai",
+    "deepseek": "deepseek",
+    "gemini": "google",
+}
+
+
+def validate(doc):
+    try:
+        providers = doc["providers"]
+        if not isinstance(doc["updated"], str) or not all(
+            providers[k]["models"] for k in FIXED.values()
+        ):
+            raise ValueError("目录不完整")
+        for p in providers.values():
+            if p.get("api") is not None and not isinstance(p["api"], str):
+                raise ValueError("地址无效")
+            for entry in p["models"].values():
+                for field in ("inputs", "efforts"):
+                    if not isinstance(entry[field], list) or not all(
+                        isinstance(v, str) for v in entry[field]
+                    ):
+                        raise ValueError("输入能力或档位无效")
+                rates = entry["cost"]
+                if not isinstance(rates, dict) or any(
+                    not valid_rate(rates[k])
+                    for k in (
+                        "input",
+                        "output",
+                        "cache_read",
+                        "cache_write",
+                        "input_audio",
+                        "reasoning",
+                    )
+                    if k in rates
+                ):
+                    raise ValueError("目录费率无效")
+    except (KeyError, AttributeError, TypeError, OverflowError) as exc:
+        raise ValueError("目录格式无效") from exc
+    return doc
+
+
+def compact(raw):
+    providers = {}
+    for key, p in raw.items():
+        records = {}
+        for name, m in p.get("models", {}).items():
+            modes = m.get("modalities", {})
+            if "text" not in modes.get("output", []):
+                continue
+            records[name] = dict(
+                inputs=modes.get("input", []),
+                cost=m.get("cost", {}),
+                context=m.get("limit", {}).get("context"),
+                reasoning=m.get("reasoning"),
+                efforts=next(
+                    (
+                        v["values"]
+                        for v in m.get("reasoning_options", [])
+                        if v["type"] == "effort" and "values" in v
+                    ),
+                    [],
+                ),
+                deprecated=m.get("status") == "deprecated",
+            )
+        if records:
+            providers[key] = dict(api=p.get("api"), models=records)
+    if not all(providers.get(k, {}).get("models") for k in set(FIXED.values())):
+        raise ValueError("模型目录不完整")
+    return dict(
+        source=URL, updated=datetime.now(timezone.utc).date().isoformat(), providers=providers
+    )
+
+
+def cache_path():
+    return Path(
+        os.getenv("VREPORT_CATALOG_PATH") or Path.home() / ".cache/vreport/models-dev.json.gz"
+    )
+
+
+def refresh():
+    """An explicit anonymous fetch; no traffic from normal reports."""
+    response = httpx.get(URL, timeout=25, follow_redirects=False)
+    response.raise_for_status()
+    data = validate(compact(response.json()))
+    path = cache_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        f.write(gzip.compress(json.dumps(data, separators=(",", ":")).encode(), mtime=0))
+    Path(f.name).replace(path)
+    return dict(
+        updated=data["updated"],
+        providers=len(data["providers"]),
+        models=sum(len(p["models"]) for p in data["providers"].values()),
+    )
+
+
+@lru_cache(maxsize=2)
+def _load(path, revision):
+    with gzip.open(path, "rt") as f:
+        return validate(json.load(f))
+
+
+def database():
+    for path in (cache_path(), BUNDLE):
+        try:
+            stat = path.stat()
+            return _load(path, (stat.st_ino, stat.st_mtime_ns))
+        except (OSError, ValueError, EOFError, zlib.error):
+            continue
+    raise ValueError("需要可用的 models.dev 目录")
+
+
+def refresh_if_due():
+    """Opt-in startup refresh; never consult a provider or send credentials."""
+    hours = int(os.getenv("VREPORT_CATALOG_TTL_HOURS") or "0")
+    if hours < 0:
+        raise ValueError("目录刷新间隔不能为负数")
+    if hours == 0:
+        return
+    try:
+        path = cache_path()
+        if not path.exists() or time.time() - path.stat().st_mtime >= hours * 3600:
+            refresh()
+    except (OSError, httpx.HTTPError, ValueError, TypeError, AttributeError, KeyError):
+        logging.getLogger(__name__).warning("模型目录更新失败，保留现有版本")
+
+
+def namespace(provider):
+    if provider in FIXED:
+        return FIXED[provider]
+    if provider != "openai-chat":
+        return None
+    explicit = os.getenv("VREPORT_CHAT_CATALOG")
+    providers = database()["providers"]
+    if explicit:
+        if explicit not in providers:
+            raise ValueError("未知 VREPORT_CHAT_CATALOG")
+        return explicit
+    url = (
+        os.getenv("VREPORT_CHAT_BASE_URL", "").strip().rstrip("/").removesuffix("/chat/completions")
+    )
+    if not url:
+        return None
+    if url == "https://api.openai.com/v1":
+        return "openai"
+    matches = [k for k, p in providers.items() if (p.get("api") or "").rstrip("/") == url]
+    return matches[0] if len(matches) == 1 else None
+
+
+def entries(provider):
+    return database()["providers"].get(namespace(provider), {}).get("models", {})
+
+
+def info(provider, model):
+    ns = namespace(provider)
+    db = database()
+    item = db["providers"].get(ns, {}).get("models", {}).get(model, {})
+    modes = item.get("inputs", ["text"])
+    if provider == "openai-chat" and model in {
+        x.strip() for x in os.getenv("VREPORT_CHAT_IMAGE_MODELS", "").split(",") if x.strip()
+    }:
+        modes = sorted(set(modes) | {"image"})
+    rates = item.get("cost", {})
+    source = "models.dev"
+    if provider == "openai-chat" and os.getenv("VREPORT_CHAT_RATES"):
+        try:
+            overrides = json.loads(os.environ["VREPORT_CHAT_RATES"])
+            if not isinstance(overrides, dict):
+                raise ValueError
+            if model in overrides:
+                row = overrides[model]
+                if (
+                    not isinstance(row, list)
+                    or len(row) != 3
+                    or not all(valid_rate(v) for v in row)
+                ):
+                    raise ValueError
+                rates = dict(zip(("input", "cache_read", "output"), row, strict=True))
+                source = "operator"
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("VREPORT_CHAT_RATES 应为模型 ID 到三项美元单价的映射") from None
+    return dict(
+        rate_source=source,
+        catalog=ns,
+        model=model,
+        matched=bool(item),
+        updated=db["updated"],
+        inputs=modes,
+        context=item.get("context"),
+        reasoning=item.get("reasoning"),
+        efforts=item.get("efforts", []),
+        deprecated=item.get("deprecated", False),
+        usd_per_million=rates,
+    )
+
+
+def valid_rate(v):
+    return type(v) in (int, float) and math.isfinite(v) and v >= 0
+
+
+def discover(provider):
+    """Explicit list-only lookup; do not treat catalog presence as authorization."""
+    from ..report_eval.direct import auth_headers
+    from . import config
+
+    if provider == config.CODEX:
+        raise ValueError("Codex 不提供此查询，请使用 --list-models")
+    key = os.environ[config.credential(provider)]
+    if provider == config.GEMINI:
+        url = "https://generativelanguage.googleapis.com/v1beta/models"
+        headers = {"x-goog-api-key": key}
+    else:
+        url = {
+            config.DEEPSEEK: "https://api.deepseek.com/models",
+            config.RESPONSES: "https://api.openai.com/v1/models",
+        }.get(provider)
+        if url is None:
+            url = config.chat_url().removesuffix("/chat/completions") + "/models"
+        headers = auth_headers(key)
+    names = set()
+    params = {}
+    for _ in range(20):
+        result = httpx.get(url, headers=headers, params=params, timeout=20, follow_redirects=False)
+        result.raise_for_status()
+        data = result.json()
+        if provider != config.GEMINI:
+            names.update(m["id"] for m in data["data"])
+            break
+        names.update(
+            m["name"].removeprefix("models/")
+            for m in data["models"]
+            if "generateContent" in m.get("supportedGenerationMethods", [])
+        )
+        if not data.get("nextPageToken"):
+            break
+        params = {"pageToken": data["nextPageToken"]}
+    return sorted(names)

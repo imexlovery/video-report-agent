@@ -5,13 +5,15 @@ from hashlib import blake2s
 from urllib.parse import urlsplit
 
 from ..report_eval.direct import auth_headers
+from .catalog import info
 from .codex import login
 
 CODEX = "openai-codex"
 RESPONSES = "openai-responses"
 CHAT = "openai-chat"
 DEEPSEEK = "deepseek"
-PROVIDERS = (CODEX, RESPONSES, CHAT, DEEPSEEK)
+GEMINI = "gemini"
+PROVIDERS = (CODEX, RESPONSES, CHAT, DEEPSEEK, GEMINI)
 ASTRA = "gpt-6.3-astra"
 MODELS = (ASTRA, "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna")
 LEVELS = ("low", "medium", "high")
@@ -31,7 +33,10 @@ def provider_name(value=None):
     return name
 
 
-def levels(provider):
+def levels(provider, model=None):
+    if provider == GEMINI:
+        options = info(provider, model)["efforts"] if model else []
+        return ("default", *(v for v in options if v in ("minimal", "low", "medium", "high")))
     if provider == CHAT:
         return ("default", "none", "minimal", *LEVELS, "xhigh")
     if provider == DEEPSEEK:
@@ -42,7 +47,17 @@ def levels(provider):
 
 
 def media_capable(provider, model):
-    return provider in (CODEX, RESPONSES) and model == ASTRA
+    return native_capable(provider, model) or image_capable(provider, model)
+
+
+def native_capable(provider, model):
+    if provider in (CODEX, RESPONSES):
+        return model == ASTRA
+    return provider == GEMINI and {"audio", "video"}.issubset(info(provider, model)["inputs"])
+
+
+def image_capable(provider, model):
+    return "image" in info(provider, model)["inputs"]
 
 
 def selection(model=None, thinking=None, *, provider=None, defaults=True):
@@ -52,9 +67,12 @@ def selection(model=None, thinking=None, *, provider=None, defaults=True):
     if defaults and thinking is None:
         thinking = os.getenv("VREPORT_THINKING")
     if model is None:
-        model = {CODEX: "gpt-6.2-sol", RESPONSES: "gpt-6.2-sol", DEEPSEEK: "deepseek-flash"}.get(
-            provider
-        )
+        model = {
+            CODEX: "gpt-6.2-sol",
+            RESPONSES: "gpt-6.2-sol",
+            GEMINI: "gemini-3.8-flash",
+            DEEPSEEK: "deepseek-flash",
+        }.get(provider)
     if (
         not isinstance(model, str)
         or not model.strip()
@@ -62,6 +80,13 @@ def selection(model=None, thinking=None, *, provider=None, defaults=True):
         or not model.isprintable()
     ):
         raise ValueError("请指定有效的 Next 模型 ID")
+    if provider == CHAT:
+        info(provider, model)
+    if provider == GEMINI:
+        import re
+
+        if not re.fullmatch(r"[a-zA-Z0-9._-]+", model):
+            raise ValueError("请使用 Gemini 模型 ID")
     if provider == CODEX and model not in MODELS:
         raise ValueError("Codex 未配置该模型")
     if thinking is None:
@@ -69,7 +94,7 @@ def selection(model=None, thinking=None, *, provider=None, defaults=True):
             thinking = "default"
         else:
             thinking = "high" if model == "gpt-6.2-sol" else "low"
-    if thinking not in levels(provider):
+    if thinking not in levels(provider, model):
         raise ValueError("所选 Provider 不支持该思考档位")
     return dict(provider=provider, model=model, thinking=thinking)
 
@@ -121,9 +146,12 @@ def credential(provider=None):
     if name == CHAT:
         chat_url()
         chat_limit()
-    env = {RESPONSES: "OPENAI_API_KEY", CHAT: "VREPORT_CHAT_API_KEY", DEEPSEEK: "DEEPSEEK_API_KEY"}[
-        name
-    ]
+    env = {
+        RESPONSES: "OPENAI_API_KEY",
+        CHAT: "VREPORT_CHAT_API_KEY",
+        DEEPSEEK: "DEEPSEEK_API_KEY",
+        GEMINI: "GEMINI_API_KEY",
+    }[name]
     if not os.getenv(env):
         raise ValueError(f"缺少 {env}")
     auth_headers(os.environ[env])

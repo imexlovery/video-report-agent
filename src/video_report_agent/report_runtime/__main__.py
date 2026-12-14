@@ -6,8 +6,18 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from . import build_session
-from .config import CODEX, PROVIDERS, credential, media_capable, selection, settings
+from . import build_session, catalog
+from .config import (
+    CODEX,
+    MODELS,
+    PROVIDERS,
+    credential,
+    media_capable,
+    native_capable,
+    provider_name,
+    selection,
+    settings,
+)
 from .media import direct_video
 from .plugins import select, verify
 
@@ -16,11 +26,14 @@ def main(argv=None):
     load_dotenv(Path.cwd() / ".env")
     p = argparse.ArgumentParser(description=__doc__)
     src = p.add_mutually_exclusive_group(required=True)
+    src.add_argument("--refresh-catalog", action="store_true")
+    src.add_argument("--list-models", action="store_true")
+    src.add_argument("--discover", action="store_true")
+    src.add_argument("--describe", action="store_true", help="离线查看模型能力和参考价")
     src.add_argument("--doctor", action="store_true")
     src.add_argument("--transcript", type=Path)
-    src.add_argument(
-        "--native", type=Path, help="Astra raw audio plus sampled frames, no transcript"
-    )
+    src.add_argument("--native", type=Path, help="Astra or Gemini, no transcript")
+    p.add_argument("--image", type=Path, action="append", default=[])
     p.add_argument("--video", type=Path)
     p.add_argument("--output", type=Path)
     p.add_argument("--brief", action="store_true")
@@ -35,7 +48,32 @@ def main(argv=None):
     p.add_argument("--repair", action="store_true")
     a = p.parse_args(argv)
     try:
-        config = selection(a.model, a.effort, provider=a.provider)
+        if a.refresh_catalog:
+            print(json.dumps(catalog.refresh()))
+            return
+        provider = provider_name(a.provider)
+        if not a.doctor and not a.describe:
+            catalog.refresh_if_due()
+        if a.list_models or a.discover:
+            names = (
+                catalog.discover(provider)
+                if a.discover
+                else MODELS
+                if provider == CODEX
+                else sorted(catalog.entries(provider))
+            )
+            print(json.dumps([catalog.info(provider, m) for m in names], ensure_ascii=False))
+            return
+        config = selection(a.model, a.effort, provider=provider)
+        profile = catalog.info(provider, config["model"])
+        direct = native_capable(provider, config["model"])
+        if a.describe:
+            print(
+                json.dumps(
+                    dict(**profile, provider=provider, native_video=direct), ensure_ascii=False
+                )
+            )
+            return
         name = credential(config["provider"])
         if a.max_calls is None:
             a.max_calls = settings(provider=config["provider"])["max_calls"]
@@ -55,6 +93,8 @@ def main(argv=None):
                     credential_source=name,
                     max_calls=a.max_calls,
                     media_capable=capable,
+                    native_video=direct,
+                    profile=profile,
                     billing=billing,
                     ffmpeg=bool(shutil.which("ffmpeg")),
                     ffprobe=bool(shutil.which("ffprobe")),
@@ -65,10 +105,10 @@ def main(argv=None):
         return
     if not a.output:
         p.error("需要 --output")
-    if a.native and (not capable or a.video or a.terms or a.verify):
-        p.error("直读仅限 Astra，不能同时使用转写插件")
+    if a.native and (not direct or a.image or a.video or a.terms or a.verify):
+        p.error("直读需要支持原生音视频的模型，不可同时使用附图或转写插件")
     if a.verify and (not a.video or not a.terms or not capable):
-        p.error("局部核查需指定 Astra、--terms 和 --video")
+        p.error("局部核查需要图像或音视频能力、--terms 和 --video")
     if not a.native and (a.sample_seconds or a.seconds_per_frame != 40):
         p.error("采样参数仅供直读使用")
     stages = []
@@ -92,6 +132,7 @@ def main(argv=None):
     engine.run(
         text,
         video=a.video or a.native,
+        images=a.image,
         plugins=stages,
         repair=a.repair,
     )

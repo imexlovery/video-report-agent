@@ -51,6 +51,45 @@ def extract(video, start, length=None):
     return dict(type="input_audio", audio_url="data:audio/mpeg;base64," + encoded)
 
 
+def image_parts(paths):
+    if len(paths) > 12:
+        raise ValueError("每次最多 12 张附图")
+    parts = []
+    total = 0
+    for path in paths:
+        with path.open("rb") as f:
+            data = f.read(12 * 1024 * 1024 - total + 1)
+        total += len(data)
+        if total > 12 * 1024 * 1024:
+            raise ValueError("附图总大小超过 12 MiB")
+        mime = (
+            "jpeg"
+            if data.startswith(b"\xff\xd8\xff")
+            else "png"
+            if data.startswith(b"\x89PNG\r\n\x1a\n")
+            else None
+        )
+        if not mime:
+            raise ValueError("仅支持 JPEG 和 PNG")
+        parts.append(
+            dict(
+                type="input_image",
+                image_url=f"data:image/{mime};base64," + base64.b64encode(data).decode(),
+                detail="low",
+            )
+        )
+    return parts
+
+
+def frames(video, windows):
+    parts = []
+    for w in windows:
+        for t in w["frames"]:
+            parts.append(dict(type="input_text", text=f"{w['id']} 画面 {t:.2f} 秒"))
+            parts.append(extract(video, t))
+    return parts
+
+
 def clips(video, windows):
     media = []
     for w in windows:
@@ -69,7 +108,7 @@ def direct_video(seconds_per_frame=40, sample_seconds=None):
     """Full sound or selected audio plus sparse timestamped images, no ASR."""
 
     def native(session):
-        if not session.native or not session.supports_media:
+        if not session.native or not session.supports_native:
             raise ValueError("请启用直读模式")
         n = duration(session.video)
         if not 0 < n <= 1200 or not 5 <= seconds_per_frame <= 300:

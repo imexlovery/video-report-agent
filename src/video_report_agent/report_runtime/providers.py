@@ -4,6 +4,7 @@ import os
 
 from . import api, chat, config
 from .codex import codex
+from .gemini import gemini
 
 
 def bind(chosen, shared=""):
@@ -12,6 +13,8 @@ def bind(chosen, shared=""):
         # The CLI rechecks ChatGPT login before each invocation.
         return codex
     secret = os.environ[config.credential(provider)]
+    if provider == config.GEMINI:
+        return gemini(secret)
     if provider == config.RESPONSES:
         return api.responses(secret, shared=shared if chosen["model"] in config.MODELS else "")
     if provider == config.DEEPSEEK:

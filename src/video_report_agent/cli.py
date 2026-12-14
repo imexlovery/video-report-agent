@@ -35,7 +35,7 @@ def main():
                          help="独立文风校订（默认开启；--no-style-edit 跳过）")
         run.add_argument("--term-correction", action="store_true", help="核对并修正名称与术语")
         run.add_argument(
-            "--visual-enhancement", action="store_true", help="抽帧生成画面描述辅助理解"
+            "--visual-enhancement", action="store_true", help="发送局部截图或带原声的视频片段"
         )
         run.add_argument("--transcript-mode", choices=["auto", "asr-only", "fused"], default="auto")
         run.add_argument("--ocr-mode", choices=["off", "auto", "roi", "on"], default="off")
@@ -160,6 +160,8 @@ def main():
 
             engine = args.runtime or runtime()
             if engine == "next":
+                from .report_runtime.catalog import refresh_if_due
+                refresh_if_due()
                 extra = dict(
                     runtime_name="next",
                     model_selection=selection(args.model, args.effort, provider=args.provider),

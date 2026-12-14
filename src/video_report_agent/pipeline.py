@@ -90,6 +90,7 @@ def create_run(
     source_access=False,
     source_login=False,
     prepared_source=None,
+    evidence_mode=None,
     runtime_name="pi",
     hosted=False,
 ) -> Path:
@@ -157,7 +158,7 @@ def create_run(
         if visual_enhancement and not media_capable(
             model_selection["provider"], model_selection["model"]
         ):
-            raise ValueError("局部核查需要 Astra")
+            raise ValueError("局部核查需要图像或音视频能力")
         if db is None:
             credential(model_selection["provider"])
         native["next_runtime"] = settings(
@@ -166,6 +167,15 @@ def create_run(
             public=hosted,
             provider=model_selection["provider"],
         )
+        if visual_enhancement:
+            from .report_runtime.config import native_capable
+
+            audio = native_capable(model_selection["provider"], model_selection["model"])
+            if evidence_mode is not None and evidence_mode != (
+                "audio_video" if audio else "images"
+            ):
+                raise ValueError("核查方式与模型能力不一致，请重新选择")
+            native["next_runtime"]["native_media"] = audio
         diagrams = style_edit = False
     diagrams = diagrams and report_mode != "brief"
     drawing = diagram_model_config(diagram_model_selection) if diagrams else None

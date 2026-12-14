@@ -24,6 +24,13 @@ def usage(raw):
     ):
         hit = None
     result = dict(input_tokens=inputs, output_tokens=output, total_tokens=inputs + output)
+    if raw.get("total_tokens", inputs + output) != inputs + output:
+        result["inconsistent"] = True
+    if isinstance(details, dict):
+        if details.get("cache_write_tokens"):
+            result["cache_write_input_tokens"] = details["cache_write_tokens"]
+        if details.get("cached_tokens", hit) != hit:
+            result["inconsistent"] = True
     if hit is not None:
         result["cached_input_tokens"] = hit
     details = raw.get("completion_tokens_details")
@@ -37,9 +44,17 @@ def chat(key, url, *, deepseek=False, token_field="max_tokens"):
     headers = auth_headers(key)
 
     def request(model, effort, prompt, media, limit):
-        if media:
-            raise ValueError("Chat 路径只支持文字")
-        payload = dict(model=model, messages=[dict(role="user", content=prompt)])
+        content = [dict(type="text", text=prompt)]
+        for part in media:
+            if part.get("type") == "input_text":
+                content.append(dict(type="text", text=part["text"]))
+            elif part.get("type") == "input_image":
+                content.append(dict(type="image_url", image_url=dict(url=part["image_url"])))
+            else:
+                raise ValueError("Chat 不支持原始音视频")
+        payload = dict(
+            model=model, messages=[dict(role="user", content=content if media else prompt)]
+        )
         if token_field != "omit":
             payload[token_field] = limit
         if effort != "default":

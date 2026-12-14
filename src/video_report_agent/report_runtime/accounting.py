@@ -1,7 +1,11 @@
 """Do not infer the billing channel from a model ID shared across providers."""
 
+import time
+
 from ..report_eval.costs import RATES, estimate, responses_cost
+from .catalog import info
 from .config import CODEX, RESPONSES
+from .price import price
 
 
 def record_result(record, provider, result):
@@ -16,13 +20,28 @@ def record_result(record, provider, result):
         raise ValueError("计费渠道与回执不一致")
     if provider == CODEX:
         record.update(media_reads=result.get("media_reads", 0))
-    if raw is None or model not in RATES:
+    if raw is None:
         return
     try:
-        if provider == CODEX:
-            record["api_equivalent"] = estimate(raw, RATES[model])
-        elif provider == RESPONSES:
-            record["cost"] = responses_cost(model, raw)
+        quote = info(provider, model)
+        cost = None
+        if quote["matched"] or quote["rate_source"] == "operator":
+            cost = price(quote, raw, record.get("started_at", time.time()))
+        if cost is None and model in RATES:
+            if (
+                provider == CODEX
+                and raw.get("total_tokens", raw["input_tokens"] + raw["output_tokens"])
+                == raw["input_tokens"] + raw["output_tokens"]
+            ):
+                cost = estimate(raw, RATES[model])
+            elif provider == RESPONSES:
+                cost = responses_cost(model, raw)
+            if cost is not None:
+                cost["source"] = "built-in"
+        if cost is None:
+            record["pricing_status"] = "unknown"
+        else:
+            record["api_equivalent" if provider == CODEX else "cost"] = cost
     except (KeyError, TypeError, ValueError, AttributeError):
         # Preserve a usable article when the provider did not supply enough billing detail.
         record["pricing_status"] = "unknown"
