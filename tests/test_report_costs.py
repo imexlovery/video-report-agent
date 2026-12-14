@@ -58,3 +58,11 @@ def test_cache_write_split():
     usage["input_tokens_details"]["cache_write_tokens"] = 61
     with pytest.raises(ValueError):
         invoice([dict(receipt(), usage=usage)])
+
+
+def test_long_per_request_rates():
+    usage = dict(input_tokens=272001, output_tokens=10, input_tokens_details=dict(cached_tokens=0))
+    bill = invoice([dict(receipt(), usage=usage)])
+    assert bill["total_usd"] == Decimal("4.352616")
+    with pytest.raises(ValueError):
+        invoice([dict(receipt(), usage=usage, model="gpt-6.2-sol")])

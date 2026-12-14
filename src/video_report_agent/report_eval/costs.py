@@ -74,8 +74,13 @@ def responses_cost(model, raw):
         cached_input_tokens=details["cached_tokens"],
         output_tokens=raw["output_tokens"],
     )
-    bill = estimate(usage, RATES[model])
-    a, b = map(Decimal, WRITE[model])
+    prices, writes = RATES[model], WRITE[model]
+    if total > 272_000:
+        if model != "gpt-6.3-astra":
+            raise ValueError("本模型长上下文费率未配置")
+        prices, writes = ("16", "0.80", "60"), ("20", "40")
+    bill = estimate(usage, prices)
+    a, b = map(Decimal, writes)
     charge = (half * a + long * b) / 1_000_000
     bill.update(write_30m=half, write_12h=long, write_usd=charge)
     bill["total_usd"] += charge
