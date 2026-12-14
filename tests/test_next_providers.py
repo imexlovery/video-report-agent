@@ -98,6 +98,7 @@ def install(monkeypatch, texts, *, status=200, finish="stop", model=None):
     ],
 )
 def test_full_pipeline(tmp_path, monkeypatch, provider, model, host, key):
+    monkeypatch.setenv("VREPORT_NEXT_STRATEGY", "workflow")
     requests = install(monkeypatch, ['["unit-000001"]', "bad", D])
     spec = config.selection(provider=provider, model=model)
     run = pipeline.create_run(
@@ -375,3 +376,79 @@ def test_reject_mislabelled_receipt(tmp_path, monkeypatch):
     session = build_session(tmp_path / "out", config.selection(provider=config.CODEX))
     with pytest.raises(ValueError, match="计费渠道"):
         session.run(T)
+
+
+@pytest.mark.parametrize(
+    "provider,model",
+    [
+        ("openai-responses", config.ASTRA),
+        ("openai-chat", "org/test"),
+        ("deepseek", "deepseek-flash"),
+    ],
+)
+def test_queued_agent_controls_turns_and_billing(tmp_path, monkeypatch, provider, model):
+    requests = install(monkeypatch, ['{"action":"review"}\n' + D, '{"action":"submit"}'])
+    run = pipeline.create_run(
+        tmp_path,
+        URL,
+        runtime_name="next",
+        hosted=True,
+        model_selection=config.selection(provider=provider, model=model),
+        transcript_mode="auto",
+        prepared_source=source(),
+    )
+    monkeypatch.setenv("VREPORT_NEXT_STRATEGY", "workflow")
+    result = pipeline.generate(run, render_image=False)
+    assert result["state"] == "RENDERED"
+    receipt = json.loads((run / "next/receipt.json").read_text())
+    assert receipt["strategy"] == "agent"
+    assert [r["name"] for r in receipt["stages"]] == ["review", "submit"]
+    assert len(requests) == usage.execution_statistics(run, result)["llm_calls"] == 2
+    assert "只在转写里出现的文字" not in (run / "report.html").read_text()
+    if provider == config.RESPONSES:
+        inputs = [json.loads(req.content)["input"][0]["content"] for req in requests]
+        assert inputs[0][0] == inputs[1][0]
+        assert "prompt_cache_breakpoint" in inputs[0][0]
+        assert "当前草稿" not in inputs[1][0]["text"]
+        assert "当前草稿" in inputs[1][1]["text"]
+
+
+def test_old_queue_keeps_workflow(tmp_path, monkeypatch):
+    from video_report_agent.report_runtime.bridge import generate_report
+
+    requests = install(monkeypatch, ["[]", D])
+    monkeypatch.setenv("VREPORT_NEXT_STRATEGY", "agent")
+    (tmp_path / "transcript.md").write_text(T)
+    metadata = dict(
+        model_selection=config.selection(provider=config.DEEPSEEK),
+        next_runtime=dict(terms=True, verify=False, max_calls=3, public=False),
+        report_mode="standard",
+    )
+    session = generate_report(tmp_path, metadata)
+    assert len(requests) == 2 and session.strategy == "workflow"
+    assert [r["name"] for r in session.calls] == ["select", "write"]
+
+
+def test_native_cli_has_no_asr_or_transcript(tmp_path, monkeypatch, capsys):
+    from video_report_agent.report_runtime import media
+
+    requests = install(monkeypatch, ['{"action":"clip","units":["unit-000001"]}', D])
+    monkeypatch.setattr(media, "duration", lambda _: 12)
+    monkeypatch.setattr(media, "clips", lambda *a: [dict(type="input_audio", audio_url="demo")])
+    main(
+        [
+            "--native",
+            str(tmp_path / "movie"),
+            "--provider",
+            config.RESPONSES,
+            "--model",
+            config.ASTRA,
+            "--output",
+            str(tmp_path / "report"),
+        ]
+    )
+    result = json.loads(capsys.readouterr().out)
+    assert result["strategy"] == "agent"
+    blocks = [json.loads(req.content)["input"][0]["content"] for req in requests]
+    assert len(blocks[0]) == 1 and "无文字转写" in blocks[0][0]["text"]
+    assert blocks[1][-1]["type"] == "input_audio"

@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 UNIT = re.compile(r"\[(unit-\d+) \| (\d+(?:\.\d{1,3})?)–(\d+(?:\.\d{1,3})?)s\] (.+)")
 LINE = Annotated[str, Field(min_length=1, pattern=r"^[^\r\n]+$")]
-CHANNELS = {"audio": "听到", "screen": "画面", "subtitle": "字幕"}
+CHANNELS = {"audio": "听到", "screen": "画面", "subtitle": "字幕", "media": "取材记录"}
 
 
 class Observation(BaseModel):
@@ -18,7 +18,7 @@ class Observation(BaseModel):
     quote: LINE
     start_ms: int = Field(ge=0)
     end_ms: int = Field(gt=0)
-    channel: Literal["audio", "screen", "subtitle"]
+    channel: Literal["audio", "screen", "subtitle", "media"]
     status: Literal["observed", "uncertain"]
     text: LINE
     conflicts_with: str | None = None
@@ -70,9 +70,12 @@ class Evidence:
             )):
                 raise ValueError(f"冲突指向无效，见 {obs.id}")
 
+    @staticmethod
+    def writing_rules() -> str:
+        return Path(__file__).with_name("writing.txt").read_text()
+
     def prompt(self) -> str:
-        writing = Path(__file__).with_name("writing.txt").read_text()
-        return writing + "\n" + self.material()
+        return self.writing_rules() + "\n" + self.material()
 
     def material(self) -> str:
         """The exact source portion, independent of later writing rule changes."""
@@ -85,6 +88,8 @@ class Evidence:
             if match:
                 for obs in self.by_unit.get(match[1], []):
                     status = "存疑" if obs.status == "uncertain" else "观察"
+                    if obs.channel == "media":
+                        status = "仅记录发送范围"
                     if obs.conflicts_with:
                         status += f"，与 {obs.conflicts_with} 冲突"
                     lines.append(

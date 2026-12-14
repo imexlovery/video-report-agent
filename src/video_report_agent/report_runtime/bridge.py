@@ -25,6 +25,10 @@ def validate_route(metadata):
         if set(chosen) != {"provider", "model", "thinking"} or not all(chosen.values()):
             raise ValueError("缺少冻结的配置")
         selection(**chosen, defaults=False)
+        if options.get("strategy", "workflow") not in ("agent", "workflow"):
+            raise ValueError("未知 Next 策略")
+        if options.get("public") and options.get("verify"):
+            raise ValueError("公开任务不可取证")
         if chosen["provider"] == CHAT and (
             options.get("endpoint_id") != endpoint_id(CHAT)
             or options.get("token_field") != chat_limit()
@@ -46,12 +50,14 @@ def generate_report(run: Path, metadata: dict, video=None):
     options = metadata["next_runtime"]
     text = (run / "transcript.md").read_text()
     stages = []
-    if options["terms"]:
+    strategy = options.get("strategy", "workflow")
+    if strategy == "workflow" and options["terms"]:
         stages.append(select)
     if options["verify"]:
         if not video or options["public"]:
             raise ValueError("取证缺少受支持的视频")
-        stages.append(verify)
+        if strategy == "workflow":
+            stages.append(verify)
     dest = run / "next"
     try:
         validate_route(metadata)
@@ -64,6 +70,7 @@ def generate_report(run: Path, metadata: dict, video=None):
             max_calls=options["max_calls"],
             brief=metadata["report_mode"] == "brief",
             trace_root=run,
+            strategy=strategy,
         )
         if options["verify"] and options.get("native_media", True) != session.supports_native:
             raise ValueError("音画授权范围已变化")

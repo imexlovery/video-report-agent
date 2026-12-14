@@ -158,16 +158,34 @@ def credential(provider=None):
     return env
 
 
-def settings(*, terms=False, verify=False, public=False, provider=None):
+def next_strategy(value=None):
+    choice = os.getenv("VREPORT_NEXT_STRATEGY", "agent") if value is None else value
+    if choice not in ("agent", "workflow"):
+        raise ValueError("VREPORT_NEXT_STRATEGY 仅支持 agent 或 workflow")
+    return choice
+
+
+def max_calls():
     try:
         limit = int(os.getenv("VREPORT_MAX_CALLS", "4"))
     except ValueError:
         raise ValueError("VREPORT_MAX_CALLS 需要整数") from None
     if not 1 <= limit <= 6:
         raise ValueError("VREPORT_MAX_CALLS 范围为 1 到 6")
+    return limit
+
+
+def settings(*, terms=False, verify=False, public=False, provider=None):
     if public and verify:
         raise ValueError("Public 暂不接受媒体插件")
-    options = dict(terms=bool(terms or verify), verify=bool(verify), public=public, max_calls=limit)
+    strategy = next_strategy()
+    options = dict(
+        strategy=strategy,
+        terms=bool(terms or (verify and strategy == "workflow")),
+        verify=bool(verify),
+        public=public,
+        max_calls=max_calls(),
+    )
     if provider == CHAT:
         options.update(endpoint_id=endpoint_id(provider), token_field=chat_limit())
     return options

@@ -12,11 +12,12 @@ from .config import (
     MODELS,
     PROVIDERS,
     credential,
+    max_calls,
     media_capable,
     native_capable,
+    next_strategy,
     provider_name,
     selection,
-    settings,
 )
 from .media import direct_video
 from .plugins import select, verify
@@ -37,6 +38,7 @@ def main(argv=None):
     p.add_argument("--video", type=Path)
     p.add_argument("--output", type=Path)
     p.add_argument("--brief", action="store_true")
+    p.add_argument("--strategy", choices=("agent", "workflow"))
     p.add_argument("--provider", choices=PROVIDERS)
     p.add_argument("--model")
     p.add_argument("--thinking", "--effort", dest="effort")
@@ -74,9 +76,10 @@ def main(argv=None):
                 )
             )
             return
+        strategy = next_strategy(a.strategy)
         name = credential(config["provider"])
         if a.max_calls is None:
-            a.max_calls = settings(provider=config["provider"])["max_calls"]
+            a.max_calls = max_calls()
     except ValueError as exc:
         p.error(str(exc))
     capable = media_capable(config["provider"], config["model"])
@@ -91,6 +94,7 @@ def main(argv=None):
                 dict(
                     **config,
                     credential_source=name,
+                    strategy=strategy,
                     max_calls=a.max_calls,
                     media_capable=capable,
                     native_video=direct,
@@ -107,16 +111,18 @@ def main(argv=None):
         p.error("需要 --output")
     if a.native and (not direct or a.image or a.video or a.terms or a.verify):
         p.error("直读需要支持原生音视频的模型，不可同时使用附图或转写插件")
-    if a.verify and (not a.video or not a.terms or not capable):
-        p.error("局部核查需要图像或音视频能力、--terms 和 --video")
+    if a.verify and (not a.video or not capable):
+        p.error("局部核查需要图像或音视频能力和 --video")
+    if strategy == "workflow" and a.verify and not a.terms:
+        p.error("workflow 局部核查需要 --terms")
     if not a.native and (a.sample_seconds or a.seconds_per_frame != 40):
         p.error("采样参数仅供直读使用")
     stages = []
-    if a.native:
+    if a.native and strategy == "workflow":
         stages.append(direct_video(a.seconds_per_frame, a.sample_seconds))
-    if a.terms:
+    if strategy == "workflow" and a.terms:
         stages.append(select)
-    if a.verify:
+    if strategy == "workflow" and a.verify:
         stages.append(verify)
     text = a.transcript.read_text() if a.transcript else None
     engine = build_session(
@@ -128,6 +134,7 @@ def main(argv=None):
         native=bool(a.native),
         max_calls=a.max_calls,
         brief=a.brief,
+        strategy=strategy,
     )
     engine.run(
         text,
@@ -135,12 +142,15 @@ def main(argv=None):
         images=a.image,
         plugins=stages,
         repair=a.repair,
+        seconds_per_frame=a.seconds_per_frame,
+        sample_seconds=a.sample_seconds,
     )
     print(
         json.dumps(
             dict(
                 report=str(a.output.resolve() / "report.html"),
                 calls=len(engine.calls),
+                strategy=strategy,
                 **config,
                 billing=billing,
                 estimated_usd=sum(float(c["cost"]["total_usd"]) for c in engine.calls)

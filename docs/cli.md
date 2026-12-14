@@ -1,6 +1,6 @@
 # Video Report CLI 使用指南
 
-[Next 独立运行时](report-runtime.md)支持 Codex 订阅、OpenAI Responses、兼容 Chat Completions 和 DeepSeek 官方接口。URL 任务选 `generate --runtime next --provider …`，已有转写或本地视频选 `python -m video_report_agent.report_runtime --provider …`。Next 需要明确指定 Provider。
+[Next 独立运行时](report-runtime.md)支持 Codex 订阅、OpenAI Responses、兼容 Chat Completions、DeepSeek 和 Gemini 官方接口。URL 任务选 `generate --runtime next --provider …`，已有转写或本地视频选 `python -m video_report_agent.report_runtime --provider …`。Next 需要明确指定 Provider，默认由作者自主选工具。`--transcript` 和 `--native` 二选一。可用 `--strategy workflow` 对照旧流程。
 
 简体中文 | [English](cli.en.md) · [项目首页](../README.md)
 
@@ -85,11 +85,11 @@ uv run video-report next transcript.md --prepare --output runs/prepared
 # 离线排版已有正文，可选附带独立核查记录
 uv run video-report next transcript.md --import-html article.html --evidence observations.json --output runs/replay
 
-# 显式调用已配置的 Local Pi 模型，可能产生费用
+# 使用已配置的运行时，默认 Local Pi，可能产生费用
 uv run video-report next transcript.md --generate --output runs/article
 ```
 
-三种操作均可加 `--evidence`。输入为 JSON 数组，只填实际听到或看到的局部内容。以下合成示例对应转写 `[unit-000001 | 1.230–3.000s] 刻度可能是七。`
+离线处理与 Pi 生成可加 `--evidence`。若设置了 `VREPORT_RUNTIME=next`，`--generate` 使用独立运行时，不能导入外部旁证。输入为 JSON 数组，只填实际听到或看到的局部内容。以下合成示例对应转写 `[unit-000001 | 1.230–3.000s] 刻度可能是七。`
 
 ```json
 [{

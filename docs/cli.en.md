@@ -1,6 +1,6 @@
 # Video Report CLI
 
-[Next](report-runtime.md) supports Codex with ChatGPT sign-in, the OpenAI Responses API, OpenAI-compatible Chat Completions, and DeepSeek. Set `VREPORT_RUNTIME=next` and explicitly choose `VREPORT_PROVIDER` or pass `--runtime next --provider …` to generate. Use `uv run python -m video_report_agent.report_runtime --provider openai-codex --doctor` for a local check. API adapters require their own keys and never fall back to the subscription.
+[Next](report-runtime.md) supports Codex with ChatGPT sign-in, the OpenAI Responses API, OpenAI-compatible Chat Completions, DeepSeek, and Gemini. Set `VREPORT_RUNTIME=next` and explicitly choose `VREPORT_PROVIDER` or pass `--runtime next --provider …` to generate. Use `uv run python -m video_report_agent.report_runtime --provider openai-codex --doctor` for a local check. API adapters require their own keys and never fall back to the subscription.
 
 
 [简体中文](cli.md) | English · [Project README](../README.en.md)
@@ -76,9 +76,9 @@ Outputs live in `runs/<run-id>/`. `transcribe` writes `transcript.md`; `generate
 
 ## Next with an existing Core transcript
 
-The experimental `video-report next transcript.md --output runs/new` command requires a fresh directory and one explicit action. Use `--prepare` to export the writing input offline, `--import-html article.html` to reflow a semantic fragment or a text-based Standard report offline, or `--generate` to call the configured Local Pi model. Generation can incur charges and requires the complete input to fit in context. The original `generate` command is unchanged.
+The experimental `video-report next transcript.md --output runs/new` command requires a fresh directory and one explicit action. Use `--prepare` to export the writing input offline, `--import-html article.html` to reflow a semantic fragment or a text-based Standard report offline, or `--generate` to call the configured runtime (Local Pi by default). Generation can incur charges and requires the complete input to fit in context. The original `generate` command is unchanged.
 
-All actions accept [optional timestamped observations](cli.md#next). The reader embeds **the entire transcript** and supplied observations in `report.html`. Check them before sharing. Paragraph references provide navigation and do not validate the meaning of a claim.
+Offline operations and Pi accept [optional timestamped observations](cli.md#next). With `VREPORT_RUNTIME=next`, `--generate` uses the independent agent and rejects imported observations. For local files, `uv run python -m video_report_agent.report_runtime` accepts either `--transcript` or `--native`. Use `--strategy workflow` to compare against the earlier fixed pipeline. The reader embeds **the entire transcript** and supplied observations in `report.html`. Check them before sharing. Paragraph references provide navigation and do not validate the meaning of a claim.
 
 ## Choose subtitle and transcript sources
 

@@ -4,7 +4,7 @@
 
 ## 模块与执行流程
 
-`CLI / 调用方 → execution → 独立 Python Worker → pipeline → Pi RPC → HTML → Chromium PNG`
+`CLI / 调用方 → execution → 独立 Python Worker → pipeline → Pi RPC（默认）或 Next → HTML → Chromium PNG`
 
 | 模块 | 当前职责 |
 |---|---|
@@ -32,9 +32,9 @@
 
 [`next_report`](../src/video_report_agent/next_report/) 是 [`video-report next`](cli.md#next) 的独立入口。直接读取 Core 的 `transcript.md`。可选音画记录按单元 ID、原文摘录和时间交集定位。原稿与观察保留各自的编号、状态和冲突指向。准备输入时只在对应原文之后插入一次局部记录。没有记录的转写整体原样使用。程序只校验定位关系，无法判定哪种说法正确。
 
-`--generate` 使用 [Next 写作要求](../src/video_report_agent/next_report/writing.txt)，通过 Local Pi RPC 一次提交完整输入，不提供文件或命令工具。与原入口共用进程管理、事件消费和完成判断。只取正常结束的最终助手文本。导入旧稿直接从正文处理开始，无 Pi 会话。程序按允许的语义标签重建正文、校验引用，把文字来源与音画来源分别写进 `data-source-units` 和 `data-source-evidence`，最后套用内置阅读器。直接引用与关联的核查记录分开展示。未绑定的导入稿只提供转写检索。
+`--generate` 在默认 Pi 配置下使用 [Next 写作要求](../src/video_report_agent/next_report/writing.txt)，通过 Local Pi RPC 一次提交完整输入，不提供文件或命令工具。与原入口共用进程管理、事件消费和完成判断。只取正常结束的最终助手文本。导入旧稿直接从正文处理开始，无 Pi 会话。程序按允许的语义标签重建正文、校验引用，把文字来源与音画来源分别写进 `data-source-units` 和 `data-source-evidence`，最后套用内置阅读器。直接引用与关联的核查记录分开展示。未绑定的导入稿只提供转写检索。
 
-单独的[运行时实验入口](report-runtime.md)复用这里的证据与阅读器，通过显式 Provider 绑定 Codex 订阅、Responses 或 Chat Completions 并按预算运行可选插件。默认 CLI 和 Next 的 Pi 入口保持独立。
+显式选择 [Next 运行时](report-runtime.md) 时，URL 任务或本地转写、原生音画共用一个 [Writer](../src/video_report_agent/report_runtime/agent.py)。它按任务授权和模型能力开放工具，作者逐轮决定下一步。Session 固定 Provider 和预算，复用现有证据、结构校验和阅读器。旧的固定流程仍可显式选择。
 
 此路径写入独立新目录，无共享缓存或数据库操作。输入须能放进所选模型的上下文。它省去模板读写、二次校订和图示，暂不支持 Docker、模型切换、下载和转写。原有流水线及其默认选项独立保留。
 

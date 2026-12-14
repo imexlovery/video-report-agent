@@ -111,23 +111,38 @@ def direct_video(seconds_per_frame=40, sample_seconds=None):
         if not session.native or not session.supports_native:
             raise ValueError("请启用直读模式")
         n = duration(session.video)
-        if not 0 < n <= 1200 or not 5 <= seconds_per_frame <= 300:
+        if not 0.1 < n <= 1200 or not 5 <= seconds_per_frame <= 300:
             raise ValueError("视频或采样间隔超限")
         if sample_seconds is not None and not 1 <= sample_seconds <= 60:
             raise ValueError("片段长度超限")
         size = 120 if sample_seconds else 180
-        lines = []
+        segments = []
         for i in range(math.ceil(n / size)):
             a, b = i * size, min(n, (i + 1) * size)
             if sample_seconds:
                 b = min(b, a + sample_seconds)
+            if b - a <= 0.1:
+                # Do not expose an audio-only tail as an independently visible clip.
+                if not sample_seconds:
+                    segments[-1]["end"] = b
+                break
             uid = f"unit-{i + 1:06d}"
             frames = [t for t in range(a, math.ceil(b), seconds_per_frame) if t < b - 0.1]
-            lines.append(f"[{uid} | {a:.3f}–{b:.3f}s] 音画片段（无文字转写）")
-            session.windows.append(dict(id=uid, start=a, end=b, frames=frames))
-        if sum(len(w["frames"]) for w in session.windows) > 100:
+            segments.append(dict(id=uid, start=a, end=b, frames=frames))
+        if sum(len(w["frames"]) for w in segments) > 100:
             raise ValueError("帧数超限")
+        lines = [
+            f"[{w['id']} | {w['start']:.3f}–{w['end']:.3f}s] 音画片段（无文字转写）"
+            for w in segments
+        ]
         session.source = Evidence("\n".join(lines))
+        if session.strategy == "agent":
+            session.segments = segments
+            if session.max_calls > 1:
+                return
+            for i, w in enumerate(segments, 1):
+                w.update(mode="clip", ref=f"av-{i}")
+        session.windows.extend(segments)
         session.media = getattr(session.backend, "windows", clips)(session.video, session.windows)
         session.hints.append("只依所附音频和画面写作。按片段编号引用，未看到的过程不可补写。")
 

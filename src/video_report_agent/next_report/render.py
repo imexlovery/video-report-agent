@@ -61,6 +61,7 @@ class Article(HTMLParser):
         self.out = []
         self.titles = []
         self.bindings = 0
+        self.references = []
         self.paragraphs = 0
         self.feed(draft)
         self.close()
@@ -83,6 +84,7 @@ class Article(HTMLParser):
         if unknown:
             raise ValueError("找不到引用的来源 " + ", ".join(sorted(unknown)))
         self.bindings += 1
+        self.references.append(ids)
         result = ""
         for name, known in (("units", self.source.units), ("evidence", self.source.observations)):
             group = [uid for uid in ids if uid in known]
