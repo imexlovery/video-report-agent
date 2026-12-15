@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 from ..next_report.evidence import Evidence
+from .config import CODEX
 
 
 def duration(video: Path):
@@ -111,11 +112,19 @@ def direct_video(seconds_per_frame=40, sample_seconds=None):
         if not session.native or not session.supports_native:
             raise ValueError("请启用直读模式")
         n = duration(session.video)
-        if not 0.1 < n <= 1200 or not 5 <= seconds_per_frame <= 300:
+        # The subscription transport streams video windows, not inline audio.
+        extended = session.provider == CODEX and session.strategy == "agent" and not sample_seconds
+        if not 0.1 < n <= (6000 if extended else 1200) or not 5 <= seconds_per_frame <= 300:
             raise ValueError("视频或采样间隔超限")
         if sample_seconds is not None and not 1 <= sample_seconds <= 60:
             raise ValueError("片段长度超限")
         size = 120 if sample_seconds else 180
+        stride = seconds_per_frame
+        if extended and n > 1200:
+            # Retain the complete audio timeline within ten windows and 100 planned frames.
+            size = 300 if n <= 3000 else 600
+            if seconds_per_frame == 40 and n > 3600:
+                stride = 60
         segments = []
         for i in range(math.ceil(n / size)):
             a, b = i * size, min(n, (i + 1) * size)
@@ -127,7 +136,7 @@ def direct_video(seconds_per_frame=40, sample_seconds=None):
                     segments[-1]["end"] = b
                 break
             uid = f"unit-{i + 1:06d}"
-            frames = [t for t in range(a, math.ceil(b), seconds_per_frame) if t < b - 0.1]
+            frames = [t for t in range(a, math.ceil(b), stride) if t < b - 0.1]
             segments.append(dict(id=uid, start=a, end=b, frames=frames))
         if sum(len(w["frames"]) for w in segments) > 100:
             raise ValueError("帧数超限")

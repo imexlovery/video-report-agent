@@ -2,9 +2,11 @@
 
 import base64
 import json
+import math
 import os
 import shutil
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -52,10 +54,52 @@ def login():
     return exe
 
 
+def _page(item):
+    """Codex may wrap an MCP multimodal response in a JSON text block."""
+    result = item.get("result") or {}
+    if item.get("status") != "completed" or item.get("error") or result.get("isError"):
+        raise ValueError("音画工具未正常完成")
+    content = result["content"]
+    meta = json.loads(content[0]["text"])
+    if "content" in meta:
+        if meta.get("isError"):
+            raise ValueError("音画工具未正常完成")
+        content = meta["content"]
+        meta = json.loads(content[0]["text"])
+    return meta, {c["type"] for c in content}
+
+
+@dataclass
+class _Playback:
+    duration: float
+    cursor: str | None = None
+    images: bool = False
+    sound: bool = False
+    complete: bool = False
+
+    def advance(self, args, meta, kinds):
+        if self.complete or args.get("cursor") != self.cursor:
+            raise ValueError("音画分页顺序不匹配")
+        if set(args.get("modalities", ["frames", "audio"])) != {"frames", "audio"}:
+            raise ValueError("需要原声和画面")
+        start, end = meta["window_seconds"]
+        if start != 0 or not math.isclose(end, self.duration, abs_tol=0.1):
+            raise ValueError("音画读取范围不完整")
+        self.images |= "image" in kinds
+        self.sound |= "audio" in kinds and meta.get("audio_status") == "present"
+        cursor = meta["next_cursor"]
+        if cursor is not None and (
+            not isinstance(cursor, str) or not cursor or cursor == self.cursor
+        ):
+            raise ValueError("音画续页无效")
+        self.cursor = cursor
+        self.complete = cursor is None and self.images and self.sound
+
+
 def parse(lines, model, media):
     usage = None
     text = ""
-    seen = set()
+    playback = {}
     opened = set()
     valid = True
     reads = 0
@@ -80,29 +124,46 @@ def parse(lines, model, media):
             in ("video_understanding.get_metadata", "video_understanding.video_view")
         ):
             args = item.get("arguments") or {}
-            if item["tool"].endswith("get_metadata"):
-                path = Path(args.get("path", "")).resolve()
-                if path not in media or item.get("status") != "completed" or item.get("error"):
-                    valid = False
+            view = item["tool"].endswith("video_view")
+            reads += int(view)
+            try:
+                meta, kinds = _page(item)
+                if view:
+                    playback[args["source_ref"]].advance(args, meta, kinds)
                 else:
+                    path = Path(args["path"]).resolve()
+                    ref = meta["source_ref"]
+                    duration = meta["duration_seconds"]
+                    if (
+                        path not in media
+                        or path in opened
+                        or ref in playback
+                        or not ref.startswith("sediment://")
+                        or not meta.get("has_audio")
+                        or not math.isfinite(duration)
+                        or duration <= 0
+                    ):
+                        raise ValueError("非请求的片段或没有音轨")
                     opened.add(path)
-            if item["tool"].endswith("video_view"):
-                reads += 1
-                if (
-                    item.get("status") == "completed"
-                    and not item.get("error")
-                    and not (item.get("result") or {}).get("isError")
-                ):
-                    source = (item.get("arguments") or {}).get("source_ref")
-                    if isinstance(source, str) and source.startswith("sediment://") and opened:
-                        seen.add(source)
+                    playback[ref] = _Playback(duration)
+            except (
+                KeyError,
+                IndexError,
+                TypeError,
+                ValueError,
+                AttributeError,
+                OSError,
+                OverflowError,
+            ):
+                valid = False
         elif item["type"] not in ("reasoning", "error"):
             valid = False
     if (
         not usage
         or not text
         or text.strip() == "UNAVAILABLE"
-        or (media and (len(seen) < len(media) or len(opened) != len(media)))
+        or len(opened) != len(media)
+        or not all(window.complete for window in playback.values())
     ):
         valid = False
     return dict(
@@ -112,6 +173,7 @@ def parse(lines, model, media):
         usage=usage,
         subscription=True,
         media_reads=reads,
+        verified_windows=sum(w.complete for w in playback.values()),
     )
 
 
@@ -176,7 +238,9 @@ def codex(model, effort, prompt, media, limit):
             )
             rules += (
                 "只允许 video_understanding 的 get_metadata 与 video_view 查看下列片段，"
-                "不可访问其他文件。每个片段须听原声并查看画面，必要时使用续页。"
+                "不可访问其他文件。对每个片段都用 audio 和 frames，"
+                "用 start=0 和该文件总时长作为 end，"
+                "按建议帧率看画面。按 next_cursor 原样续页，逐个片段读到末页。"
                 "无法访问则只答 UNAVAILABLE。\n"
             )
             for i, part in enumerate(media):
@@ -202,7 +266,9 @@ def codex(model, effort, prompt, media, limit):
                         "-map",
                         "0:a:0",
                         "-vf",
-                        "scale=-2:360",
+                        "fps=2,scale=-2:360"
+                        if part["end"] - part["start"] > 120
+                        else "scale=-2:360",
                         "-c:v",
                         "libx264",
                         "-preset",

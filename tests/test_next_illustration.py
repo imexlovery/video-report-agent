@@ -117,7 +117,7 @@ def test_next_switch_frozen_separately_from_pi(tmp_path, monkeypatch, flag):
     assert not saved["diagrams"] and "diagram_model_selection" not in saved
 
 
-def test_disclosures_and_compact_source_card(tmp_path):
+def test_disclosures_and_zoom_without_source_panel(tmp_path):
     transcript = T.replace("\n\n", "\n文字稿主来源：bilibili_ai\n\n")
     transcript += "".join(
         f"[unit-{i:06d} | {i + 100}.000–{i + 101}.000s] 文字{i}\n" for i in range(4, 78)
@@ -161,16 +161,9 @@ def test_disclosures_and_compact_source_card(tmp_path):
             p.locator(".next-diagram").click()
             assert p.locator(".report-figure.zoom").count() == 1
             p.locator(".next-diagram").press("Enter")
-            p.locator(".cite").first.click()
-            assert p.locator(".snippet").is_visible() and p.locator("#query").is_hidden()
-            assert p.locator("#rows section").count() <= 4
-            p.get_by_text("看上下文", exact=True).click()
-            assert p.locator("#rows section").count() == 50
-            p.locator(".page").last.click()
-            assert "文字77" in p.locator("#rows").inner_text()
-            p.locator("#query").fill("文字70")
-            assert p.locator("#rows section").count() == 1
-            p.keyboard.press("Escape")
+            assert p.locator(".report-figure.zoom").count() == 0
+            assert p.locator(".cite,.open,dialog,#sources,#rows,#query").count() == 0
+            assert "文字77" not in html and "看上下文" not in html
             assert p.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
             assert not errors
             p.close()
@@ -238,21 +231,13 @@ def test_uncertain_native_observation_cannot_be_the_only_evidence(tmp_path):
     assert calls == []
 
 
-def test_context_starts_at_current_source_page(tmp_path):
+def test_report_keeps_identifiers_not_transcript(tmp_path):
     refs = "unit-000077 unit-000004 unit-000005 unit-000006 unit-000007"
     transcript = T + "".join(
         f"[unit-{i:06d} | {100 + i}.000–{101 + i}.000s] 样本第{i}行\n" for i in range(4, 130)
     )
     s, _ = session(tmp_path, [HEAD.replace(U, refs)])
     s.run(transcript)
-    with sync_playwright() as pw, pw.chromium.launch() as browser:
-        page = browser.new_page(offline=True)
-        page.set_default_timeout(3000)
-        page.goto((s.output / "report.html").as_uri())
-        page.locator(".cite").first.click()
-        page.get_by_text("看上下文").click()
-        assert "样本第4行" in page.locator("#rows").inner_text()
-        page.get_by_text("本段出处", exact=True).last.click()
-        page.locator("#rows .page").last.click()
-        page.get_by_text("看上下文").click()
-        assert "样本第77行" in page.locator("#rows").inner_text()
+    html = (s.output / "report.html").read_text()
+    assert refs in html
+    assert not any(x in html for x in ("样本第", "对照原文", "本段出处", "openSources", "<dialog"))

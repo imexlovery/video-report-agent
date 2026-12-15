@@ -11,6 +11,12 @@ WRAPPER = re.compile(
 BINDING = re.compile(r'(<(?:p|li|tr) data-source-units=")(unit-[0-9]+(?: +unit-[0-9]+)*)(">)')
 
 
+# Only shorthand on the authoring tags; never infer an absent source or a range.
+SHORT = re.compile(
+    r'(<(?:p|li|tr|div)(?: class="[a-z-]+")? data-source-units=")([0-9]+(?: +[0-9]+)*)("(?=[ >]))'
+)
+
+
 def normalize(draft, source):
     ids = {}
     for uid in source.units:
@@ -25,8 +31,13 @@ def normalize(draft, source):
 
         return match[1] + " ".join(mapped(i) for i in match[2].split()) + match[3]
 
+    def expand(match):
+        # Keep only unresolved numbers for the validator to report as unknown.
+        refs = [ids.get(n.lstrip("0") or "0") or n for n in match[2].split()]
+        return match[1] + " ".join(refs) + match[3]
+
     # Some writers insert a zero-width space after '<'. Only mend exact emphasis
     # tags, never normalize arbitrary markup, attributes, or source text.
     draft = re.sub(r"<\u200b+(/?strong)>", r"<\1>", draft)
     draft = WRAPPER.sub(r'<\1 data-source-units="\3">\2</\1>', draft)
-    return BINDING.sub(bind, draft)
+    return BINDING.sub(bind, SHORT.sub(expand, draft))

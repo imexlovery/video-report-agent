@@ -48,7 +48,7 @@ uv run python -m video_report_agent.report_runtime --provider openai-chat --disc
 
 ```sh
 uv run python -m video_report_agent.report_runtime --provider openai-codex --doctor
-uv run python -m video_report_agent.report_runtime --provider openai-codex --model gpt-6.2-sol --thinking high --transcript transcript.md --repair --output .local/evals/next-text
+uv run python -m video_report_agent.report_runtime --provider openai-codex --model gpt-6.2-sol --thinking medium --transcript transcript.md --repair --output .local/evals/next-text
 uv run python -m video_report_agent.report_runtime --provider openai-codex --model gpt-6.3-astra --thinking low --transcript transcript.md --verify --video source.mp4 --output .local/evals/next-check
 uv run python -m video_report_agent.report_runtime --provider openai-codex --model gpt-6.3-astra --thinking low --native source.mp4 --seconds-per-frame 40 --output .local/evals/next-av
 ```
@@ -71,6 +71,8 @@ uv run python -m video_report_agent.report_runtime --provider gemini --model gem
 |---|---|---|
 | `--transcript transcript.md` | 带时间和 unit 编号的完整转写 | `--terms` 开放原文查找。只有 `--verify --video source.mp4` 才允许按编号采样原片。单独提供 `--image` 会把指定图片附在首轮，后续可用 `images` 再读 |
 | `--native source.mp4` | 原片的可选时间段目录，无 ASR | Astra 或原生音视频 Gemini 可选一段或多段，之后还能在允许范围内定点复查。仅有一轮预算时直接附上所选采样方案的全部材料 |
+
+Codex 订阅的原生直读需要上传所选音画窗口，视频工具会分页。运行前请预留读取时间。每个窗口按临时文件核对来源、时间范围、音轨、画面及续页链，缺页或只读元数据时不接收为完整窗口。`media_reads` 为工具读取次数，`verified_windows` 为通过校验的窗口数。它们不能证明模型已理解全部事实。Codex CLI 单次执行超时为 900 秒，不含之前的转码，超时不会自动换为转写或付费渠道。
 
 URL 的 `generate --runtime next` 走转写入口，`--term-correction` 和 `--visual-enhancement` 分别开放原文查找和局部媒体核查。公开任务禁止媒体核查。原生模式从本地文件启动。两种方式都不自动联网查词。
 
@@ -109,18 +111,18 @@ flowchart TD
 
 独立模块及 URL 入口在选用 Next、agent、精读时自动使用 Standard。转写和原生音画共用同一套规则。速览、旧 workflow、离线导入与默认 Pi 生成保持原有入口。排版本身无需模型调用。
 
-- 每轮都发送[共用编辑要求](../src/video_report_agent/next_report/writing.txt)的内容部分与[精读组件说明](../src/video_report_agent/next_report/standard.txt)。作者决定主线、论据、例子、分歧和章节。多议题、长推导与对谈建议用 `review` 回读初稿。程序提示较长的未引区间、收尾原文和可能拥挤的组件项。是否漏了前提、分歧或回话要对照原意，不能根据引用密度判断。程序不设审稿关卡，作者仍可直接提交。
-- 精简只针对组件单项。把长解释移入相邻通栏段落，保留限定、例证与推理。组件和全篇都不设数量或篇幅目标。允许绘图且预算够时，作者可用带稿动作的 `visual` 短字符串标记表达选择，原始动作留在本地回答中。这个字段不触发绘图，也不进入正文。
+- 每轮都发送[共用编辑要求](../src/video_report_agent/next_report/writing.txt)的内容部分与[精读组件说明](../src/video_report_agent/next_report/standard.txt)。作者决定主线、论据、例子、分歧和章节。优先在起草时集中核对，发现具体疑点可用 `review` 回读。程序提示较长的未引区间、收尾原文、连续正文的起点和可能拥挤的组件项。是否漏了前提、分歧或回话要对照原意，不能根据引用密度判断。程序不设审稿关卡，作者仍可直接提交。
+- 沿用 Standard 的最小充分展开。不连续堆积三段及以上的大段文字。短流程可用 `ol.route`，程序复用模板的 `steps-route`，窄屏纵排。对照、映射、步骤直接承载关系，删去相邻重复解说，保留决定性的例证、条件与推理。组件和全篇都不设数量或篇幅目标。允许绘图且预算够时，作者可用带稿动作的 `visual` 短字符串标记表达选择，原始动作留在本地回答中。这个字段不触发绘图，也不进入正文。
 - 多处修订用 `{"action":"revise","submit":true}`，其后每段以单独一行 `@@ 3-4` 这样的原稿起止行号开头，下一行起写完整替换内容。行号从 1 起，两端包含，按序且互不交叠，每段可换成多行。保留其余行。未通过时保留上次有效稿。单处可继续用 `edit`。
 - 程序从通过校验的语义 HTML 重建正文。分类、依据、观点、对比、同口径数字与百分比均用 `dl` 表达，每个 `div` 包含一对 `dt` 与 `dd`，定位在正文项上。组件不限制同组项数。长定义改用整组通栏详解。百分比不是单个有效百分数时整组回到文字。列表、表格、解释框和归纳框同样按内容选用。模型不能传入 CSS、脚本和任意页面属性。
-- [程序渲染器](../src/video_report_agent/next_report/standard.py)直接复用 Pi 的 Standard 母版，补齐题头、归属、章节链接和深浅主题。章节时间取本章所引原文的最早起点和最晚终点。单机报告可打开段落旁的链环核查原文。公开导出独立生成，不嵌入来源面板、脚本或完整转写。
+- [程序渲染器](../src/video_report_agent/next_report/standard.py)直接复用 Pi 的 Standard 母版，补齐题头、归属、章节链接和深浅主题。章节时间取本章所引原文的最早起点和最晚终点。报告保留内部来源标识、章节时间、导航和图示缩放。公开导出不带脚本。
 - 初稿未通过时，作者可以根据行号执行 `edit` 后直接提交。连续修正不丢失前一步，已有有效稿只有在新稿通过后才会更新。启用 `--repair` 时本地还可去除紧贴强调标签开头的零宽空格。已识别 GPT 型号通过 Responses 生成精读时，每轮输出上限为 16000 token，含推理。其余传输和速览沿用原有长度策略，订阅以客户端回执为准。
 
-### 可选图示与来源回查
+### 可选图示与来源说明
 
 - Next 的 agent 精读默认允许按需画一幅图。若还有可用轮次，作者可以在需要图的位置写带真实 `data-source-units` 的顶层 `p.diagram`，句子本身能独立说明关系。正文通过后才请求绘图，不重发全文。只传图注、绑定原文和所引的已确认局部观察。绘图以图注中的关系为主题，在简化节点时保留重要分流、回路与成立条件。原生模式缺少可用观察时保留文字。图示沿用已绑定的 Provider、模型和思考档，不继承 Pi 的凭据或绘图模型。
 - 图示占用同一总请求预算。只剩两轮时，作者在当轮提交含图稿和继续回读或取材之间选择。没有可用音画观察且没有待处理素材时，原生模式不提示选图。绘图调用单独在 `receipt.json` 记录 `diagram`。无余量、不合规或绘图请求失败均保留文字。生成的静态 SVG 经过校验才作为内嵌图片显示。程序不能验证图中的事实或所有遮挡。模型可以不画。可在独立命令和 `generate` 使用 `--no-diagrams` 关闭。URL 队列在 `next_runtime.diagrams` 固定许可，缺字段的旧任务保持关闭。顶层 `diagrams` 专用于 Pi。
-- 桌面与手机点击链环先打开本段出处，按时间排列，每次最多四条。点击“看上下文”转到当前组附近。完整转写分页，搜索覆盖全部记录。公开报告不携带原文或本地交互脚本。
+- Next 的精读和轻量阅读页均不含链环、转写查看面板、全文搜索或原始记录。核验仍使用运行目录内的材料和 HTML 的来源编号。已有静态文件不会自动改变。
 - 题头保留作者、标题与原链接。文字稿来源放入文末“来源说明”。有原简介时在题头后另设“视频简介”折叠区。URL 链路自动填入，独立精读可传 `--description-file video-description.txt`，只用于排版，不发送给作者或绘图模型。缺少简介时不编造，不显示空的简介区。
 
 ### 证据、预算与失败
@@ -128,8 +130,8 @@ flowchart TD
 - 原文与媒体分开保存，转写不被改写。正文用 `data-source-units` 绑定单元。引用 `data-source-evidence` 的 av 编号须在同处引用对应 unit。原生模式禁止引用未提供过的片段。程序能确认发送范围，不能保证模型读懂了材料。
 - 取材附件默认仅传给下一轮。若附件返回后的动作无法解析或观察无效，保留取材记录，可用 `replay` 在预算内重读一次。模型可在该轮的动作里附 `observations`，每个窗口一条，可标存疑。程序绑定真实的编号和时间。没有文字观察时，`media` 只记录提供过的材料，不代表模型看到了某个事实。静帧不接受声音观察。
 - 每次模型响应占一轮，动作或稿件被拒也计入。最后一轮只能交稿或修改后提交。未成功提交时保留回执，不自动选用历史草稿。写作请求失败直接停止。成稿后仅执行可选图示，失败时保留可独立阅读的图注和正文。调用次数不包含 Codex 内部视频分页，也不等价于费用上限。
-- 局部取材全程最多四个窗口。默认取单元中点前 5 秒至后 8 秒，静帧取附近三个时刻。相同位置和工具不重复取材。原生整段阅读另按时间段目录限制，总计划采样上限 100 帧。直读最长 20 分钟，默认每段 180 秒，`--seconds-per-frame` 默认 40。可用 `--sample-seconds 20` 限制到每 120 秒的前 20 秒，局部复查也不能越界。不同传输后端的实际采样可能不同。
-- `--repair` 在 agent 中开启确定性的本地引用规范化。校验反馈可由作者在剩余预算内自行处理。每轮的动作、用量和状态见 `receipt.json`，阶段见 `run.trace.jsonl`。模型回答、草稿、原片和诊断留在本地，公开任务导出时移除完整转写。
+- 局部取材全程最多四个窗口。默认取单元中点前 5 秒至后 8 秒，静帧取附近三个时刻。相同位置和工具不重复取材。原生整段阅读另按时间段目录限制，总计划采样上限 100 帧。默认每段 180 秒，`--seconds-per-frame` 默认 40。Codex 订阅的 Astra agent 在完整音轨模式可接受最长 100 分钟的时间轴，超过 20 分钟按 300 秒分窗，超过 50 分钟按 600 秒分窗，超过 60 分钟默认帧间隔调整为 60 秒。超过 120 秒的临时视频以 2 FPS、360p 预处理，再由视频工具采样。其他路线和片段抽样仍限 20 分钟。时长是本地取材上限，模型上下文、视频工具分页和超时会影响实际完成范围。可用 `--sample-seconds 20` 限制到每 120 秒的前 20 秒，局部复查也不能越界。不同传输后端的实际采样可能不同。
+- `--repair` 在 agent 中开启确定性的本地引用规范化。可将 `data-source-units="12 15"` 还原为来源中唯一对应的完整单元编号。缺失、歧义或区间表达不会自动猜测。校验反馈可由作者在剩余预算内自行处理。每轮的动作、用量和状态见 `receipt.json`，阶段见 `run.trace.jsonl`。模型回答、草稿、原片和诊断留在本地，公开任务导出时移除完整转写。
 
 ### 兼容和对照
 

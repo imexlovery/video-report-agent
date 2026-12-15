@@ -8,7 +8,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 from xml.etree import ElementTree as ET
 
 from ..report_content import _render_video_description
-from .render import URL, _attribution, source_panel
+from .render import URL, _attribution
 
 COMPONENTS = {
     "dl": (
@@ -23,7 +23,7 @@ COMPONENTS = {
     ),
     "p": ("callout", "keyline", "diagram"),
     "ul": ("branches",),
-    "ol": ("steps",),
+    "ol": ("route", "steps"),
 }
 
 
@@ -87,7 +87,7 @@ def review_notes(article):
     finish()
     lines = [
         "从原文反查草稿，优先补足缺失的独立问题、解释和改变结论的条件。"
-        "已引用处也要核对有无遗漏比较的另一面。可用 revise 一次改多处，"
+        "优先用 edit 或 revise 局部补缺，避免全篇重写和丢失原有条件。"
         "保留原有信息。无需修改时可提交当前稿。"
     ]
     if gaps:
@@ -105,6 +105,18 @@ def review_notes(article):
     if len(units) > 24:
         lines.append("回看收尾，区分新判断、回应和寒暄。编号只用于定位。")
         lines.extend(f"{u['id']} {u['text'][:64]}" for u in units[-16:])
+    # Flag runs for a human or the same writer to inspect. Short prose is still legitimate.
+    prose = []
+    for node in article.body:
+        if node.tag == "p" and not node.get("class"):
+            prose.append("".join(node.itertext()).strip())
+            if len(prose) == 3:
+                lines.append(
+                    f"从「{prose[0][:22]}」起有连续正文。短叙事可以保留，"
+                    "如为密集说明，请只改这一处，让映射、路线或对照直接承载信息。"
+                )
+        elif node.tag not in ("h3", "h4"):
+            prose.clear()
     crowded = []
     for item in article.body.iter():
         if item.tag not in ("dd", "td", "li") and item.get("class") not in ("callout", "keyline"):
@@ -338,21 +350,21 @@ def render_standard(article, *, origin="精读", public=False):
         '<meta charset="utf-8"><meta name="referrer" content="no-referrer">',
     )
     css = Path(__file__).with_name("standard.css").read_text()
-    panel = ""
     if public:
         # Public exports must contain neither the transcript nor executable script.
         before = re.sub(r"<script>.*?</script>", "", before, flags=re.S)
         after = re.sub(r"<script>.*?</script>", "", after, flags=re.S)
-    else:
-        css = Path(__file__).with_name("sources.css").read_text() + "\n" + css
-        panel = source_panel(article.source)
     before = before.replace("</style>", css + "</style>").replace(
         "{{TITLE}}", escape(article.titles[0])
     )
-    after = after.replace("</body>", panel + "</body>")
+    if not public and article.diagram_url:
+        zoom = Path(__file__).with_name("zoom.html").read_text()
+        after = after.replace("</body>", zoom + "</body>")
     body = deepcopy(article.body)
     for parent in list(body.iter()):
         for pos, child in enumerate(parent):
+            if child.tag == "ol" and child.get("class") == "route":
+                child.set("class", "steps steps-route")
             if child.tag == "ul" and child.get("class") == "branches":
                 wrapper = _element("div", child.attrib.pop("class"))
                 wrapper.append(child)
@@ -371,8 +383,6 @@ def render_standard(article, *, origin="精读", public=False):
     credit = _attribution(article.source, byline_only=True)
     if credit:
         intro += f'<p class="meta">{credit}</p>'
-    if not public:
-        before += '<button type="button" class="open meta" hidden>对照原文</button>'
     notes = _source_notes(article.source, origin)
     description = (
         _render_video_description(article.description) if article.description.strip() else ""

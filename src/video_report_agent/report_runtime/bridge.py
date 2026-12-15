@@ -78,7 +78,6 @@ def generate_report(run: Path, metadata: dict, video=None):
         article = session.run(text, video=video, plugins=stages, repair=True)
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         raise NativeFailure(f"Next 生成失败（{type(exc).__name__}）") from None
-    # The internal reader includes the complete transcript. Never export it to hosted reports.
     html = (dest / "report.html").read_text()
     if options["public"]:
         if article.standard:
@@ -86,10 +85,7 @@ def generate_report(run: Path, metadata: dict, video=None):
 
             html = render_standard(article, public=True)
         else:
-            html = (
-                html.split("<dialog ", 1)[0].replace('<button class="open">对照原文</button>', "")
-                + "</body></html>"
-            )
+            html = html.partition("<script>")[0] + "</body></html>"
         if 'id="sources"' in html or "<script" in html:
             raise ValueError("未能移除原文数据")
     output = run / "report.html"

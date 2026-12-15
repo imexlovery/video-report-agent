@@ -1,6 +1,5 @@
 """Rebuild an article from text and a small set of semantic tags, never raw markup."""
 
-import json
 import re
 from html import escape
 from html.parser import HTMLParser
@@ -231,12 +230,6 @@ def _attribution(source, *, byline_only=False):
             + escape(text[url.end():]))
 
 
-def source_panel(source):
-    records = json.dumps(source.records(), ensure_ascii=False, separators=(",", ":"))
-    template = Path(__file__).with_name("sources.html").read_text()
-    return template.replace("{{records}}", records.replace("<", r"\u003c"))
-
-
 def render(article: Article, *, origin: str) -> str:
     if article.standard:
         from .standard import render_standard
@@ -260,7 +253,5 @@ def render(article: Article, *, origin: str) -> str:
         "nav": f'<nav aria-label="章节"><b>目录</b>{anchors}</nav>' if anchors else "",
         "origin": escape(origin),
         "attribution": _attribution(source),
-        "panel": source_panel(source),
-        "source_css": Path(__file__).with_name("sources.css").read_text(),
     }
     return re.sub(r"\{\{(\w+)\}\}", lambda match: fields[match[1]], template)

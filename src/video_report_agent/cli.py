@@ -71,7 +71,7 @@ def main():
     login = material.add_mutually_exclusive_group()
     login.add_argument("--browser")
     login.add_argument("--cookies", type=Path)
-    nxt = sub.add_parser("next", help="用已有 Core 转写制作可对照原文的报告")
+    nxt = sub.add_parser("next", help="用已有 Core 转写制作 Next 报告")
     nxt.add_argument("transcript", type=Path, help="带单元编号和时间的 transcript.md")
     nxt.add_argument("--output", required=True, type=Path, help="本次新建的输出目录")
     nxt.add_argument("--evidence", type=Path, help="可选的局部音画记录 JSON")

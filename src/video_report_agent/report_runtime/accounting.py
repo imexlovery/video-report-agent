@@ -20,6 +20,8 @@ def record_result(record, provider, result):
         raise ValueError("计费渠道与回执不一致")
     if provider == CODEX:
         record.update(media_reads=result.get("media_reads", 0))
+        if result.get("media_reads") and "verified_windows" in result:
+            record["verified_windows"] = result["verified_windows"]
     if raw is None:
         return
     try:

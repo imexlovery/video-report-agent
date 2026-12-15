@@ -1,0 +1,17 @@
+<script>
+for(const img of document.querySelectorAll('.next-diagram')){
+  const frame=img.parentElement;
+  img.tabIndex=0;
+  img.setAttribute('role','button');
+  img.setAttribute('aria-label','放大图示：'+img.alt);
+  img.setAttribute('aria-pressed','false');
+  function zoom(){
+    const on=frame.classList.toggle('zoom');
+    img.setAttribute('aria-pressed',String(on));
+    img.setAttribute('aria-label',(on?'缩小':'放大')+'图示：'+img.alt);
+    frame.scrollLeft=0;
+  }
+  img.onclick=zoom;
+  img.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();zoom()}};
+}
+</script>

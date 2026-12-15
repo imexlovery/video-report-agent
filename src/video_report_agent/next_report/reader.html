@@ -9,7 +9,6 @@
 *{box-sizing:border-box}
 :root{color:#242424;background:white;font:16px/1.65 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;--line:#e5e5e5;--muted:#686868}
 body,h1,h2,h3,h4,p,dl,ol,ul,dd{margin:0}
-body:has(dialog[open]:not(.snippet)){overflow:hidden}
 button,input{font:inherit;color:inherit}
 a{color:inherit;text-underline-offset:.22em}
 a,button{touch-action:manipulation}
@@ -18,14 +17,12 @@ button:hover,a:hover{color:#000;text-decoration:underline;text-underline-offset:
 button:focus-visible,a:focus-visible,input:focus-visible,.scroll:focus-visible{outline:2px solid #333;outline-offset:3px}
 .bar{position:sticky;top:0;z-index:2;background:#fff;border-bottom:1px solid var(--line)}
 .bar>div,main,.end{width:min(700px,100% - 84px);margin:auto}
-.bar>div,.end,.tools,.dialog-head,.tabs,.stamp{display:flex;align-items:center;gap:16px}
+.bar>div,.end,.tools{display:flex;align-items:center;gap:16px}
 .bar>div{height:60px;font-size:14px}
 .brand{font-size:17px;letter-spacing:-.6px;font-weight:720;text-decoration:none}
-.brand span,.type,.end,.byline,.stamp{color:var(--muted);font-weight:400}
+.brand span,.type,.end,.byline{color:var(--muted);font-weight:400}
 .type{font-size:13px}
 .tools{margin-left:auto}
-.open{border:1px solid #c9c9c9;border-radius:24px;padding:5px 14px;background:white}
-.open:hover{background:#f5f5f5;text-decoration:none}
 #menu{display:none}
 nav{position:fixed;top:130px;right:calc(50% + 418px);width:min(225px,50% - 445px);max-height:calc(100dvh - 165px);overflow:auto;font-size:14px;line-height:1.55}
 nav b{display:block;margin-bottom:12px;font-weight:500;color:var(--muted)}
@@ -64,12 +61,6 @@ thead,table>tbody>tr:first-child:has(>th:only-child){background:#f5f5f5}
 .byline{font-size:14px;white-space:pre-line;line-height:1.65;letter-spacing:0;margin:-6px 0 30px}
 .byline summary{cursor:pointer;width:fit-content;max-width:100%}
 .byline div{padding:10px 0}
-{{source_css}}
-@media(min-width:1280px){
- body:has(dialog[open]:not(.snippet)){padding-right:506px}
- body:has(dialog[open]:not(.snippet)) nav{display:none}
- dialog::backdrop{background:transparent}
-}
 @media(max-width:1219px){
  nav{display:none;z-index:3;background:white;top:60px;right:0;left:0;width:auto;padding:16px max(5vw,50% - 350px) 22px;border-bottom:1px solid #ccc;max-height:75dvh}
  #menu:not([hidden]),nav.shown{display:block}
@@ -77,20 +68,15 @@ thead,table>tbody>tr:first-child:has(>th:only-child){background:#f5f5f5}
 @media(max-width:600px){
  .bar>div,main,.end{width:calc(100% - 42px)}
  main{font-size:17px;padding:34px 0 42px;line-height:1.88}
- main:has(.cite){width:calc(100% - 56px);margin-left:20px}
- .cite{right:-34px;width:32px}
  .bar>div,.tools{gap:12px}
  .type{font-size:11px}
- .open{padding:5px 10px}
  h2{font-size:23px;margin-top:1.8em}
  h3{font-size:19px}
  th,td{padding:10px;min-width:6.7em}
- .panel{padding:16px 19px 0}
- #rows{padding:4px 19px 48px}
 }
 @media(max-width:355px){.type{display:none}}
 @media print{
- .bar,nav,.cite,dialog{display:none!important}
+ .bar,nav{display:none!important}
  main,.end{width:100%}
  .scroll{overflow:visible}
  th,td{min-width:0;overflow-wrap:anywhere}
@@ -101,14 +87,24 @@ thead,table>tbody>tr:first-child:has(>th:only-child){background:#f5f5f5}
 <body id="top">
 <header class="bar meta"><div>
   <a class="brand" href="#top">VReport <span>Next</span></a><span class="type">{{origin}}</span>
-  <div class="tools"><button id="menu" aria-expanded="false" hidden>目录</button><button class="open">对照原文</button></div>
+  <div class="tools"><button id="menu" aria-expanded="false" hidden>目录</button></div>
 </div></header>
 {{nav}}
 <main>{{article}}</main>
 <details class="byline"><summary>{{credit}}</summary><div>{{attribution}}</div></details>
 <footer class="end"><span>VReport Next · {{origin}}</span><a href="#top">回到开头 ↑</a></footer>
-{{panel}}
 <script>
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+for(const box of $$('.scroll')){
+  function indicate(){
+    box.classList.toggle('wide',box.scrollWidth>box.clientWidth+1);
+    box.classList.toggle('more',box.scrollLeft+box.clientWidth<box.scrollWidth-1);
+  }
+  // The overflow hint changes the observed box's height. Update outside resize delivery.
+  indicate();
+  new ResizeObserver(()=>requestAnimationFrame(indicate)).observe(box);
+  box.addEventListener('scroll',indicate,{passive:true});
+}
 const nav = $('nav'), menu = $('#menu'), chapters = $$('main h2');
 const byline = $('.byline');
 if (byline.querySelector('div').textContent) $('main h1').after(byline);

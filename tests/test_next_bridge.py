@@ -75,7 +75,7 @@ def test_report_and_statistics(tmp_path, monkeypatch, hosted):
     assert result["state"] == "RENDERED", result
     store = Store(tmp_path / "state.sqlite3", initialize=False)
     page = store.html(run.name)
-    assert ("只在转写里出现的文字" in page) == (not hosted)
+    assert "只在转写里出现的文字" not in page and "对照原文" not in page
     assert "正文" in page and "&lt;测试简介&gt;" in page
     assert not (run / "pi.events.jsonl").exists()
     assert "next/receipt.json" in store.documents(run.name)

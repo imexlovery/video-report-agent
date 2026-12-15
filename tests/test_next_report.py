@@ -152,7 +152,7 @@ def test_legacy_import_preserves_text_and_rebuilds_markup():
     assert "onclick" not in article.html and "style=" not in article.html
     html = render(article, origin="导入重排")
     assert hostile not in html and "private" not in html
-    assert r"\u003c/script>" in html
+    assert r"\u003c/script>" not in html and 'id="sources"' not in html
 
 
 @pytest.mark.parametrize("finish", ["stop", "error", "end_only", "empty"])
@@ -264,20 +264,10 @@ def test_reader_offline(materials, tmp_path):
             page.on("pageerror", lambda exc: errors.append(str(exc)))
             page.goto((output / "report.html").as_uri())
             assert page.evaluate("document.documentElement.scrollWidth") == width
-            page.locator(".cite").first.click()
-            assert "存疑" in page.locator("#rows").inner_text()
-            assert "乙转述" not in page.locator("#rows").inner_text()
-            page.get_by_text("看上下文").first.click()
-            assert "乙转述" in page.locator("#rows").inner_text()
-            page.locator("#query").fill("找不到")
-            assert "没有匹配" in page.locator("#rows").inner_text()
-            page.keyboard.press("Escape")
-            assert not page.locator("dialog").is_visible()
-            page.locator(".cite").first.click()
-            page.get_by_text("音画记录", exact=True).click()
-            assert page.locator("#rows section").count() == 1
-            page.keyboard.press("Escape")
-            assert not page.locator("dialog").is_visible()
+            assert page.locator(".cite,.open,dialog,#sources,#query").count() == 0
+            assert "指针靠近刻度六" not in page.content()
+            assert "乙转述老师的提醒" not in page.content()
+            assert page.locator("[data-source-evidence]").count() == 1
             if width == 390:
                 page.locator("#menu").click()
             page.locator("nav a").click()
@@ -301,8 +291,7 @@ def test_table_overflow_hint_tracks_viewport_without_resize_loop():
         page.wait_for_selector(".scroll:not(.wide):not(.more)")
         page.set_viewport_size({"width": 390, "height": 800})
         page.wait_for_selector(".scroll.wide.more")
-        page.locator("tr .cite").click()
-        assert "乙转述" in page.locator("#rows").inner_text()
+        assert page.locator("tr .cite").count() == 0
     assert not errors
 
 

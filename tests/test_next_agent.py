@@ -20,7 +20,7 @@ def act(name, body="", **params):
     return json.dumps(dict(action=name, **params), ensure_ascii=False) + "\n" + body
 
 
-def session(tmp_path, answers, *, model=ASTRA, budget=4, **kw):
+def session(tmp_path, answers, *, model=ASTRA, budget=4, subscription=False, **kw):
     calls = []
     seq = iter(answers)
 
@@ -32,6 +32,7 @@ def session(tmp_path, answers, *, model=ASTRA, budget=4, **kw):
             model=model,
             text=text,
             status="completed",
+            subscription=subscription,
             usage=dict(input_tokens=20, output_tokens=4, cached_input_tokens=10),
         )
 
@@ -285,7 +286,7 @@ def test_can_cite_supplied_clip_without_inventing_a_description(tmp_path, movie)
     s.run(None, video=movie)
     receipt = s.source.observations["av-1"]
     assert receipt.channel == "media" and "未单独记录内容" in receipt.text
-    assert "取材记录" in (s.output / "report.html").read_text()
+    assert "取材记录" not in (s.output / "report.html").read_text()
     assert len(calls) == 2
 
 
@@ -327,3 +328,31 @@ def test_native_subframe_tail_is_not_offered_as_a_video(tmp_path, movie, monkeyp
     s.run(None, video=movie)
     assert len(s.segments) == 1 and V not in calls[0][0]
     assert s.segments[0]["end"] == 180.05
+
+
+@pytest.mark.parametrize(
+    ("duration", "count"), [(1592, 6), (2451, 9), (3601, 7), (5719.85, 10), (6000, 10)]
+)
+def test_subscription_long_native_preserves_whole_sound(
+    tmp_path, movie, monkeypatch, duration, count
+):
+    monkeypatch.setattr(media, "duration", lambda _: duration)
+    s, calls = session(tmp_path, [D], native=True, budget=1, subscription=True)
+    s.provider = config.CODEX
+    s.run(None, video=movie)
+    assert len(s.windows) == count and len(calls[0][1]) == count
+    assert s.windows[0]["start"] == 0 and s.windows[-1]["end"] == duration
+    assert all(a["end"] == b["start"] for a, b in zip(s.windows, s.windows[1:]))
+    assert sum(len(w["frames"]) for w in s.windows) <= 100
+
+
+@pytest.mark.parametrize(("provider", "duration"), [(config.RESPONSES, 1201), (config.CODEX, 6001)])
+def test_long_native_stays_within_selected_transport(
+    tmp_path, movie, monkeypatch, provider, duration
+):
+    monkeypatch.setattr(media, "duration", lambda _: duration)
+    s, calls = session(tmp_path, [], native=True, budget=1)
+    s.provider = provider
+    with pytest.raises(ValueError, match="超限"):
+        s.run(None, video=movie)
+    assert not calls

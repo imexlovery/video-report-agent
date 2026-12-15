@@ -79,7 +79,7 @@ def test_standard_reviews_the_end_and_local_density_without_shortening(tmp_path)
     )
     s, calls = session(tmp_path, [act("review", draft, visual="保留对照"), act("submit")])
     s.run("# 样例\n\n" + source)
-    assert "资料齐全" in calls[0][0] and "材料充分时直接选择 submit" not in calls[0][0]
+    assert "不连续堆积三段" in calls[0][0] and "不因片长例行重写" in calls[0][0]
     feedback = calls[1][0].split("处来源绑定。")[-1]
     assert "第30处 unit-000040 观点40" in feedback and "unit-000039 观点39" in feedback
     assert "窄列说明" in feedback and "不删信息" in feedback
@@ -220,7 +220,7 @@ def test_real_browser_theme_sources_times_and_reflow():
             assert p.locator("nav a").count() == 2
             assert p.locator("section .section-time a").last.inner_text() == "00:17–01:42"
             assert p.locator(".section-time a").first.get_attribute("href").endswith("?p=2&t=17")
-            assert p.locator(".definitions dd .cite").count() == 6
+            assert p.locator(".definitions dd").count() == 6
             assert p.locator(".viewpoints dd").count() == 2
             assert p.locator(".comparison h3").count() == 2
             assert p.locator(".evidence-body").count() == 3
@@ -232,9 +232,8 @@ def test_real_browser_theme_sources_times_and_reflow():
                 == "1px"
             )
             assert p.locator('meter[value="75.5"]').count() == 3
-            p.locator(".evidence-body .cite").first.click()
-            assert "原声二" in p.locator("dialog").inner_text()
-            p.keyboard.press("Escape")
+            assert p.locator("dialog,.cite,#sources,.open").count() == 0
+            assert "原声二" not in page_html
             p.locator(".report-theme-toggle").click()
             assert p.locator("html").get_attribute("data-report-theme") == "dark"
             assert p.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
@@ -362,3 +361,67 @@ def test_ambiguous_percent_and_deep_structure():
     assert "<meter" not in html and "2<br>5%" in html
     with pytest.raises(ValueError, match="嵌套过深"):
         parse(START + "<div>" * 1050 + "内容" + "</div>" * 1050)
+
+
+def test_short_route_uses_standard_timeline_and_keeps_evidence():
+    article = parse(
+        START + f'<ol class="route"><li data-source-units="{U}"><strong>取样</strong> 观察</li>'
+        f'<li data-source-units="{V}">对照</li></ol>'
+    )
+    for public in (True, False):
+        html = render_standard(article, public=public)
+        assert (
+            '<ol class="steps steps-route">' in html and 'data-source-units="unit-000002"' in html
+        )
+        assert "对照原文" not in html
+
+
+def test_compact_anchors_are_lossless_and_only_expand_with_repair(tmp_path):
+    draft = (
+        HEAD.replace(U, "1")
+        + '<dl class="mapping"><div data-source-units="2 3"><dt>输入</dt><dd>输出</dd></div></dl>'
+        + '<p class="keyline" data-source-units="003">结论</p>'
+    )
+    with pytest.raises(ValueError, match="找不到引用"):
+        parse(draft)
+    s, calls = session(tmp_path, [draft])
+    article = s.run(T, repair=True)
+    assert len(calls) == 1
+    assert article.references == [[U], [V, "unit-000003"], ["unit-000003"]]
+    assert 'data-source-units="unit-000002 unit-000003"' in (s.output / "draft.txt").read_text()
+
+
+def test_compact_anchors_never_guess_source_ids():
+    from video_report_agent.report_runtime.normalize import normalize
+
+    source = Evidence(T + "[unit-01 | 102.000–104.000s] 歧义")
+    mixed = normalize('<p data-source-units="2 99">示例</p>', source)
+    assert 'data-source-units="unit-000002 99"' in mixed
+    with pytest.raises(ValueError, match="找不到引用的来源 99"):
+        parse(HEAD + mixed)
+    for value in ("1", "2–3", "av-1"):
+        raw = f'<p data-source-units="{value}">示例</p>'
+        assert normalize(raw, source) == raw
+
+
+def test_mobile_route_does_not_draw_lines_through_text():
+    route = '<ol class="route"><li><strong>读取</strong>取出向量</li><li>比较</li></ol>'
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        p = browser.new_page(viewport={"width": 390, "height": 844})
+        p.set_content(render_standard(parse(START + route)))
+        assert (
+            p.locator(".steps-route li").first.evaluate(
+                "el=>getComputedStyle(el,'::after').display"
+            )
+            == "none"
+        )
+
+
+def test_dense_prose_review_is_only_advisory(tmp_path):
+    draft = START + "<p>序列的选择</p><p>前文的作用</p><p>先后条件</p>"
+    s, calls = session(tmp_path, [act("review", draft), act("submit")])
+    s.run(T)
+    assert "从「序列的选择」起有连续正文" in calls[1][0]
+    assert (s.output / "draft.txt").read_text() == draft
+    separated = draft.replace("<p>前文的作用</p>", group("comparison", 2))
+    assert "起有连续正文" not in parse(separated).review_notes()
