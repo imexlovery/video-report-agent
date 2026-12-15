@@ -67,6 +67,7 @@ class Session:
     strategy: str = field(default="workflow", kw_only=True)
     terms: bool = field(default=False, kw_only=True)
     verify: bool = field(default=False, kw_only=True)
+    check_layout: bool = field(default=False, init=False)
     supports_native: bool = field(init=False)
     supports_images: bool = field(init=False)
 
@@ -86,7 +87,7 @@ class Session:
     def snapshot(self, data):
         if self.original:
             data["playback"] = self.original.summary()
-        data.update(provider=self.provider, billing=self.billing)
+        data.update(provider=self.provider, billing=self.billing, check_layout=self.check_layout)
         path = self.output / "receipt.json"
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, default=str, indent=2))
@@ -224,11 +225,15 @@ class Session:
         original=False,
         attribution="",
         stills=False,
+        check_layout=None,
     ):
         start = time.monotonic()
         self.output.mkdir(parents=True, exist_ok=False)
         state = "failed"
         try:
+            self.check_layout = original if check_layout is None else check_layout
+            if self.check_layout and (self.strategy != "agent" or self.brief):
+                raise ValueError("版面复核仅适用于 agent 精读")
             if original and (
                 not self.native
                 or self.model != ASTRA

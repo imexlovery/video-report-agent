@@ -1,6 +1,7 @@
 """The Next author provides relations. Only trusted code supplies the Standard layout."""
 
 import re
+import unicodedata
 from copy import deepcopy
 from html import escape
 from pathlib import Path
@@ -106,6 +107,30 @@ def review_notes(article):
         lines.append("回看收尾，区分新判断、回应和寒暄。编号只用于定位。")
         lines.extend(f"{u['id']} {u['text'][:64]}" for u in units[-16:])
     return "\n".join([*lines, *layout_notes(article)])
+
+
+def dense_passages(article):
+    """Locate likely walls of prose on a 768 px Standard page at 17 px per em."""
+    found = []
+    count = lines = 0
+    start = ""
+    for node in [*article.body, None]:
+        text = ""
+        if node is not None and node.tag == "p" and not node.get("class"):
+            text = "".join(node.itertext()).strip()
+        # Estimate line wraps, not a word budget. A run ends at a short passage or component.
+        width = sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+        height = (width + 89) // 90
+        if height >= 3:
+            if not count:
+                start = text[:20]
+            count += 1
+            lines += height
+        else:
+            if count >= 3 and lines >= 12:
+                found.append(f"「{start}…」起连续 {count} 段")
+            count = lines = 0
+    return found
 
 
 def layout_notes(article):

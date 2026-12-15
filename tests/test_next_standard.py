@@ -451,6 +451,66 @@ def test_dense_prose_review_is_only_advisory(tmp_path):
     assert "起有连续正文" not in parse(separated).review_notes()
 
 
+def long_blocks():
+    return "\n".join(
+        f'<p data-source-units="{uid}">{prefix}{"细节" * 75}</p>'
+        for prefix, uid in [("先看甲", U), ("再看乙", V), ("条件改变", U)]
+    )
+
+
+def test_layout_feedback_uses_reading_width_and_breaks_at_a_short_paragraph():
+    from video_report_agent.next_report.standard import dense_passages
+
+    blocks = long_blocks()
+    assert "先看甲" in dense_passages(parse(START + blocks))[0]
+    for shorter in (blocks.replace("细节", "ab"), blocks.replace("细节" * 75, "过渡", 1)):
+        assert not dense_passages(parse(START + shorter))
+    split = blocks.replace("\n", "\n" + group("comparison", 2), 1)
+    assert not dense_passages(parse(START + split))
+
+
+@pytest.mark.parametrize("budget,enabled", [(1, True), (4, False), (4, None)])
+def test_layout_only_uses_remaining_author_budget(tmp_path, budget, enabled):
+    draft = START + "\n" + long_blocks()
+    s, calls = session(tmp_path, [draft], budget=budget)
+    s.run(T, check_layout=enabled)
+    assert len(calls) == 1 and (s.output / "draft.txt").read_text() == draft
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "malformed",
+        act("submit", HEAD),
+        act("edit", HEAD, start=1, end=4, submit=True),
+        act("save", HEAD),
+    ],
+)
+def test_invalid_optional_edit_keeps_author_submission(tmp_path, reply):
+    draft = START + "\n" + long_blocks()
+    s, calls = session(tmp_path, [draft, reply])
+    s.run(T, check_layout=True)
+    assert len(calls) == 2
+    assert s.stages[-1]["status"] == "kept_submission"
+    assert (s.output / "draft.txt").read_text() == draft
+
+
+def test_layout_feedback_reserves_requested_illustration(tmp_path):
+    draft = START + "\n" + long_blocks() + f'<p class="diagram" data-source-units="{U}">图解</p>'
+    s, calls = session(tmp_path, [draft, "<svg/>"], budget=2)
+    s.run(T, check_layout=True)
+    assert s.stages[0]["dense_passages"] == 1
+    assert s.calls[-1]["name"] == "diagram"
+    assert len(calls) == 2
+
+
+def test_explicit_review_does_not_trigger_a_second_layout_check(tmp_path):
+    draft = START + "\n" + long_blocks()
+    s, calls = session(tmp_path, [act("review", draft), act("submit")])
+    s.run(T, check_layout=True)
+    assert len(calls) == 2 and s.stages[-1]["status"] == "submitted"
+
+
 def test_plain_text_index_keeps_utterances_and_canonical_clock(tmp_path, monkeypatch):
     from video_report_agent.report_runtime import build_session, indexed_material
 

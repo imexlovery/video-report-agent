@@ -87,6 +87,27 @@ def session(tmp_path, replies):
     )
 
 
+@pytest.mark.parametrize("edit", [True, False])
+def test_original_layout_question_leaves_the_decision_with_one_author(tmp_path, movie, edit):
+    long_p = f'<p data-source-units="5">{"车灯发生变化。" * 22}</p>'
+    first = DRAFT + "\n<h2>过程</h2>\n" + "\n".join([long_p] * 3)
+    reply = '{"action":"submit"}'
+    if edit:
+        reply = (
+            '{"action":"edit","start":4,"end":6,"submit":true}\n'
+            '<p class="keyline" data-source-units="5">车灯发生变化。</p>'
+        )
+    s = session(tmp_path, [(first, [READ]), (reply, None)])
+    s.run(None, video=movie.path, original=True)
+    assert s.stages[0]["status"] == "layout_feedback"
+    assert s.stages[0]["dense_passages"] == 1
+    assert s.stages[1]["status"] == "submitted" and len(s.calls) == 2
+    assert (s.output / "draft-1.txt").read_text().count("车灯发生变化。") == 66
+    assert "交稿预览发现连续长段" in (s.output / "request-2.txt").read_text()
+    assert s.original.summary()["audio_seconds"] == 5
+    assert ('class="keyline"' in (s.output / "draft.txt").read_text()) is edit
+
+
 def test_direct_repair_without_another_media_pass(tmp_path, movie):
     s = session(
         tmp_path,
@@ -103,6 +124,14 @@ def test_direct_repair_without_another_media_pass(tmp_path, movie):
     html = (s.output / "report.html").read_text()
     assert "试车" in html and "音画" in html and "Bilibili" in html
     assert "文字稿主来源" not in html and not (s.output / "transcript.md").exists()
+
+
+def test_original_can_disable_layout_feedback(tmp_path, movie):
+    draft = DRAFT + "\n<h2>复盘</h2>" + f'<p data-source-units="5">{"事" * 160}</p>' * 3
+    s = session(tmp_path, [(draft, [READ])])
+    s.run(None, video=movie.path, original=True, check_layout=False)
+    r = json.loads((s.output / "receipt.json").read_text())
+    assert not r["check_layout"] and len(r["calls"]) == 1
 
 
 def test_original_review_and_reopen(tmp_path, movie):

@@ -604,10 +604,38 @@ class Writer:
             row.update(start=args.start, end=args.end)
         return tool.execute(args, body.strip())
 
+    def request_layout_edit(self, result, row, remaining):
+        from ..next_report.standard import dense_passages
+
+        draft, article = result
+        issues = dense_passages(article)
+        if not issues:
+            return False
+        row["dense_passages"] = len(issues)
+        # Leave a call for a drawing that the author has already requested.
+        reserve = int(article.body.find("p[@class='diagram']") is not None)
+        reviewed = any(t["name"] == "review" and t["status"] == "ok" for t in self.s.stages)
+        if remaining <= 1 + reserve or reviewed:
+            return False
+        self.draft, self.rejected = draft, ""
+        (self.s.output / f"draft-{len(self.s.calls)}.txt").write_text(draft)
+        self.feedback = "\n".join(
+            [
+                "交稿预览发现连续长段，已经保留你的完整稿。以下是需要定位的段首。",
+                *issues,
+                "只修这些位置，用 edit 或 revise 并 submit。保留全部独立事实、条件、指代与出处。"
+                "相互比较的观点、变化或条件用短对照，叙事去掉重复或用具体小标题分清不同问题，"
+                "避免给大段文字换个框。不能给旧材料补新事实。无需重新取材。"
+                "若核对后属于必须连贯的短叙事，可直接 submit 现稿。",
+            ]
+        )
+        return True
+
     def run(self):
         s = self.s
+        submitted = None
         while len(s.calls) < s.max_calls:
-            remaining = s.max_calls - len(s.calls)
+            remaining = 1 if submitted else s.max_calls - len(s.calls)
             turn = len(s.calls) + 1
             attachments = self.attachments
             # Full Standard drafts include citations and reasoning in the output budget.
@@ -623,6 +651,19 @@ class Writer:
                 try:
                     result = self.step(raw, remaining, row)
                     if result is not None:
+                        if submitted:
+                            # The author already submitted a valid article. This optional
+                            # local edit may not replace it wholesale or discard sources.
+                            if row["name"] == "submit" and result[0] != submitted[0]:
+                                raise ValueError("排版复核不接受整篇重写")
+                            before = {u for ref in submitted[1].references for u in ref}
+                            after = {u for ref in result[1].references for u in ref}
+                            if not before <= after:
+                                raise ValueError("排版复核丢失原有来源")
+                        elif s.check_layout and self.request_layout_edit(result, row, remaining):
+                            row["status"] = "layout_feedback"
+                            submitted = result
+                            continue
                         row["status"] = "submitted"
                         return result
                     row["status"] = "ok"
@@ -635,6 +676,9 @@ class Writer:
                         reason = "无法提取该片段，不得声称已看到或听到"
                     else:
                         reason = str(exc)[:180]
+                    if submitted:
+                        row.update(status="kept_submission", reason=reason)
+                        return submitted
                     if remaining == 1:
                         raise ValueError(f"无法提交有效报告：{reason}") from None
                     self.feedback = "上次操作未完成：" + reason

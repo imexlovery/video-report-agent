@@ -55,6 +55,11 @@ def main(argv=None):
     p.add_argument("--terms", action="store_true")
     p.add_argument("--verify", action="store_true")
     p.add_argument("--repair", action="store_true")
+    p.add_argument(
+        "--check-layout",
+        action=argparse.BooleanOptionalAction,
+        help="精读出现连续长段时，在原预算内给作者一次局部调整机会。--mp4 默认开启",
+    )
     p.add_argument("--keep-timecodes", action="store_true", help="向纯文字作者保留逐句起止秒数")
     a = p.parse_args(argv)
     try:
@@ -134,6 +139,8 @@ def main(argv=None):
         p.error("直读需要支持原生音视频的模型，不可同时使用附图或转写插件")
     if a.keep_timecodes and a.native:
         p.error("--keep-timecodes 只用于转写")
+    if a.check_layout and (strategy != "agent" or a.brief):
+        p.error("--check-layout 仅适用于 agent 精读")
     if a.verify and (not a.video or not capable):
         p.error("局部核查需要图像或音视频能力和 --video")
     if strategy == "workflow" and a.verify and not a.terms:
@@ -179,6 +186,7 @@ def main(argv=None):
         original=bool(a.mp4),
         attribution=a.attribution,
         stills=a.stills,
+        check_layout=a.check_layout,
     )
     extra = {}
     if engine.original:
