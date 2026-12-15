@@ -82,6 +82,8 @@ uv run video-report-next --provider openai-codex --model gpt-6.3-astra --thinkin
 
 成稿在 `report.html`，用量和时间线在 `receipt.json`。外层 `calls` 包含失败和返工，`playback.reads` 是内部取材，两个计数不可相加当作账单。订阅只作等价估算。出现订阅重连提示时，只接受其后新产生的回答和完整的结束回执。超时不交稿，尽可能保留已完成的取材记录，缺失用量仍为未知。含多次取材的汇总输入跨计价档时，单次上下文大小未知，`api_equivalent_range` 分列短、长上下文情景，命令行保守报上界。来源目录、点击过的时间和结构校验都不能替代事实审阅。参见 [视频工具协议](https://developers.openai.com/api/docs/guides/tools-video-understanding)、[文件生命周期](https://developers.openai.com/api/reference/resources/files/methods/create)和 [Astra 价格](https://developers.openai.com/api/docs/models/gpt-6.3-astra)。
 
+本地取材时，如果原片一次能按原速听完，建议作者先听原速，把操作要求和语气听准。长片可自行合并相邻区间、按问题保留简短的时间笔记，把后段的解释接到前面的判断上。倍速和复听位置始终由作者选择。服务端工具不套用本地播放器的容量和倍速参数。
+
 ### 原片图例
 
 `--mp4` 可另加 `--stills` 允许原片画面随本地 HTML 保存。默认不带图，分享前确认画面可授权且不含敏感资料。作者可在正文直接选取带说明的 `p.still`。程序只接受一个实际取过画面的整数秒编号，用同一帧的显示时间戳从原片重取 JPEG。重复、同一秒有不同帧、只有音轨的时刻、帧不匹配或累计超过 6 MiB 时只留可独立阅读的说明。已嵌入和降级情况见 `playback.stills`。读者可点击放大、用左右箭头切换、按 Esc 返回。`render_standard(public=True)` 保留图注文字，移除原片图和交互脚本。

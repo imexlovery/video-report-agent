@@ -134,6 +134,18 @@ def test_original_can_disable_layout_feedback(tmp_path, movie):
     assert not r["check_layout"] and len(r["calls"]) == 1
 
 
+def test_source_pacing_does_not_assume_local_limits_on_server(movie):
+    short = Original(movie, False).instructions(True)
+    assert "优先原速" in short and "倍速和回看位置由你选" in short
+    long = Movie(movie.path, 5700, 640, 360)
+    local = Original(long, False)
+    assert "bookmark" in local.instructions(True)
+    assert "bookmark" not in local.instructions(True, False)
+    server = Original(long, True).instructions(True)
+    assert "video_read" in server and "特稿" in server
+    assert all(x not in server for x in ("movie.watch", "倍速", "excerpt", "ranges"))
+
+
 def test_original_review_and_reopen(tmp_path, movie):
     s = session(
         tmp_path,
