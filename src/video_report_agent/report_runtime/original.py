@@ -1,11 +1,13 @@
 """Original-file capability and evidence index shared by local and hosted playback."""
 
+import base64
 import math
+import subprocess
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 
 from ..next_report.evidence import Evidence
-from .playback import PLAYBACK_SECONDS, Movie, Watch, merged
+from .playback import PLAYBACK_SECONDS, Movie, Watch, frame, merged
 
 
 def _time(t, duration):
@@ -111,6 +113,8 @@ class Original:
     movie: Movie
     hosted: bool
     attribution: str = ""
+    stills: bool = False
+    illustrated: list = field(default_factory=list)
     reads: list = field(default_factory=list)
     upload: dict = field(default_factory=dict)
     cleanup: ExitStack = field(default_factory=ExitStack)
@@ -130,6 +134,8 @@ class Original:
             replay_seconds=None if self.hosted else sum(b - a for a, b in audio) - seconds,
             frame_count=len(frames),
             distinct_frames=len(set(frames)),
+            stills_enabled=self.stills,
+            stills=self.illustrated,
             **({"upload": self.upload} if self.hosted else {}),
         )
 
@@ -167,6 +173,34 @@ class Original:
             source.header.append(self.attribution)
         return source
 
+    def illustrate(self, article):
+        """Resolve an opt-in still from an already returned frame, never from prompt URLs."""
+        available = {}
+        for read in self.reads:
+            for t in read.get("frames", []):
+                available.setdefault(f"unit-{int(t):06d}", t)
+        size = 0
+        for item in article.body.findall("p[@class='still']"):
+            uid = item.get("data-source-units", "")
+            if uid not in available or uid in article.stills:
+                self.illustrated.append(dict(status="caption_only"))
+                continue
+            pts = available[uid]
+            try:
+                # Re-decode at presentation size. A seek rounding to a different frame
+                # must never silently substitute a different observation.
+                actual, data = frame(
+                    self.movie.path, max(0, pts - 0.0005), min(self.movie.width, 1280)
+                )
+                if abs(actual - pts) > 0.002 or size + len(data) > 6 * 1024 * 1024:
+                    raise ValueError("未取得可交付的已读画面")
+            except (OSError, ValueError, subprocess.SubprocessError):
+                self.illustrated.append(dict(status="caption_only", pts=pts))
+                continue
+            article.stills[uid] = (pts, base64.b64encode(data).decode("ascii"))
+            self.illustrated.append(dict(status="embedded", pts=pts))
+            size += len(data)
+
     def instructions(self, reading, can_continue=True):
         tool = "video_read" if self.hosted else "movie.watch"
         text = (
@@ -203,4 +237,13 @@ class Original:
             ]
             frames = sorted({int(t) for r in self.reads for t in r.get("frames", [])})
             text += f"此前有原声返回的请求区间 {merged(audio)}，取过画面的秒数 {frames}。"
+        if self.stills:
+            text += (
+                "读者若需要亲眼辨认图上位置、读数或操作变化，可选少量最有解释力的原片画面。"
+                '用单独一行顶层 <p class="still" data-source-units="实际帧所在整数秒">'
+                "一句独立可读的具体说明</p>，程序配图。每处只填一个已看到画面的原片秒数，"
+                "截去小数，不能用只有声音的位置。放在解释该处问题的正文旁。"
+                "自行决定是否需要精看。先看清图表标题、单位和基准，口述与图上口径分开。"
+                "不配纯口播头像、装饰或与文章重复的截图。"
+            )
         return text

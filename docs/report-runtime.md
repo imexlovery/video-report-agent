@@ -82,6 +82,10 @@ uv run python -m video_report_agent.report_runtime --provider openai-codex --mod
 
 成稿在 `report.html`，用量和时间线在 `receipt.json`。外层 `calls` 包含失败和返工，`playback.reads` 是内部取材，两个计数不可相加当作账单。订阅只作等价估算。含多次取材的汇总输入跨计价档时，单次上下文大小未知，`api_equivalent_range` 分列短、长上下文情景，命令行保守报上界。来源目录、点击过的时间和结构校验都不能替代事实审阅。参见 [视频工具协议](https://developers.openai.com/api/docs/guides/tools-video-understanding)、[文件生命周期](https://developers.openai.com/api/reference/resources/files/methods/create)和 [Astra 价格](https://developers.openai.com/api/docs/models/gpt-6.3-astra)。
 
+### 原片图例
+
+`--mp4` 可另加 `--stills` 允许原片画面随本地 HTML 保存。默认不带图，分享前确认画面可授权且不含敏感资料。作者可在正文直接选取带说明的 `p.still`。程序只接受一个实际取过画面的整数秒编号，用同一帧的显示时间戳从原片重取 JPEG。重复、只有音轨的时刻、帧不匹配或累计超过 6 MiB 时只留可独立阅读的说明。已嵌入和降级情况见 `playback.stills`。读者可点击放大、用左右箭头切换、按 Esc 返回。`render_standard(public=True)` 保留图注文字，移除原片图和交互脚本。
+
 ## 两种输入，共用一个作者
 
 用户在开始前选好材料与可用权限。程序固定渠道、模型和思考档位，不允许模型切换输入模式、替换原片、启动其他 Agent 或执行 shell。

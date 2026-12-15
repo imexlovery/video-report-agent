@@ -52,6 +52,7 @@ class Article(HTMLParser):
     def __init__(self, draft: str, source: Evidence, *, imported: bool, standard=False):
         self.standard = standard
         self.diagram_url = ""
+        self.stills = {}
         self.description = ""
         super().__init__()
         self.source = source
@@ -136,6 +137,9 @@ class Article(HTMLParser):
             or (tag == "meter" and attr.get("aria-hidden") == "true")
             or (tag == "img" and "next-diagram" in classes and
                 (attr.get("src") or "").startswith("data:image/svg+xml;base64,"))
+            or (tag == "img" and "still-image" in classes and
+                (attr.get("src") or "").startswith("data:image/jpeg;base64,"))
+            or (tag == "span" and "still-time" in classes)
         )):
             if tag not in VOID:
                 self.skip += 1

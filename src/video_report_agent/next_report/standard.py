@@ -21,7 +21,7 @@ COMPONENTS = {
         "mapping",
         "tiles",
     ),
-    "p": ("callout", "keyline", "diagram"),
+    "p": ("callout", "keyline", "diagram", "still"),
     "ul": ("branches",),
     "ol": ("route", "steps"),
 }
@@ -321,6 +321,38 @@ def _place_diagram(body, article):
     body[list(body).index(item)] = box
 
 
+def _place_stills(body, article, public):
+    placed = set()
+    for item in body.iterfind(".//p[@class='still']"):
+        item.attrib.pop("class")
+        uid = item.get("data-source-units", "")
+        if public or item not in body or uid not in article.stills or uid in placed:
+            continue
+        placed.add(uid)
+        pts, jpeg = article.stills[uid]
+        minutes, sec = divmod(int(pts), 60)
+        stamp = f"{minutes:02}:{sec:02}"
+        if minutes >= 60:
+            stamp = f"{minutes // 60:02}:{minutes % 60:02}:{sec:02}"
+        wrapper = _element("div", "moment")
+        wrapper.attrib.update(item.attrib)
+        alt = "".join(item.itertext()).strip()
+        ET.SubElement(
+            wrapper,
+            "img",
+            src="data:image/jpeg;base64," + jpeg,
+            attrib={"class": "still-image", "alt": f"{stamp} {alt}"},
+        )
+        line = _element("p", "still-caption")
+        ET.SubElement(line, "span", attrib={"class": "still-time"}).text = stamp
+        item.tag = "span"
+        item.attrib.clear()
+        line.append(item)
+        wrapper.append(line)
+        body[list(body).index(item)] = wrapper
+    return bool(placed)
+
+
 def _source_notes(source, origin):
     if origin == "音画直读":
         return "仅依据本次实际选取的原声音画片段。"
@@ -372,6 +404,9 @@ def render_standard(article, *, origin="精读", public=False):
     for group in list(body.iter("dl")):
         _format_group(group)
     _place_diagram(body, article)
+    if _place_stills(body, article, public):
+        viewer = Path(__file__).with_name("stills.html").read_text()
+        after = after.replace("</body>", viewer + "</body>")
     title = body[0]
     body.remove(title)
     intro = _html(title)

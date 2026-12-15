@@ -538,3 +538,117 @@ def test_cli_rejects_preset_sampling_before_reading(tmp_path, monkeypatch):
             ]
         )
     assert not (tmp_path / "no").exists()
+
+
+def test_stills_are_opt_in_and_only_embed_decoded_frames(tmp_path, movie, monkeypatch):
+    from video_report_agent.next_report.render import Article
+    from video_report_agent.next_report.standard import render_standard
+    from video_report_agent.report_runtime import original
+
+    selected = []
+
+    def decode(path, t, width):
+        assert path == movie.path
+        selected.append(t)
+        return t + 0.0005, b"jpeg sample"
+
+    monkeypatch.setattr(original, "frame", decode)
+    shot = '<p class="still" data-source-units="5">时刻与<strong>信号灯</strong>。</p>'
+    # 7 is in the soundtrack but was never shown. Keep its caption and never read the frame.
+    other = '<p class="still" data-source-units="7">另一个时刻。</p>'
+    s = session(tmp_path, [(DRAFT + shot + other, [READ])])
+    article = s.run(None, video=movie.path, original=True, stills=True)
+    assert selected == pytest.approx([5.0995])
+    assert "亲眼辨认" in (s.output / "request-1.txt").read_text()
+    html = (s.output / "report.html").read_text()
+    assert 'class="still-image"' in html and "00:05" in html
+    assert "另一个时刻" in html and html.count("data:image/jpeg;base64,") == 1
+    exported = render_standard(article, public=True, origin="音画直读")
+    assert "<script" not in exported and "data:image/jpeg" not in exported and "信号灯" in exported
+    restored = Article(html, article.source, imported=True)
+    assert "信号灯" in restored.html and "jpeg sample" not in restored.html
+    assert restored.references == article.references
+
+
+def test_disabled_stills_stays_text_even_with_model_request(tmp_path, movie, monkeypatch):
+    from video_report_agent.report_runtime import original
+
+    monkeypatch.setattr(original, "frame", lambda *a: pytest.fail("unexpected decoder"))
+    shot = '<p class="still" data-source-units="5">原文成立。</p>'
+    s = session(tmp_path, [(DRAFT + shot, [READ])])
+    s.run(None, video=movie.path, original=True)
+    html = (s.output / "report.html").read_text()
+    assert "原文成立" in html and "data:image/jpeg" not in html and "<dialog" not in html
+
+
+def test_still_decode_failure_never_substitutes_a_different_frame(tmp_path, movie, monkeypatch):
+    from video_report_agent.report_runtime import original
+
+    monkeypatch.setattr(original, "frame", lambda *a: (5.5, b"wrong"))
+    s = session(tmp_path, [(DRAFT + '<p class="still" data-source-units="5">绿灯。</p>', [READ])])
+    s.run(None, video=movie.path, original=True, stills=True)
+    assert "data:image/jpeg" not in (s.output / "report.html").read_text()
+    assert s.original.illustrated == [dict(status="caption_only", pts=5.1)]
+
+
+def test_original_gallery_keyboard_navigation_and_mobile_heading(tmp_path, movie, monkeypatch):
+    from playwright.sync_api import sync_playwright
+
+    from video_report_agent.report_runtime import original
+
+    def jpeg(path, t, width):
+        return t + 0.0005, subprocess.check_output(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-nostdin",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=blue:s=160x90",
+                "-frames:v",
+                "1",
+                "-c:v",
+                "mjpeg",
+                "-f",
+                "image2pipe",
+                "pipe:1",
+            ]
+        )
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("requires FFmpeg")
+    monkeypatch.setattr(original, "frame", jpeg)
+    draft = (
+        DRAFT.replace("试车", "路口的两次信号变化，如何通过观察判断先后顺序？")
+        + '<h2>变化</h2><p class="still" data-source-units="5">一次。</p>'
+        + '<p class="still" data-source-units="9">二次。</p>'
+    )
+    s = session(tmp_path, [(draft, [READ])])
+    s.run(None, video=movie.path, original=True, stills=True)
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        for w in (1350, 390):
+            page = browser.new_page(viewport={"width": w, "height": 840}, offline=True)
+            page.goto((s.output / "report.html").as_uri())
+            assert page.evaluate("innerWidth >= document.documentElement.scrollWidth")
+            if w == 390:
+                assert page.evaluate("""()=>{
+                  const h=document.querySelector('h1'), r=document.createRange();
+                  r.selectNodeContents(h);
+                  const t=document.querySelector('.report-theme-toggle').getBoundingClientRect();
+                  return [...r.getClientRects()].every(b=>b.right<=t.left||b.top>=t.bottom)
+                }""")
+            gallery = page.locator(".still-image")
+            assert gallery.count() == 2
+            gallery.first.focus()
+            page.keyboard.press("Enter")
+            assert page.locator(".still-viewer").is_visible()
+            assert page.locator(".still-viewer p").inner_text() == "00:05 一次。"
+            page.keyboard.press("ArrowRight")
+            assert page.locator(".still-viewer p").inner_text() == "00:09 二次。"
+            page.locator(".still-viewport img").click()
+            assert page.locator(".still-viewport img.zoom").count() == 1
+            page.keyboard.press("Escape")
+            assert not page.locator(".still-viewer").is_visible()
+            page.close()

@@ -38,6 +38,7 @@ def main(argv=None):
     src.add_argument("--native", type=Path, help="Astra or Gemini, no transcript")
     src.add_argument("--mp4", type=Path, help="Astra 自主读原片。Responses 将上传完整 MP4")
     p.add_argument("--attribution", default="", help="原片来源、作者、标题和链接，仅用于题头")
+    p.add_argument("--stills", action="store_true", help="允许把作者选用的已读原片帧嵌入精读 HTML")
     p.add_argument("--image", type=Path, action="append", default=[])
     p.add_argument("--video", type=Path)
     p.add_argument("--output", type=Path)
@@ -126,8 +127,8 @@ def main(argv=None):
         ):
             p.error("--mp4 仅限 Astra agent 精读，采样由作者决定")
         a.native = a.mp4
-    elif a.attribution:
-        p.error("--attribution 仅用于 --mp4")
+    elif a.attribution or a.stills:
+        p.error("--attribution 和 --stills 仅用于 --mp4")
     if a.native and (not direct or a.image or a.video or a.terms or a.verify):
         p.error("直读需要支持原生音视频的模型，不可同时使用附图或转写插件")
     if a.verify and (not a.video or not capable):
@@ -169,6 +170,7 @@ def main(argv=None):
         sample_seconds=a.sample_seconds,
         original=bool(a.mp4),
         attribution=a.attribution,
+        stills=a.stills,
     )
     extra = {}
     if engine.original:

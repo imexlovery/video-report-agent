@@ -203,6 +203,7 @@ class Session:
         sample_seconds=None,
         original=False,
         attribution="",
+        stills=False,
     ):
         start = time.monotonic()
         self.output.mkdir(parents=True, exist_ok=False)
@@ -222,6 +223,8 @@ class Session:
                 raise ValueError("原片阅读只支持 Astra agent 精读，不能附带预设采样参数")
             if attribution and (not original or not attribution.isprintable()):
                 raise ValueError("原片题头仅接受单行归属信息")
+            if stills and not original:
+                raise ValueError("仅原片模式可以附带画面")
             if not self.native and not transcript:
                 raise ValueError("缺少转写")
             self.source = None if self.native else Evidence(transcript)
@@ -251,7 +254,7 @@ class Session:
                     from .playback import Movie
 
                     self.original = Original(
-                        Movie.open(video), self.provider == RESPONSES, attribution
+                        Movie.open(video), self.provider == RESPONSES, attribution, stills=stills
                     )
                     self.media = [dict(type="original_mp4", source=self.original)]
                 elif self.native:
@@ -282,6 +285,8 @@ class Session:
                 from .drawing import draw
 
                 article.description = self.description
+                if self.original and self.original.stills:
+                    self.original.illustrate(article)
                 if article.body.find("p[@class='diagram']") is not None:
                     self.stage("diagram", lambda session: draw(session, article))
             with RunTrace(self.trace_root or self.output).span("render"):
