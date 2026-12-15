@@ -116,9 +116,11 @@ def test_original_review_and_reopen(tmp_path, movie):
 )
 def test_missing_real_modalities_never_publishes(tmp_path, movie, reads):
     s = session(tmp_path, [(DRAFT, reads)])
+    s.max_calls = 1
     with pytest.raises(ValueError, match="原声和画面"):
         s.run(None, video=movie.path, original=True)
-    assert s.calls[0]["usage"] == USAGE and s.calls[0]["status"] == "failed"
+    assert s.calls[0]["usage"] == USAGE
+    assert json.loads((s.output / "receipt.json").read_text())["status"] == "failed"
     assert not (s.output / "report.html").exists()
 
 
@@ -316,6 +318,52 @@ def test_player_distinguishes_broad_replay_and_requested_detail(movie, monkeypat
     player.watch(dict(at=[11, 14], audio=False))
     player.watch(dict(start=3, end=4, replay=True))
     assert len(player.seen) == 4
+
+
+def test_bookmark_keeps_notes_and_all_evidence_without_raw_replay(tmp_path, movie):
+    s = session(
+        tmp_path,
+        [
+            ('{"action": "bookmark"}\n第 5 秒，听见提示音，待核验灯色。', [dict(READ, frames=[])]),
+            (DRAFT, [dict(READ, audio=[])]),
+        ],
+    )
+    s.run(None, video=movie.path, original=True)
+    req = (s.output / "request-2.txt").read_text()
+    assert "第 5 秒，听见提示音" in req and "movie.watch" in req and "data:audio" not in req
+    html = (s.output / "report.html").read_text()
+    assert "提示音" not in html and "绿灯亮起" in html
+    assert [a["name"] for a in s.stages] == ["bookmark", "submit"]
+
+
+def test_bookmark_alone_never_satisfies_video_evidence(tmp_path, movie):
+    s = session(
+        tmp_path,
+        [
+            ('{"action":"bookmark"}\n片段已听', [dict(READ, frames=[])]),
+            ('{"action":"submit"}\n' + DRAFT, [dict(READ, frames=[])]),
+        ],
+    )
+    s.max_calls = 2
+    with pytest.raises(ValueError, match="原声和画面"):
+        s.run(None, video=movie.path, original=True)
+    assert not (s.output / "report.html").exists()
+    assert '"action":"bookmark"' not in (s.output / "request-2.txt").read_text()
+
+
+def test_audio_capacity_tracks_playback_and_cannot_be_reset_by_seeking(movie, monkeypatch):
+    from video_report_agent.report_runtime import playback
+
+    monkeypatch.setattr(playback, "PLAYBACK_SECONDS", 5)
+    monkeypatch.setattr(playback, "sound", lambda *a: b"audio")
+    player = Player(movie)
+    player.watch(dict(start=0, end=6, speed=2))
+    assert player.remaining == 2
+    with pytest.raises(ValueError, match="容量"):
+        player.watch(dict(start=10, end=17, speed=2))
+    assert player.heard == [[0, 6]]
+    player.watch(dict(start=12, end=16, speed=2))
+    assert player.remaining == 0
 
 
 def test_multiple_reads_do_not_prove_a_long_context_charge():

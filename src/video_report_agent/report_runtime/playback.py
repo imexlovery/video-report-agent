@@ -18,6 +18,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 MAX_FRAMES = 48
 MAX_BYTES = 15 * 1024 * 1024
 MAX_SECONDS = 6000
+# 64 MiB of decoded mono audio at 24 kHz/16-bit, leaving headroom for codec padding.
+# This is a per-context transport allowance, not a cap on source duration or total reads.
+PLAYBACK_SECONDS = 1320
 DEMUX = ["-protocol_whitelist", "file,pipe", "-f", "mov"]
 Second = Annotated[float, Field(ge=0, le=MAX_SECONDS, allow_inf_nan=False)]
 
@@ -214,6 +217,7 @@ class Player:
         self.seen = set()
         self.sent = 0
         self.heard = []
+        self.remaining = PLAYBACK_SECONDS
 
     def watch(self, args):
         opt = Watch.model_validate(args)
@@ -234,6 +238,11 @@ class Player:
         path = self.movie.path
         content, samples, audio = [], [], []
         if opt.audio:
+            if (end - opt.start) / opt.speed > self.remaining:
+                raise ValueError(
+                    f"本轮只剩 {int(self.remaining)} 秒播放容量。请选择能装下的区间，"
+                    "或保存时间笔记后在新一轮继续。未返回这次的声画。"
+                )
             # Split only for timestamp orientation and per-recording limits.
             a = opt.start
             while a < end:
@@ -259,11 +268,14 @@ class Player:
         self.seen.add(key)
         self.sent += size
         self.heard = merged(self.heard + audio)
+        if audio:
+            self.remaining -= (end - opt.start) / opt.speed
         meta = dict(audio=audio, frames=samples, speed=opt.speed, width=opt.width)
         if self.heard:
             content.append(
                 label(
-                    f"已给过原声的区间（原片秒）{self.heard}。仅有具体疑点才回听，"
+                    f"已给过原声的区间（原片秒）{self.heard}，"
+                    f"本轮剩余播放容量 {int(self.remaining)} 秒。仅有具体疑点才回听，"
                     "已有材料够用就成稿。"
                 )
             )
@@ -280,6 +292,7 @@ def tool(movie):
             "或 at（指定秒数数组），width 为清晰度，每次最多 48 帧。"
             "仅看画面请传 audio=false。可在一次调用中同时听原声和看画面。"
             "有具体听辨疑点才设 replay=true 回听已读区间。"
+            f"本轮累计播放容量 {PLAYBACK_SECONDS} 秒，按 (end-start)/speed 计算。"
         ),
         inputSchema=Watch.model_json_schema(),
         annotations=dict(readOnlyHint=True, destructiveHint=False, openWorldHint=False),

@@ -5,7 +5,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field
 
 from ..next_report.evidence import Evidence
-from .playback import Movie, Watch, merged
+from .playback import PLAYBACK_SECONDS, Movie, Watch, merged
 
 
 def _time(t, duration):
@@ -133,7 +133,13 @@ class Original:
             **({"upload": self.upload} if self.hosted else {}),
         )
 
-    def evidence(self):
+    def require_both(self):
+        if not any(r.get("frames") for r in self.reads) or not any(
+            r.get("audio") or "audio_start" in r for r in self.reads
+        ):
+            raise ValueError("原片没有同时返回可核对的原声和画面")
+
+    def evidence(self, *, allow_partial=False):
         """One-second source addresses. Only returned media can supply an address."""
         spans = []
         frames = set()
@@ -145,8 +151,8 @@ class Original:
                 # This is a requested range with an audio result, never a duration measurement.
                 spans.append([read["audio_start"], read["end"]])
             frames.update(int(t) for t in read["frames"])
-        if not spans or not frames:
-            raise ValueError("原片没有同时返回可核对的原声和画面")
+        if not allow_partial or not (spans or frames):
+            self.require_both()
         sound = {i for a, b in merged(spans) for i in range(int(a), math.ceil(b))}
         lines = []
         for i in sorted(sound | frames):
@@ -161,7 +167,7 @@ class Original:
             source.header.append(self.attribution)
         return source
 
-    def instructions(self, reading):
+    def instructions(self, reading, can_continue=True):
         tool = "video_read" if self.hosted else "movie.watch"
         text = (
             f"材料为一整份 {self.movie.duration:.3f} 秒的 MP4，无转写。"
@@ -178,10 +184,17 @@ class Original:
             )
             if not self.hosted:
                 text += (
-                    "watch 省略 start/end 可一次听完整片，同时用 every 选择画面间隔，"
+                    "watch 范围能装下时可省略 start/end 一次听完整片，用 every 选画面间隔，"
                     "或用 at 选取画面秒数。只补看画面时 audio=false。"
                     "原声可自选倍速。术语密集、多人插话时重在听准，快听存疑处可还原速。"
                 )
+                if self.movie.duration > PLAYBACK_SECONDS:
+                    text += (
+                        f"本轮音频容量为播放 {PLAYBACK_SECONDS} 秒，消耗为原片秒数除以倍速。"
+                        "按话题或时间分批，自定区间，先判断哪些部分需要完整听。"
+                    )
+                    if can_continue:
+                        text += "需要接着读就用 bookmark 带上简短笔记，别从头重放。"
         if self.reads:
             audio = [
                 (r.get("audio_start", r["start"]), r["end"])

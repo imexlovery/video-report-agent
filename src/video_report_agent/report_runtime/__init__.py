@@ -122,10 +122,8 @@ class Session:
                 self.original.reads.extend(reads)
             if result["status"] != "completed" or not result["text"].strip():
                 raise ValueError("未正常成稿")
-            if reading:
-                self.source = self.original.evidence()
-            record["status"] = "ok"
             (self.output / f"answer-{len(self.calls)}.txt").write_text(result["text"])
+            record["status"] = "ok"
             return result["text"]
         finally:
             if record["status"] == "running":
