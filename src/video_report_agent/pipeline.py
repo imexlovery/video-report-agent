@@ -180,6 +180,10 @@ def create_run(
         native["next_runtime"]["diagrams"] = bool(
             diagrams and report_mode == "standard" and native["next_runtime"]["strategy"] == "agent"
         )
+        native["next_runtime"]["indexed"] = bool(
+            report_mode == "standard" and native["next_runtime"]["strategy"] == "agent"
+            and not (term_correction or visual_enhancement)
+        )
         diagrams = style_edit = False
     diagrams = diagrams and report_mode != "brief"
     drawing = diagram_model_config(diagram_model_selection) if diagrams else None

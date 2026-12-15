@@ -449,3 +449,57 @@ def test_dense_prose_review_is_only_advisory(tmp_path):
     assert (s.output / "draft.txt").read_text() == draft
     separated = draft.replace("<p>前文的作用</p>", group("comparison", 2))
     assert "起有连续正文" not in parse(separated).review_notes()
+
+
+def test_plain_text_index_keeps_utterances_and_canonical_clock(tmp_path, monkeypatch):
+    from video_report_agent.report_runtime import build_session, indexed_material
+
+    seen = []
+
+    def bind(chosen, prefix):
+        def ask(model, effort, prompt, media, limit):
+            assert prompt.startswith(prefix) and prompt.count("意见的依据") == 1
+            assert "原文每行方括号" in prompt and "1.000–8.000" not in prompt
+            return dict(
+                model=model,
+                status="completed",
+                subscription=True,
+                text=(
+                    '<h1>题头</h1><p data-source-units="1">引入</p>\n'
+                    '<h2>后续</h2><p data-source-units="2 3">讨论</p>'
+                ),
+            )
+
+        seen.append(prefix)
+        return ask
+
+    monkeypatch.setattr(providers, "bind", bind)
+    chosen = config.selection(provider=config.CODEX)
+    s = build_session(tmp_path / "out", chosen, transcript=T, strategy="agent", indexed=True)
+    a = s.run(T)
+    assert a.source.transcript == T
+    assert seen == [indexed_material(T)]
+    assert "[1] 原声一 <script>藏在转写里</script>\n[2] 原声二\n[3] 不同意见的依据" in seen[0]
+    assert a.references == [[U], [V, "unit-000003"]]
+    assert "00:17–01:42" in (s.output / "report.html").read_text()
+    r = json.loads((s.output / "receipt.json").read_text())
+    assert r["indexed"] and len(r["calls"]) == 1
+    s = build_session(tmp_path / "swap", chosen, transcript=T, strategy="agent", indexed=True)
+    with pytest.raises(ValueError, match="前缀"):
+        s.run(T.replace("1.000–8.000", "5.000–8.000"))
+    assert not s.calls
+
+
+def test_ambiguous_index_keeps_verbatim_material(tmp_path, monkeypatch):
+    from video_report_agent.report_runtime import build_session, shared_material
+
+    text = T + "[unit-01 | 130.000–140.000s] 重名\n"
+    monkeypatch.setattr(providers, "bind", lambda spec, prefix: None)
+    spec = config.selection(provider=config.CODEX)
+    s = build_session(tmp_path / "indexed", spec, transcript=text, strategy="agent", indexed=True)
+    assert not s.indexed and s.shared == shared_material(text)
+    for option in (dict(terms=True), dict(verify=True), dict(brief=True)):
+        with pytest.raises(ValueError):
+            build_session(
+                tmp_path / "bad", spec, transcript=T, strategy="agent", indexed=True, **option
+            )

@@ -402,12 +402,14 @@ def test_queued_agent_controls_turns_and_billing(tmp_path, monkeypatch, provider
     assert result["state"] == "RENDERED"
     receipt = json.loads((run / "next/receipt.json").read_text())
     assert receipt["strategy"] == "agent"
+    assert receipt["indexed"] is True
     assert [r["name"] for r in receipt["stages"]] == ["review", "submit"]
     assert len(requests) == usage.execution_statistics(run, result)["llm_calls"] == 2
     assert "只在转写里出现的文字" not in (run / "report.html").read_text()
     if provider == config.RESPONSES:
         inputs = [json.loads(req.content)["input"][0]["content"] for req in requests]
         assert inputs[0][0] == inputs[1][0]
+        assert "[1] 只在转写里出现的文字" in inputs[0][0]["text"]
         assert "prompt_cache_breakpoint" in inputs[0][0]
         assert "当前草稿" not in inputs[1][0]["text"]
         assert "当前草稿" in inputs[1][1]["text"]
@@ -426,6 +428,7 @@ def test_old_queue_keeps_workflow(tmp_path, monkeypatch):
     )
     session = generate_report(tmp_path, metadata)
     assert len(requests) == 2 and session.strategy == "workflow"
+    assert not session.indexed
     assert [r["name"] for r in session.calls] == ["select", "write"]
 
 

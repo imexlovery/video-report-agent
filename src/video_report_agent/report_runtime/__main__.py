@@ -55,6 +55,7 @@ def main(argv=None):
     p.add_argument("--terms", action="store_true")
     p.add_argument("--verify", action="store_true")
     p.add_argument("--repair", action="store_true")
+    p.add_argument("--keep-timecodes", action="store_true", help="向纯文字作者保留逐句起止秒数")
     a = p.parse_args(argv)
     try:
         if a.refresh_catalog:
@@ -131,6 +132,8 @@ def main(argv=None):
         p.error("--attribution 和 --stills 仅用于 --mp4")
     if a.native and (not direct or a.image or a.video or a.terms or a.verify):
         p.error("直读需要支持原生音视频的模型，不可同时使用附图或转写插件")
+    if a.keep_timecodes and a.native:
+        p.error("--keep-timecodes 只用于转写")
     if a.verify and (not a.video or not capable):
         p.error("局部核查需要图像或音视频能力和 --video")
     if strategy == "workflow" and a.verify and not a.terms:
@@ -157,6 +160,11 @@ def main(argv=None):
         max_calls=a.max_calls,
         brief=a.brief,
         diagrams=not a.no_diagrams,
+        indexed=bool(
+            a.transcript
+            and strategy == "agent"
+            and not (a.keep_timecodes or a.terms or a.verify or a.brief or a.image)
+        ),
         description=a.description_file.read_text(encoding="utf-8") if a.description_file else "",
         strategy=strategy,
     )

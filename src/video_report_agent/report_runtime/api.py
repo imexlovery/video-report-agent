@@ -64,7 +64,7 @@ def _reference(original, headers):
 
 
 def content_blocks(prompt, media, shared):
-    """Only a verbatim, immutable source may be shared. Never cache appended observations."""
+    """Only the immutable source view may be shared. Never cache appended observations."""
     if not shared or not prompt.startswith(shared):
         return [dict(type="input_text", text=prompt), *media]
     blocks = [dict(type="input_text", text=shared, prompt_cache_breakpoint={"mode": "explicit"})]
