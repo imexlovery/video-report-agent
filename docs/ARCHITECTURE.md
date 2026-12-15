@@ -28,15 +28,17 @@
 
 下载由 `ingest.py` 监督 `download_worker.py` 中的 yt-dlp，最多两次尝试、合计 120 秒运行预算，随后做有限进程清理。每 30 秒检查进度：最近 10 秒无进展，或未到 90% 且 ETA 不在 30 秒以内时，首轮中断并重新解析，优先选择平台返回的不同备用 URL；无备用则使用新解析的主 URL。第二轮不再增加重试。保持断点续传和外层 Worker 进程组，关闭 yt-dlp 内部额外重试，网络等待上限 10 秒。`download.log` 持续保留进度与切换原因，不打印签名媒体 URL。120 秒是体验预算，不是所有视频都能在此范围内完成的保证。
 
-## Next 文字稿入口
+## Next 离线重排与独立运行时
 
 [`next_report`](../src/video_report_agent/next_report/) 是 [`video-report next`](cli.md#next) 的独立入口。直接读取 Core 的 `transcript.md`。可选音画记录按单元 ID、原文摘录和时间交集定位。原稿与观察保留各自的编号、状态和冲突指向。准备输入时只在对应原文之后插入一次局部记录。没有记录的转写整体原样使用。程序只校验定位关系，无法判定哪种说法正确。
 
-`--generate` 在默认 Pi 配置下使用 [Next 写作要求](../src/video_report_agent/next_report/writing.txt)，通过 Local Pi RPC 一次提交完整输入，不提供文件或命令工具。与原入口共用进程管理、事件消费和完成判断。只取正常结束的最终助手文本。导入旧稿直接从正文处理开始，无 Pi 会话。程序按允许的语义标签重建正文、校验引用，把文字来源与音画来源分别写进 `data-source-units` 和 `data-source-evidence`，最后套用内置阅读器。直接引用与关联的核查记录分开展示。未绑定的导入稿只提供转写检索。
+`--generate` 在默认 Pi 配置下使用 [Next 写作要求](../src/video_report_agent/next_report/writing.txt)，通过 Local Pi RPC 一次提交完整输入，不提供文件或命令工具。与原入口共用进程管理、事件消费和完成判断。只取正常结束的最终助手文本。导入旧稿直接从正文处理开始，无 Pi 会话。程序按允许的语义标签重建正文、校验引用，把文字来源与音画来源分别写进 `data-source-units` 和 `data-source-evidence`，最后套用内置阅读器。转写与核查记录留在工作目录，未绑定的导入稿不补造出处。
 
 显式选择 [Next 运行时](report-runtime.md) 时，URL 任务或本地转写、原生音画共用一个 [Writer](../src/video_report_agent/report_runtime/agent.py)。它按任务授权和模型能力开放工具，作者逐轮决定下一步。Session 固定 Provider 和预算，复用现有证据、结构校验和阅读器。精读时，作者接收精简组件说明并选择结构，[Standard 渲染器](../src/video_report_agent/next_report/standard.py)在本地复用同一份模板，组装主题、时间、目录和引用。旧的固定流程仍可显式选择。
 
-独立 `--mp4` 入口把原片绑定到[播放器](../src/video_report_agent/report_runtime/playback.py)或托管视频工具。作者决定何时读哪里，[取材记录](../src/video_report_agent/report_runtime/original.py)按返回的通道与时间校验引用。URL 流程不自动选择或上传原片。
+独立 [`video-report-next --mp4`](cli.md#next-player) 入口把原片绑定到[播放器](../src/video_report_agent/report_runtime/playback.py)或托管视频工具。作者决定何时读哪里，[取材记录](../src/video_report_agent/report_runtime/original.py)按返回的通道与时间校验引用。URL 流程不自动选择或上传原片。
+
+原片模式默认开启连续长段提示。有效交稿存在明显堆叠、未主动审稿且还有余量时，原作者可选择保留或局部修改。程序按解析后的正文块保护未选内容。独立的 `--review-player` 选项只在渲染时增加一份 `review.html`。它读取浏览器内选择的本地文件，不在阅读稿中加入播放器，不触发模型回听。
 
 直接处理本地转写的入口写入独立新目录，无共享缓存或数据库操作。输入须能放进所选模型的上下文。Next agent 精读可用同一渠道在余量内请求一幅局部图示，程序校验后嵌入。它不启动 Pi 或独立文风校订会话。URL 入口沿用原有下载、转写及持久化。
 
