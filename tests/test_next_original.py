@@ -652,3 +652,29 @@ def test_original_gallery_keyboard_navigation_and_mobile_heading(tmp_path, movie
             page.keyboard.press("Escape")
             assert not page.locator(".still-viewer").is_visible()
             page.close()
+
+
+def test_distributed_reads_merge_overlaps_but_leave_unseen_gaps_unavailable(movie, monkeypatch):
+    from video_report_agent.report_runtime import playback
+
+    monkeypatch.setattr(playback, "frame", lambda p, t, w: (t, b"picture"))
+    monkeypatch.setattr(playback, "sound", lambda *a: b"sound")
+    player = Player(movie)
+    args = dict(at=[2, 3, 11, 18], excerpt=3, speed=2, width=300)
+    output = player.watch(args)
+    meta = json.loads(output["content"][0]["text"])
+    assert meta["audio"] == [[2, 6], [11, 14], [18, 20]]
+    assert player.remaining == pytest.approx(playback.PLAYBACK_SECONDS - 4.5)
+    o = Original(movie, False)
+    o.reads.append(local_read(args, meta, output["content"], movie))
+    assert o.summary()["audio_seconds"] == 9
+    assert "unit-000009" not in o.evidence().units
+    assert "unit-000012" in o.evidence().units
+    assert "[2.0, 6.0]" in o.instructions(False)
+    assert "[0, 20]" not in o.instructions(False)
+    with pytest.raises(ValueError):
+        local_read(args, dict(meta, audio=[[2, 6], [6, 14], [18, 20]]), output["content"], movie)
+    with pytest.raises(ValueError):
+        player.watch(dict(excerpt=7))
+    with pytest.raises(ValueError):
+        player.watch(dict(audio=False, excerpt=7, every=10))

@@ -355,7 +355,7 @@ def _place_stills(body, article, public):
 
 def _source_notes(source, origin):
     if origin == "音画直读":
-        return "仅依据本次实际选取的原声音画片段。"
+        return "仅依据本次实际选取的原声音画片段。" + escape(getattr(source, "origin_note", ""))
     names = {"asr": "语音识别", "bilibili_ai": "B 站 AI 字幕", "subtitle_track": "平台字幕"}
     labels = []
     for line in source.header:

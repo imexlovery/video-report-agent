@@ -19,7 +19,7 @@ def _time(t, duration):
 def local_read(args, meta, content, movie, receipts=None):
     """Check real multimodal parts, their sequence and their match to the model's request."""
     request = Watch.model_validate(args)
-    end, expected = request.plan(movie.duration)
+    end, expected, spans = request.plan(movie.duration)
     audio, frames = meta["audio"], meta["frames"]
     if not isinstance(audio, list) or not isinstance(frames, list):
         raise ValueError("无效读片回执")
@@ -40,11 +40,11 @@ def local_read(args, meta, content, movie, receipts=None):
         raise ValueError("音画内容与请求不符")
     cursor = request.start
     for a, b in audio:
-        if _time(a, movie.duration) != cursor or not a < _time(b, movie.duration) <= end:
-            raise ValueError("原声音轨区间不连续")
+        if _time(a, movie.duration) < cursor or not a < _time(b, movie.duration) <= end:
+            raise ValueError("原声音轨区间无效")
         cursor = b
-    if audio and abs(cursor - end) > 0.001:
-        raise ValueError("音轨未返回至请求终点")
+    if merged(audio) != spans:
+        raise ValueError("音轨未覆盖所选区间")
     for target, t in zip(expected, frames, strict=True):
         if abs(_time(t, movie.duration) - target) > 1 or t >= end:
             raise ValueError("画面与选取位置不符")
@@ -53,6 +53,7 @@ def local_read(args, meta, content, movie, receipts=None):
         end=end,
         speed=request.speed,
         width=request.width,
+        excerpt=request.excerpt,
         frames=frames,
         audio=audio,
         status="ok",
@@ -169,6 +170,12 @@ class Original:
             end = math.ceil(min(i + 1, self.movie.duration) * 1000) / 1000
             lines.append(f"[unit-{i:06d} | {i}–{end:.3f}s] {detail}")
         source = Evidence("\n".join(lines))
+        source.origin_note = (
+            "音频覆盖时长未知，章节定位仅按有返回的请求与画面时间整理。"
+            if self.hosted
+            else f"原片共 {self.movie.duration:.0f} 秒，"
+            f"取材包含约 {self.summary()['audio_seconds']:.0f} 秒不重复原声。"
+        )
         if self.attribution:
             source.header.append(self.attribution)
         return source
@@ -229,12 +236,16 @@ class Original:
                     )
                     if can_continue:
                         text += "需要接着读就用 bookmark 带上简短笔记，别从头重放。"
+                    if self.movie.duration > 3 * PLAYBACK_SECONDS:
+                        text += (
+                            "长片还可以分布听看。用 every 或 at 横跨首尾选点，加 excerpt 指定"
+                            "每个时刻向后听几秒。自选密度，留出精听转折和片尾的余量。"
+                            "区间之间的内容未知，引用须落在实际返回的区间。"
+                            "需要连续听清则照常分批，不把局部观察推断成全片。"
+                        )
         if self.reads:
-            audio = [
-                (r.get("audio_start", r["start"]), r["end"])
-                for r in self.reads
-                if r.get("audio") or "audio_start" in r
-            ]
+            audio = [pair for r in self.reads for pair in r.get("audio", [])]
+            audio += [[r["audio_start"], r["end"]] for r in self.reads if "audio_start" in r]
             frames = sorted({int(t) for r in self.reads for t in r.get("frames", [])})
             text += f"此前有原声返回的请求区间 {merged(audio)}，取过画面的秒数 {frames}。"
         if self.stills:

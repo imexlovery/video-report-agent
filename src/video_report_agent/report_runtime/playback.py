@@ -76,6 +76,7 @@ class Watch(BaseModel):
     audio: bool = True
     speed: float = Field(default=1, ge=1, le=3)
     every: float | None = Field(default=None, ge=0.1, le=MAX_SECONDS)
+    excerpt: float | None = Field(default=None, ge=0.1, le=MAX_SECONDS)
     at: list[Second] = Field(default_factory=list, max_length=MAX_FRAMES)
     width: int = Field(default=640, ge=240, le=1600)
     replay: bool = False
@@ -96,7 +97,18 @@ class Watch(BaseModel):
             raise ValueError("画面时刻须落在所选区间内，且总数不超过 48")
         if not times and not self.audio:
             raise ValueError("请选择原声或指定画面秒数")
-        return end, sorted(times)
+        if self.excerpt is not None and (not times or not self.audio):
+            raise ValueError("分布听看需要 every 或 at，不能关闭原声")
+        spans = []
+        if self.audio:
+            spans = (
+                merged((t, min(t + self.excerpt, end)) for t in times)
+                if self.excerpt is not None
+                else [[self.start, end]]
+            )
+            if any(b - a < 0.099 for a, b in spans):
+                raise ValueError("末尾过短，请把最后的取样点提前")
+        return end, sorted(times), spans
 
 
 def merged(intervals):
@@ -221,34 +233,37 @@ class Player:
 
     def watch(self, args):
         opt = Watch.model_validate(args)
-        end, times = opt.plan(self.movie.duration)
+        end, times, spans = opt.plan(self.movie.duration)
         key = (
-            opt.start,
-            end,
+            tuple(map(tuple, spans)),
             opt.speed if opt.audio else 0,
             tuple(times),
             opt.width if times else 0,
         )
         if key in self.seen:
             raise ValueError("这一读法已经返回。沿用已有内容，或精看未解决的细节")
-        if opt.audio and not opt.replay and any(a <= opt.start < end <= b for a, b in self.heard):
+        if (
+            spans
+            and not opt.replay
+            and all(any(a <= start < stop <= b for a, b in self.heard) for start, stop in spans)
+        ):
             raise ValueError(
                 "此处原声已返回。核对画面请设 audio=false，有具体听辨疑点可选局部并设 replay=true"
             )
         path = self.movie.path
         content, samples, audio = [], [], []
-        if opt.audio:
-            if (end - opt.start) / opt.speed > self.remaining:
-                raise ValueError(
-                    f"本轮只剩 {int(self.remaining)} 秒播放容量。请选择能装下的区间，"
-                    "或保存时间笔记后在新一轮继续。未返回这次的声画。"
-                )
+        consumed = sum(b - a for a, b in spans) / opt.speed
+        if consumed > self.remaining:
+            raise ValueError(
+                f"本轮只剩 {int(self.remaining)} 秒播放容量。请选择能装下的区间，"
+                "或保存时间笔记后在新一轮继续。未返回这次的声画。"
+            )
+        for a, stop in spans:
             # Split only for timestamp orientation and per-recording limits.
-            a = opt.start
-            while a < end:
-                b = min(end, a + 240)
-                if end - b < 0.5:
-                    b = end
+            while a < stop:
+                b = min(stop, a + 240)
+                if stop - b < 0.5:
+                    b = stop
                 data = sound(path, a, b - a, opt.speed)
                 content += [
                     label(f"原片 {a:g}–{b:g} 秒，{opt.speed:g} 倍播放。定位用原片秒数。"),
@@ -268,8 +283,7 @@ class Player:
         self.seen.add(key)
         self.sent += size
         self.heard = merged(self.heard + audio)
-        if audio:
-            self.remaining -= (end - opt.start) / opt.speed
+        self.remaining -= consumed
         meta = dict(audio=audio, frames=samples, speed=opt.speed, width=opt.width)
         if self.heard:
             content.append(
@@ -291,8 +305,9 @@ def tool(movie):
             "speed 自选 1–3 倍，定位仍用原片时间。看画面请指定 every（每隔多少秒一张）"
             "或 at（指定秒数数组），width 为清晰度，每次最多 48 帧。"
             "仅看画面请传 audio=false。可在一次调用中同时听原声和看画面。"
+            "若另给 excerpt，就只从每个选取时刻起听 excerpt 秒。省略则听连续原声。"
             "有具体听辨疑点才设 replay=true 回听已读区间。"
-            f"本轮累计播放容量 {PLAYBACK_SECONDS} 秒，按 (end-start)/speed 计算。"
+            f"本轮累计播放容量 {PLAYBACK_SECONDS} 秒，按实际选取的原声总秒数除以倍速计算。"
         ),
         inputSchema=Watch.model_json_schema(),
         annotations=dict(readOnlyHint=True, destructiveHint=False, openWorldHint=False),
