@@ -146,6 +146,151 @@ def test_source_pacing_does_not_assume_local_limits_on_server(movie):
     assert all(x not in server for x in ("movie.watch", "倍速", "excerpt", "ranges"))
 
 
+def test_review_player_is_opt_in_and_excluded_from_the_reading_copy(tmp_path, movie):
+    from video_report_agent.next_report.standard import render_standard
+
+    plain = session(tmp_path / "plain", [(DRAFT, [READ])])
+    plain.run(None, video=movie.path, original=True)
+    assert not (plain.output / "review.html").exists()
+    s = session(tmp_path / "review", [(DRAFT, [READ])])
+    article = s.run(None, video=movie.path, original=True, review_player=True)
+    assert len(s.calls) == 1
+    assert (plain.output / "report.html").read_text() == (s.output / "report.html").read_text()
+    review = (s.output / "review.html").read_text()
+    assert 'id="review-video"' in review and "media-src blob:" in review
+    assert "connect-src 'none'" in review and 'id="local-movie"' in review
+    assert movie.path.name not in review and str(tmp_path) not in review
+    assert "test movie bytes" not in review and "data:video" not in review
+    assert "review-video" not in render_standard(article, public=True, origin="音画直读")
+    assert json.loads((s.output / "receipt.json").read_text())["review_player"]
+
+
+def test_review_player_rejects_other_inputs_before_generation(tmp_path):
+    with pytest.raises(ValueError, match="本地核对页"):
+        session(tmp_path, []).run(None, review_player=True)
+
+
+def test_review_player_reveals_an_offscreen_table_cell(tmp_path, movie):
+    from playwright.sync_api import sync_playwright
+
+    cells = "".join(f"<td>比较项目 {i}</td>" for i in range(8))
+    draft = (
+        DRAFT
+        + "<h2>核对数据</h2><table><tbody><tr>"
+        + cells
+        + '<td data-source-units="8">最后一项</td></tr></tbody></table>'
+    )
+    s = session(tmp_path, [(draft, [READ])])
+    s.run(None, video=movie.path, original=True, review_player=True)
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        page = browser.new_page(viewport={"width": 390, "height": 844}, offline=True)
+        page.goto((s.output / "review.html").as_uri())
+        visible = """() => {
+          const r = document.querySelector("td:last-child").getBoundingClientRect();
+          const box = document.querySelector(".scroll").getBoundingClientRect();
+          return r.left >= box.left - 1 && r.right <= box.right + 1;
+        }"""
+        assert not page.evaluate(visible)
+        page.locator("#review-next").click()
+        page.wait_for_function(visible, timeout=1800)
+        assert page.locator("#review-times button").inner_text() == "00:08"
+        assert page.evaluate("window.scrollX === 0")
+        page.close()
+
+
+def test_review_player_seeks_local_video_and_rejects_wrong_file(tmp_path, movie):
+    from playwright.sync_api import sync_playwright
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("requires FFmpeg")
+    codecs = subprocess.check_output(["ffmpeg", "-hide_banner", "-encoders"])
+    if b"libx264 " not in codecs:
+        pytest.skip("requires a browser-playable test clip")
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=4",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=300:sample_rate=24000",
+            "-t",
+            "20",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            movie.path,
+        ],
+        check=True,
+    )
+    draft = DRAFT + '<h2>转弯</h2><p data-source-units="7 9">注意来车。</p>'
+    s = session(tmp_path, [(draft, [READ])])
+    s.run(None, video=movie.path, original=True, review_player=True)
+    errors, remote = [], []
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        for w in (1440, 390):
+            page = browser.new_page(viewport={"width": w, "height": 850}, offline=True)
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.on(
+                "request",
+                lambda req: (
+                    remote.append(req.url) if req.url.startswith(("http:", "https:")) else None
+                ),
+            )
+            page.set_default_timeout(6000)
+            page.goto((s.output / "review.html").as_uri())
+            video = page.locator("#review-video")
+            picker = page.locator("#local-movie")
+            assert video.is_hidden() and not video.get_attribute("src")
+            assert page.locator("#review-count").inner_text() == "1 / 2"
+            with page.expect_file_chooser() as event:
+                page.locator("#pick-movie").click()
+            event.value.set_files(movie.path)
+            page.wait_for_function(
+                "()=>{const v=document.querySelector('video');"
+                "return !v.seeking && v.paused && v.currentTime===5}"
+            )
+            assert video.get_attribute("src").startswith("blob:")
+            page.locator("#review-next").click()
+            assert page.locator("#review-count").inner_text() == "2 / 2"
+            page.locator('[data-second="9"]').click()
+            page.wait_for_function("document.querySelector('video').currentTime===9")
+            page.locator("#rewind").click()
+            assert video.evaluate("e=>e.currentTime===4 && e.paused")
+            page.locator("main .lead").press("Enter")
+            assert video.evaluate("e=>e.currentTime===5")
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
+            picker.set_input_files({"name": "other.mp4", "mimeType": "video/mp4", "buffer": b"x"})
+            assert video.is_hidden() and not video.get_attribute("src")
+            assert "大小不符" in page.locator("#movie-status").inner_text()
+            picker.set_input_files(movie.path)
+            video.wait_for(state="visible")
+            # A supported audio track may be the only stream a browser decodes.
+            video.evaluate("""v => {
+                Object.defineProperty(v, 'videoWidth', {value: 0});
+                v.dispatchEvent(new Event('resize'));
+            }""")
+            page.locator("#review-next").click()
+            assert "只能回听" in page.locator("#movie-status").inner_text()
+            assert video.evaluate("v=>v.currentTime===7")
+            page.locator("#review").evaluate("e=>e.dataset.duration='110'")
+            picker.set_input_files(movie.path)
+            page.get_by_text("视频时长不符", exact=False).wait_for()
+            assert video.is_hidden() and not video.get_attribute("src")
+            page.close()
+    assert not errors and not remote
+
+
 def test_original_review_and_reopen(tmp_path, movie):
     s = session(
         tmp_path,

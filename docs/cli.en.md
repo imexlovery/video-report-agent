@@ -8,6 +8,8 @@ For local files, `video-report-next` runs independently of Pi. Choose `--transcr
 uv run video-report-next --provider openai-codex --model gpt-6.3-astra --thinking low --mp4 source.mp4 --output runs/original
 ```
 
+Add `--review-player` to write a separate `review.html` with a local video player. Select the same MP4 in your browser, then click a passage to check the associated timestamps. The page checks size and duration to catch obvious mismatches. It does not upload the selected file or store its path. If you enabled `--stills`, both copies retain the selected images.
+
 
 [简体中文](cli.md) | English · [Project README](../README.en.md)
 

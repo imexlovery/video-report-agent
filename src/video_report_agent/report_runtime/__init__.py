@@ -226,6 +226,7 @@ class Session:
         attribution="",
         stills=False,
         check_layout=None,
+        review_player=False,
     ):
         start = time.monotonic()
         self.output.mkdir(parents=True, exist_ok=False)
@@ -250,6 +251,8 @@ class Session:
                 raise ValueError("原片题头仅接受单行归属信息")
             if stills and not original:
                 raise ValueError("仅原片模式可以附带画面")
+            if review_player and not original:
+                raise ValueError("本地核对页需要原片模式")
             if not self.native and not transcript:
                 raise ValueError("缺少转写")
             self.source = None if self.native else Evidence(transcript)
@@ -291,6 +294,8 @@ class Session:
                     self.original = Original(
                         Movie.open(video), self.provider == RESPONSES, attribution, stills=stills
                     )
+                    if review_player:
+                        source_size = self.original.movie.path.stat().st_size
                     self.media = [dict(type="original_mp4", source=self.original)]
                 elif self.native:
                     from .media import direct_video
@@ -325,12 +330,16 @@ class Session:
                 if article.body.find("p[@class='diagram']") is not None:
                     self.stage("diagram", lambda session: draw(session, article))
             with RunTrace(self.trace_root or self.output).span("render"):
-                (self.output / "report.html").write_text(
-                    render(
-                        article,
-                        origin="音画直读" if self.native else ("速览" if self.brief else "精读"),
-                    )
+                report = render(
+                    article,
+                    origin="音画直读" if self.native else ("速览" if self.brief else "精读"),
                 )
+                (self.output / "report.html").write_text(report)
+                if review_player:
+                    from ..next_report.standard import render_review_player
+
+                    review = render_review_player(report, source_size, self.original.movie.duration)
+                    (self.output / "review.html").write_text(review)
             state = "ok"
             return article
         finally:
@@ -352,6 +361,7 @@ class Session:
                 native_capable=self.supports_native,
                 image_capable=self.supports_images,
                 max_calls=self.max_calls,
+                review_player=review_player,
             )
             self.snapshot(data)
 

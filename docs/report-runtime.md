@@ -88,6 +88,18 @@ uv run video-report-next --provider openai-codex --model gpt-6.3-astra --thinkin
 
 `--mp4` 可另加 `--stills` 允许原片画面随本地 HTML 保存。默认不带图，分享前确认画面可授权且不含敏感资料。作者可在正文直接选取带说明的 `p.still`。程序只接受一个实际取过画面的整数秒编号，用同一帧的显示时间戳从原片重取 JPEG。重复、同一秒有不同帧、只有音轨的时刻、帧不匹配或累计超过 6 MiB 时只留可独立阅读的说明。已嵌入和降级情况见 `playback.stills`。读者可点击放大、用左右箭头切换、按 Esc 返回。`render_standard(public=True)` 保留图注文字，移除原片图和交互脚本。
 
+### 在本地对照原片
+
+给 `--mp4` 加 `--review-player` 会在 `report.html` 旁另存 `review.html`。也可以传入 `session.run(..., original=True, review_player=True)`。这一步只增加本地排版，不追加模型请求。
+
+```sh
+uv run video-report-next --provider openai-codex --model gpt-6.3-astra --thinking low --mp4 source.mp4 --review-player --output .local/evals/watch-and-check
+```
+
+打开 `review.html`，选择生成时的同一份 MP4。点击段落、表格项或图注，按作者标注的原片秒数定位。多处依据可切换时间，也能向前回退五秒听上下文。用「上一处」「下一处」依次检查。画面识别和时间标注均可能有误。
+
+核对页只使用浏览器本地文件，不保存文件名、原片路径或视频内容。它按文件大小和时长提示明显不匹配，无法判断两个相同大小和时长的文件是否为同一份。如果浏览器只能解码声音，仍可按段回听。要看画面，需使用支持原片编码的浏览器。若同时开启 `--stills`，两份 HTML 都会保留获准嵌入的画面。分享时只交付经过检查的阅读稿。公开渲染不包含核对界面。
+
 ## 两种输入，共用一个作者
 
 用户在开始前选好材料与可用权限。程序固定渠道、模型和思考档位，不允许模型切换输入模式、替换原片、启动其他 Agent 或执行 shell。

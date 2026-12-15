@@ -83,7 +83,7 @@ uv run video-report-next --provider openai-codex --model gpt-6.3-astra --thinkin
 uv run video-report-next --provider openai-codex --model gpt-6.2-sol --thinking medium --transcript transcript.md --output runs/reading
 ```
 
-输出目录须为新目录。打开 `report.html` 阅读，用 `receipt.json` 核对调用、取材和估算费用。允许保留作者选中的原片画面时，可给 `--mp4` 加 `--stills`。直读的文件要求、订阅与 API 的区别见[原片说明](report-runtime.md#让-astra-自主读一个-mp4)。
+输出目录须为新目录。打开 `report.html` 阅读，用 `receipt.json` 核对调用、取材和估算费用。允许保留作者选中的原片画面时，可给 `--mp4` 加 `--stills`。加 `--review-player` 可另存[逐段核对原片的本地页面](report-runtime.md#在本地对照原片)。直读的文件要求、订阅与 API 的区别见[原片说明](report-runtime.md#让-astra-自主读一个-mp4)。
 
 ## Next 从已有转写写作或重排
 

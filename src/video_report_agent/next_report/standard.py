@@ -425,6 +425,30 @@ def _source_notes(source, origin):
     return "".join(labels) or "根据视频文字稿整理。"
 
 
+def render_review_player(report, size, duration):
+    """Add local-only review controls to a trusted Standard render, never the public export."""
+    import math
+
+    if type(size) is not int or size <= 0 or not math.isfinite(duration) or duration <= 0:
+        raise ValueError("核对页需要有效的原片大小和时长")
+    css = Path(__file__).with_name("review_player.css").read_text()
+    controls = Path(__file__).with_name("review_player.html").read_text()
+    controls = controls.replace("{{BYTES}}", str(size)).replace("{{SECONDS}}", str(float(duration)))
+    policy = (
+        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
+        "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; "
+        "media-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'\">"
+    )
+    if any(tag not in report for tag in ("<head>", "</head>", "<body>")):
+        raise ValueError("缺少 Standard 核对页插入位置")
+    return (
+        report.replace("<head>", "<head>" + policy, 1)
+        .replace("</head>", f"<style>{css}</style></head>", 1)
+        .replace("<title>", "<title>原片核对 · ", 1)
+        .replace("<body>", "<body>" + controls, 1)
+    )
+
+
 def render_standard(article, *, origin="精读", public=False):
     """Assemble the trusted template without passing its scripts or styles to the model."""
     template = (

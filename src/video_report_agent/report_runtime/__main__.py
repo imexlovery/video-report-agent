@@ -39,6 +39,9 @@ def main(argv=None):
     src.add_argument("--mp4", type=Path, help="Astra 自主读原片。Responses 将上传完整 MP4")
     p.add_argument("--attribution", default="", help="原片来源、作者、标题和链接，仅用于题头")
     p.add_argument("--stills", action="store_true", help="允许把作者选用的已读原片帧嵌入精读 HTML")
+    p.add_argument(
+        "--review-player", action="store_true", help="另存本地原片核对页，不嵌入视频文件"
+    )
     p.add_argument("--image", type=Path, action="append", default=[])
     p.add_argument("--video", type=Path)
     p.add_argument("--output", type=Path)
@@ -133,8 +136,8 @@ def main(argv=None):
         ):
             p.error("--mp4 仅限 Astra agent 精读，采样由作者决定")
         a.native = a.mp4
-    elif a.attribution or a.stills:
-        p.error("--attribution 和 --stills 仅用于 --mp4")
+    elif a.attribution or a.stills or a.review_player:
+        p.error("--attribution、--stills 和 --review-player 仅用于 --mp4")
     if a.native and (not direct or a.image or a.video or a.terms or a.verify):
         p.error("直读需要支持原生音视频的模型，不可同时使用附图或转写插件")
     if a.keep_timecodes and a.native:
@@ -187,10 +190,13 @@ def main(argv=None):
         attribution=a.attribution,
         stills=a.stills,
         check_layout=a.check_layout,
+        review_player=a.review_player,
     )
     extra = {}
     if engine.original:
         summary = engine.original.summary()
+        if a.review_player:
+            extra["review_player"] = str(a.output.resolve() / "review.html")
         extra.update(
             reader=summary["reader"],
             media_reads=len(summary["reads"]),

@@ -1,0 +1,178 @@
+<aside id="review" aria-label="原片核对" data-bytes="{{BYTES}}" data-duration="{{SECONDS}}">
+  <div class="bar">
+    <b>原片核对</b>
+    <div class="buttons">
+      <input type="file" id="local-movie" accept="video/mp4,.mp4" hidden>
+      <button id="pick-movie" type="button">选择原片</button>
+      <a href="report.html">阅读成稿</a>
+    </div>
+  </div>
+  <small id="movie-status" role="status">选择生成报告时的 MP4。文件只在当前浏览器播放。</small>
+  <video id="review-video" controls playsinline preload="metadata" hidden></video>
+  <div class="bar transport">
+    <div class="buttons">
+      <button id="review-prev" type="button">上一处</button>
+      <button id="review-next" type="button">下一处</button>
+    </div>
+    <span id="review-count"></span>
+    <button type="button" id="rewind" disabled>回退 5 秒</button>
+  </div>
+  <div class="wide" id="review-chapter"></div>
+  <div id="review-times" aria-label="引用时间"></div>
+  <div class="wide" id="review-excerpt"></div>
+  <small class="wide">点击正文、图注或表格行，按作者标注的位置回看。跨段引用可以切换时间，播放前可回退 5 秒听上下文。</small>
+  <small class="wide">时间点是查证线索，可能有偏差。核对页只检查文件大小和时长，请使用同一份原片。</small>
+</aside>
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  const get = id => document.getElementById(id);
+  const panel = get("review"), input = get("local-movie"), status = get("movie-status");
+  const blocks = [...document.querySelectorAll(".paper [data-source-units]")];
+  const times = get("review-times");
+  let video = get("review-video"), url = "", ready = false, current = -1, target = 0;
+  const clock = t => [Math.floor(t / 3600), Math.floor(t / 60) % 60, Math.floor(t) % 60]
+    .map(v => String(v).padStart(2, "0")).slice(t >= 3600 ? 0 : 1).join(":");
+
+  function release() {
+    ready = false;
+    video.pause();
+    video.onloadedmetadata = video.onerror = video.onresize = null;
+    const fresh = video.cloneNode(false);
+    fresh.removeAttribute("src");
+    fresh.classList.remove("sound-only");
+    fresh.hidden = true;
+    video.replaceWith(fresh);
+    video = fresh;
+    if (url) URL.revokeObjectURL(url);
+    url = "";
+    get("pick-movie").textContent = "选择原片";
+    get("rewind").disabled = true;
+  }
+  function fail(message) {
+    release();
+    status.textContent = message;
+  }
+  function showPosition() {
+    if (!ready) return;
+    // Some browsers can decode the audio track but not the video's codec.
+    video.classList.toggle("sound-only", !video.videoWidth);
+    status.textContent = "原片位置 " + clock(video.currentTime) + (video.videoWidth
+      ? " · 点播放听原声"
+      : " · 当前只能回听原声。查看画面请用支持原片编码的浏览器。");
+  }
+  function locate() {
+    if (!ready) return;
+    video.pause();
+    video.currentTime = Math.min(target, video.duration);
+    showPosition();
+  }
+  function open(file) {
+    release();
+    if (file.size !== Number(panel.dataset.bytes)) {
+      status.textContent = "文件大小不符，请选择生成报告时的同一份 MP4。";
+      return;
+    }
+    status.textContent = "正在读取本地视频…";
+    const player = video;
+    player.onloadedmetadata = () => {
+      if (player !== video) return;
+      if (!Number.isFinite(video.duration)
+          || Math.abs(video.duration - Number(panel.dataset.duration)) > 1.25) {
+        fail("视频时长不符，请重新选择原片。");
+        return;
+      }
+      video.hidden = false;
+      ready = true;
+      get("pick-movie").textContent = "更换原片";
+      get("rewind").disabled = false;
+      player.onresize = showPosition;
+      player.preload = "auto";
+      locate();
+      align();
+    };
+    player.onerror = () => {
+      if (player === video) fail("无法解码这份视频，请确认原片和浏览器支持的格式。");
+    };
+    url = URL.createObjectURL(file);
+    player.src = url;
+  }
+  function align() {
+    requestAnimationFrame(() => {
+      if (current < 0) return;
+      const header = innerWidth <= 920 ? panel.getBoundingClientRect().height : 22;
+      const r = blocks[current].getBoundingClientRect();
+      const table = blocks[current].closest(".scroll");
+      if (table) {
+        const view = table.getBoundingClientRect();
+        if (r.left < view.left || r.right > view.right) {
+          table.scrollLeft += r.left - view.left - Math.max(0, (view.width - r.width) / 2);
+        }
+      }
+      const gap = Math.min(100, Math.max(18, (innerHeight - header - r.height) * .35));
+      window.scrollTo({top: scrollY + r.top - header - gap, behavior: "instant"});
+    });
+  }
+  function choose(point) {
+    target = Number(point.dataset.second);
+    for (const b of times.children) b.setAttribute("aria-pressed", String(b === point));
+    times.scrollLeft += point.getBoundingClientRect().left - times.getBoundingClientRect().left;
+    locate();
+  }
+  function select(i, scroll) {
+    if (i < 0 || i >= blocks.length) return;
+    if (current >= 0) blocks[current].classList.remove("review-current");
+    current = i;
+    const el = blocks[i];
+    el.classList.add("review-current");
+    get("review-count").textContent = (i + 1) + " / " + blocks.length;
+    get("review-prev").disabled = i === 0;
+    get("review-next").disabled = i === blocks.length - 1;
+    const heading = el.closest("section")?.querySelector("h2 .section-title") || document.querySelector("h1");
+    get("review-chapter").textContent = heading.textContent.trim();
+    get("review-excerpt").textContent = el.innerText.trim().replace(/\s+/g, " ");
+    times.replaceChildren();
+    for (const id of new Set(el.dataset.sourceUnits.split(/\s+/))) {
+      if (!/^unit-\d+$/.test(id)) continue;
+      const second = Number(id.slice(5));
+      const b = document.createElement("button");
+      b.type = "button";
+      b.dataset.second = second;
+      b.textContent = clock(second);
+      b.onclick = () => choose(b);
+      times.appendChild(b);
+    }
+    if (times.firstElementChild) choose(times.firstElementChild);
+    if (scroll) align();
+  }
+  blocks.forEach((el, i) => {
+    el.tabIndex = 0;
+    el.addEventListener("click", e => {
+      if (e.target.closest("a,button,.still-image") || e.target.closest("[data-source-units]") !== el
+          || window.getSelection()?.toString().trim()) return;
+      select(i, false);
+    });
+    el.addEventListener("keydown", e => {
+      if (e.key === "Enter" && e.target === el) {
+        e.preventDefault();
+        select(i, true);
+      }
+    });
+  });
+  get("pick-movie").onclick = () => input.click();
+  input.onchange = () => {
+    const file = input.files[0];
+    input.value = "";
+    if (file) open(file);
+  };
+  get("review-prev").onclick = () => select(current - 1, true);
+  get("review-next").onclick = () => select(current + 1, true);
+  get("rewind").onclick = () => {
+    if (!ready) return;
+    video.pause();
+    video.currentTime = Math.max(0, video.currentTime - 5);
+    showPosition();
+  };
+  document.addEventListener("visibilitychange", () => { if (document.hidden) video.pause(); });
+  select(0, false);
+}, {once: true});
+</script>
