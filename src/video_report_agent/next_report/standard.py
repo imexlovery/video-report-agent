@@ -3,6 +3,7 @@
 import re
 import unicodedata
 from copy import deepcopy
+from difflib import SequenceMatcher
 from html import escape
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit
@@ -109,12 +110,12 @@ def review_notes(article):
     return "\n".join([*lines, *layout_notes(article)])
 
 
-def dense_passages(article):
+def _dense_regions(article):
     """Locate likely walls of prose on a 768 px Standard page at 17 px per em."""
     found = []
     count = lines = 0
     start = ""
-    for node in [*article.body, None]:
+    for index, node in enumerate([*article.body, None]):
         text = ""
         if node is not None and node.tag == "p" and not node.get("class"):
             text = "".join(node.itertext()).strip()
@@ -128,9 +129,35 @@ def dense_passages(article):
             lines += height
         else:
             if count >= 3 and lines >= 12:
-                found.append(f"「{start}…」起连续 {count} 段")
+                found.append((index - count, index, f"「{start}…」起连续 {count} 段"))
             count = lines = 0
     return found
+
+
+def dense_passages(article):
+    return [label for _, _, label in _dense_regions(article)]
+
+
+def validate_layout_edit(original, revised):
+    """Compare parsed blocks, so a line edit cannot replace neighboring content."""
+    regions = _dense_regions(original)
+
+    def blocks(article):
+        return [ET.tostring(node, encoding="unicode").rstrip() for node in article.body]
+
+    changes = SequenceMatcher(None, blocks(original), blocks(revised), autojunk=False)
+    for action, start, end, a, b in changes.get_opcodes():
+        if action == "equal":
+            continue
+        if not any(left <= start <= end <= right for left, right, _ in regions):
+            raise ValueError("排版复核改动了提示范围以外的正文")
+        for block in revised.body[a:b]:
+            if block.tag in ("h1", "h2") or block.get("class") in ("diagram", "still"):
+                raise ValueError("排版复核不能增加章节或媒体")
+    before = {u for ref in original.references for u in ref}
+    after = {u for ref in revised.references for u in ref}
+    if not before <= after:
+        raise ValueError("排版复核丢失原有来源")
 
 
 def layout_notes(article):

@@ -495,6 +495,35 @@ def test_invalid_optional_edit_keeps_author_submission(tmp_path, reply):
     assert (s.output / "draft.txt").read_text() == draft
 
 
+@pytest.mark.parametrize("action", ["edit", "revise"])
+def test_layout_edit_cannot_replace_whole_article_while_retaining_ids(tmp_path, action):
+    draft = START + "\n" + long_blocks()
+    rewrite = f'<h1>新题</h1><p data-source-units="{U} {V}">一句话。</p>'
+    reply = (
+        act("edit", rewrite, start=1, end=4, submit=True)
+        if action == "edit"
+        else act("revise", "@@ 1-4\n" + rewrite, submit=True)
+    )
+    s, _ = session(tmp_path, [draft, reply])
+    s.run(T, check_layout=True)
+    assert s.stages[-1]["status"] == "kept_submission"
+    assert "提示范围" in s.stages[-1]["reason"]
+    assert (s.output / "draft.txt").read_text() == draft
+
+
+def test_layout_cannot_omit_a_source_or_change_a_neighbor_on_the_same_line():
+    from video_report_agent.next_report.standard import validate_layout_edit
+
+    draft = START + long_blocks() + "<p>保留结尾。</p>"
+    with pytest.raises(ValueError, match="提示范围"):
+        validate_layout_edit(parse(draft), parse(draft.replace("保留结尾", "改动结尾")))
+    with pytest.raises(ValueError, match="丢失原有来源"):
+        validate_layout_edit(parse(draft), parse(draft.replace(long_blocks(), "<p>小结。</p>")))
+    with pytest.raises(ValueError, match="不能增加章节"):
+        validate_layout_edit(parse(draft), parse(draft.replace("<p>保留", "<h2>新增</h2><p>保留")))
+    validate_layout_edit(parse(draft), parse(draft.replace(long_blocks(), group("comparison", 2))))
+
+
 def test_layout_feedback_reserves_requested_illustration(tmp_path):
     draft = START + "\n" + long_blocks() + f'<p class="diagram" data-source-units="{U}">图解</p>'
     s, calls = session(tmp_path, [draft, "<svg/>"], budget=2)

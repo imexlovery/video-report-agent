@@ -652,14 +652,13 @@ class Writer:
                     result = self.step(raw, remaining, row)
                     if result is not None:
                         if submitted:
+                            from ..next_report.standard import validate_layout_edit
+
                             # The author already submitted a valid article. This optional
                             # local edit may not replace it wholesale or discard sources.
                             if row["name"] == "submit" and result[0] != submitted[0]:
                                 raise ValueError("排版复核不接受整篇重写")
-                            before = {u for ref in submitted[1].references for u in ref}
-                            after = {u for ref in result[1].references for u in ref}
-                            if not before <= after:
-                                raise ValueError("排版复核丢失原有来源")
+                            validate_layout_edit(submitted[1], result[1])
                         elif s.check_layout and self.request_layout_edit(result, row, remaining):
                             row["status"] = "layout_feedback"
                             submitted = result
