@@ -255,10 +255,11 @@ class Player:
         if (
             spans
             and not opt.replay
-            and all(any(a <= start < stop <= b for a, b in self.heard) for start, stop in spans)
+            and any(a <= start < stop <= b for a, b in self.heard for start, stop in spans)
         ):
             raise ValueError(
-                "此处原声已返回。核对画面请设 audio=false，有具体听辨疑点可选局部并设 replay=true"
+                "有整段原声已返回。请只取新段，补看画面设 audio=false，"
+                "确需局部重听可设 replay=true。"
             )
         path = self.movie.path
         content, samples, audio = [], [], []

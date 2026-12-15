@@ -415,6 +415,8 @@ def test_hosted_match_identity_and_returned_channels(movie):
         [call, call, result],
         [call, result, result],
         [dict(call, file_id="file-wrong"), result],
+        [{k: v for k, v in call.items() if k != "file_id"}, result],
+        [call, dict(result, file_id="file-wrong")],
         [call, dict(result, call_id="x")],
         [call, dict(result, execution="client")],
         [call, dict(result, output=dict(frames=[dict(timestamp_seconds=20)]))],
@@ -439,7 +441,8 @@ def test_hosted_match_identity_and_returned_channels(movie):
 
 
 @pytest.mark.parametrize(
-    "failure", ["none", "upload", "response", "usage", "read", "cleanup", "bytes", "bad-id"]
+    "failure",
+    ["none", "upload", "response", "usage", "read", "cleanup", "bytes", "bad-id", "heartbeat"],
 )
 def test_mock_hosted_mp4_full_lifecycle(tmp_path, monkeypatch, movie, failure):
     requests = []
@@ -479,13 +482,27 @@ def test_mock_hosted_mp4_full_lifecycle(tmp_path, monkeypatch, movie, failure):
         assert "demo.mp4" not in str(payload) and "movie.watch" not in str(payload)
         if failure == "response":
             return httpx.Response(503, request=request)
+        if failure == "heartbeat":
+            return httpx.Response(200, request=request, text=": heartbeat\n\n" * 3)
         call, result = hosted_media()
         if failure == "read":
             result["call_id"] = "invalid"
         output = [
+            dict(
+                type="message",
+                phase="commentary",
+                content=[dict(type="output_text", text="先读片。")],
+            ),
             call,
             result,
-            dict(type="message", content=[dict(type="output_text", text=DRAFT)]),
+            dict(
+                type="message",
+                phase="final_answer",
+                content=[
+                    dict(type="output_text", text=DRAFT[:12]),
+                    dict(type="output_text", text=DRAFT[12:]),
+                ],
+            ),
         ]
         response = dict(
             model=config.ASTRA,
@@ -500,13 +517,19 @@ def test_mock_hosted_mp4_full_lifecycle(tmp_path, monkeypatch, movie, failure):
         )
 
     monkeypatch.setattr(httpx.Client, "send", send)
+    if failure == "heartbeat":
+        clock = iter([0, 300, 650, 901])
+        monkeypatch.setattr("video_report_agent.report_runtime.api.monotonic", lambda: next(clock))
     chosen = config.selection(config.ASTRA, "low", provider=config.RESPONSES)
     s = build_session(tmp_path / "hosted", chosen, strategy="agent", native=True)
     if failure in ("none", "cleanup", "usage"):
         s.run(None, video=movie.path, original=True)
+        assert (s.output / "answer-1.txt").read_text() == DRAFT and len(s.calls) == 1
         assert ("cost" in s.calls[0]) == (failure != "usage")
     else:
-        with pytest.raises((ValueError, httpx.HTTPError)):
+        with pytest.raises(
+            (ValueError, httpx.HTTPError), match="总等待时间" if failure == "heartbeat" else None
+        ):
             s.run(None, video=movie.path, original=True)
         assert not (s.output / "report.html").exists()
     receipt = (s.output / "receipt.json").read_text()
@@ -716,3 +739,89 @@ def test_per_result_transport_bound_preserves_capacity_for_split_reads(movie, mo
     player.watch(dict(end=1200, speed=2))
     player.watch(dict(start=1200, speed=2))
     assert player.heard == [[0, 2400]] and player.remaining == playback.PLAYBACK_SECONDS - 1200
+
+
+def test_ambiguous_same_second_never_embeds_the_wrong_frame(tmp_path, movie, monkeypatch):
+    from video_report_agent.report_runtime import original
+
+    monkeypatch.setattr(original, "frame", lambda *a: pytest.fail("ambiguous frame"))
+    s = session(
+        tmp_path,
+        [
+            (
+                DRAFT + '<p class="still" data-source-units="5">后一张图。</p>',
+                [dict(READ, frames=[5.1, 5.8])],
+            )
+        ],
+    )
+    s.run(None, video=movie.path, original=True, stills=True)
+    assert s.original.illustrated == [dict(status="caption_only")]
+    assert "data:image/jpeg" not in (s.output / "report.html").read_text()
+
+
+def test_review_original_keeps_density_feedback_and_skips_transcript_lookup(tmp_path, movie):
+    draft = DRAFT + '<p>第二段。</p><p>第三段。</p><p class="callout">' + "说明" * 65 + "</p>"
+    s = session(
+        tmp_path, [('{"action":"review"}\n' + draft, [READ]), ('{"action":"submit"}', None)]
+    )
+    s.run(None, video=movie.path, original=True)
+    prompt = (s.output / "request-2.txt").read_text()
+    assert "起有连续正文" in prompt and "可能过密" in prompt
+    assert "回看收尾" not in prompt and "以下连续片段" not in prompt
+
+
+def test_watch_refuses_an_already_heard_range_hidden_in_a_new_batch(movie, monkeypatch):
+    from video_report_agent.report_runtime import playback
+
+    monkeypatch.setattr(playback, "sound", lambda *a: b"sound")
+    p = Player(movie)
+    p.watch(dict(start=0, end=10))
+    before = p.remaining
+    with pytest.raises(ValueError, match="原声已返回"):
+        p.watch(dict(ranges=[[0, 10], [16, 18]]))
+    assert p.remaining == before
+    p.watch(dict(ranges=[[2, 3], [16, 18]], replay=True))
+    assert p.remaining == before - 3
+
+
+def test_cli_ctrl_c_saves_real_completed_reads_then_propagates(tmp_path, movie, monkeypatch):
+    from pathlib import Path
+
+    def interrupt(command, **kw):
+        args = json.loads(
+            next(a.split("=", 1)[1] for a in command if a.startswith("mcp_servers.movie.args="))
+        )
+        log = Path(args[-1])
+        m = dict(audio=[[0, 5]], frames=[1], speed=1, width=640, read_id=1)
+        opts = dict(start=0, end=5, at=[1])
+        log.write_text(
+            json.dumps(dict(meta=m, arguments=opts, kinds=["audio", "image"], seconds=0.2)) + "\n"
+        )
+        item = dict(
+            type="mcp_tool_call",
+            server="movie",
+            tool="watch",
+            status="completed",
+            arguments=opts,
+            result=dict(content=[dict(type="text", text=json.dumps(m))]),
+        )
+        kw["stdout"].write((json.dumps(dict(type="item.completed", item=item)) + "\n").encode())
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(codex, "login", lambda: "codex")
+    monkeypatch.setattr(codex.subprocess, "run", interrupt)
+    s = Session(
+        tmp_path / "stop",
+        codex.codex,
+        config.ASTRA,
+        "low",
+        native=True,
+        strategy="agent",
+        provider=config.CODEX,
+    )
+    with pytest.raises(KeyboardInterrupt):
+        s.run(None, video=movie.path, original=True)
+    r = json.loads((s.output / "receipt.json").read_text())
+    assert r["status"] == "failed" and r["calls"][0]["failure"] == "cli_cancelled"
+    assert r["playback"]["audio_seconds"] == 5
+    assert not (s.output / "report.html").exists()

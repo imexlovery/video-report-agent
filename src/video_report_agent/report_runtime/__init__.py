@@ -136,6 +136,8 @@ class Session:
                 record["media_reads"] = len(reads)
                 record["verified_windows"] = sum(r["status"] == "ok" for r in reads)
                 self.original.reads.extend(reads)
+                if record.get("failure") == "cli_cancelled":
+                    raise KeyboardInterrupt
             if result["status"] != "completed" or not result["text"].strip():
                 if self.provider == CODEX and record.get("failure"):
                     raise ValueError(f"订阅请求未完成（{record['failure']}）")

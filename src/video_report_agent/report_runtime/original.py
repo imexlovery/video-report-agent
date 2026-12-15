@@ -74,8 +74,9 @@ def hosted_reads(output, file_id, movie):
             not isinstance(key, str)
             or not key
             or key in index
-            or item.get("execution", "server") != "server"
-            or item.get("file_id", file_id) != file_id
+            or item.get("execution") != "server"
+            or (kind == "video_read_call" and item.get("file_id") != file_id)
+            or ("file_id" in item and item["file_id"] != file_id)
         ):
             raise ValueError("视频调用与本次上传不符")
         index[key] = item
@@ -185,14 +186,14 @@ class Original:
         available = {}
         for read in self.reads:
             for t in read.get("frames", []):
-                available.setdefault(f"unit-{int(t):06d}", t)
+                available.setdefault(f"unit-{int(t):06d}", set()).add(t)
         size = 0
         for item in article.body.findall("p[@class='still']"):
             uid = item.get("data-source-units", "")
-            if uid not in available or uid in article.stills:
+            if len(available.get(uid, ())) != 1 or uid in article.stills:
                 self.illustrated.append(dict(status="caption_only"))
                 continue
-            pts = available[uid]
+            (pts,) = available[uid]
             try:
                 # Re-decode at presentation size. A seek rounding to a different frame
                 # must never silently substitute a different observation.

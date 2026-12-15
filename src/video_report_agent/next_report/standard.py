@@ -105,6 +105,12 @@ def review_notes(article):
     if len(units) > 24:
         lines.append("回看收尾，区分新判断、回应和寒暄。编号只用于定位。")
         lines.extend(f"{u['id']} {u['text'][:64]}" for u in units[-16:])
+    return "\n".join([*lines, *layout_notes(article)])
+
+
+def layout_notes(article):
+    """Layout feedback is meaningful even when the source contains no transcript."""
+    lines = []
     # Flag runs for a human or the same writer to inspect. Short prose is still legitimate.
     prose = []
     for node in article.body:
@@ -135,7 +141,7 @@ def review_notes(article):
             "当前主要是段落。若有同组分类、对照、操作或分歧，考虑直接用组件呈现；"
             "叙事与连续论证可保留段落。"
         )
-    return "\n".join(lines)
+    return lines
 
 
 def _element(tag, css):

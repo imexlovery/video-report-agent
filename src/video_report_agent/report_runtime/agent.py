@@ -301,6 +301,17 @@ class Writer:
         if body:
             self.save(args, body)
         _, article = self.check(self.draft)
+        if self.s.original:
+            from ..next_report.standard import layout_notes
+
+            self.feedback = "\n".join(
+                [
+                    f"{article.paragraphs} 个自然段，{article.bindings} 处原片时间定位。",
+                    "按实际听到和看到的材料核对数字、条件和归属。只修订需要改动的行。",
+                    *layout_notes(article),
+                ]
+            )
+            return
         lines = [
             f"{article.paragraphs} 个自然段，{article.bindings} 处来源绑定。"
             "请核对数值、条件、说话人及证据冲突。以下按正文顺序摘录部分出处。"
@@ -324,7 +335,7 @@ class Writer:
                 excerpts.append(f"{uid} {text[:120]}")
             lines.append((f"第{index + 1}处 " + " | ".join(excerpts))[:220])
         self.feedback = "\n".join(lines)[:4000]
-        if not self.s.brief and not self.s.original:
+        if not self.s.brief:
             self.feedback += "\n" + article.review_notes()
             if self.can_offer_drawing(self.s.max_calls - len(self.s.calls)):
                 figure = article.body.find("p[@class='diagram']")

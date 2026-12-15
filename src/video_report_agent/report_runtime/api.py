@@ -2,6 +2,7 @@
 
 import json
 import re
+from time import monotonic
 
 import httpx
 
@@ -73,6 +74,22 @@ def content_blocks(prompt, media, shared):
     return [*blocks, *media]
 
 
+def _answer(output):
+    """A progress message before a tool call is never part of the manuscript."""
+    for message in reversed(output):
+        if message.get("type") != "message" or message.get("role", "assistant") != "assistant":
+            continue
+        if message.get("phase") == "commentary":
+            continue
+        if message.get("status", "completed") != "completed":
+            return ""
+        parts = message.get("content") or []
+        if any(p.get("type") == "refusal" for p in parts):
+            return ""
+        return "".join(p["text"] for p in parts if p.get("type") == "output_text")
+    return ""
+
+
 def responses(key, *, shared=""):
     headers = auth_headers(key)
 
@@ -95,15 +112,19 @@ def responses(key, *, shared=""):
         if shared:
             payload["prompt_cache_options"] = {"mode": "explicit"}
         payload["stream"] = True
+        timeout = 900 if original else 240
+        deadline = monotonic() + timeout
         with httpx.stream(
             "POST",
             "https://api.openai.com/v1/responses",
             json=payload,
             headers=headers,
-            timeout=900 if original else 240,
+            timeout=timeout,
         ) as result:
             result.raise_for_status()
             for line in result.iter_lines():
+                if monotonic() >= deadline:
+                    raise ValueError("响应流已超过总等待时间，费用未知")
                 if not line.startswith("data: {"):
                     continue
                 event = json.loads(line[6:])
@@ -116,13 +137,7 @@ def responses(key, *, shared=""):
                     break
             else:
                 raise ValueError("响应流未结束，费用未知")
-        text = "".join(
-            part["text"]
-            for msg in data.get("output") or []
-            if msg["type"] == "message"
-            for part in msg["content"]
-            if part["type"] == "output_text"
-        )
+        text = _answer(data.get("output") or [])
         response = dict(
             model=data["model"], usage=data.get("usage"), text=text, status=data["status"]
         )

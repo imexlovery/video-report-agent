@@ -372,6 +372,10 @@ def codex(model, effort, prompt, media, limit):
                     interrupted = "cli_exit"
             except subprocess.TimeoutExpired:
                 interrupted = "cli_timeout"
+            except KeyboardInterrupt:
+                if not original:
+                    raise
+                interrupted = "cli_cancelled"
             except OSError:
                 raise ValueError("Codex CLI 未能完成请求") from None
             if interrupted and not original:
