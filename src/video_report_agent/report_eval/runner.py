@@ -23,10 +23,19 @@ def record_settings(case, variant, run):
             raise ValueError("清单与实际设置不符 " + key)
 
     if meta:
-        confirm("diagrams", diagrams_enabled(meta))
+        options = meta.get("next_runtime")
+        if options:
+            confirm(
+                "diagrams",
+                options.get("strategy") == "agent"
+                and meta.get("report_mode") != "brief"
+                and options.get("diagrams") is True,
+            )
+        else:
+            confirm("diagrams", diagrams_enabled(meta))
         confirm("visual_enhancement", meta.get("visual_enhancement", False))
         drawing = meta.get("diagram_model_selection") or {}
-        if drawing and diagrams_enabled(meta):
+        if drawing and not options and diagrams_enabled(meta):
             confirm(
                 "drawing",
                 {k: drawing[k] for k in ("model", "thinking", "provider") if k in drawing},

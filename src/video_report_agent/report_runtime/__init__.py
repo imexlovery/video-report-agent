@@ -1,4 +1,4 @@
-"""Opt-in single-writer runtime. No Pi process, delegated tools or implicit retries."""
+"""Opt-in single-writer runtime. One optional drawing on the same provider."""
 
 import json
 import time
@@ -44,6 +44,8 @@ class Session:
     brief: bool = False
     trace_root: Path | None = None
 
+    diagrams: bool = field(default=True, kw_only=True)
+    description: str = field(default="", kw_only=True)
     strategy: str = field(default="workflow", kw_only=True)
     terms: bool = field(default=False, kw_only=True)
     verify: bool = field(default=False, kw_only=True)
@@ -122,13 +124,15 @@ class Session:
 
     def stage(self, name, func):
         start = time.monotonic()
-        row = dict(name=name, status="failed")
+        row = dict(name=name, status="running")
         self.stages.append(row)
         try:
             with RunTrace(self.trace_root or self.output).span(name) as record:
                 row["status"] = func(self) or "ok"
                 record["outcome"] = row["status"]
         finally:
+            if row["status"] == "running":
+                row["status"] = "failed"
             row["seconds"] = time.monotonic() - start
 
     def _workflow(self, filters, repair):
@@ -237,6 +241,12 @@ class Session:
             else:
                 draft, article = self._workflow(filters, repair)
             (self.output / "draft.txt").write_text(draft)
+            if article.standard:
+                from .drawing import draw
+
+                article.description = self.description
+                if article.body.find("p[@class='diagram']") is not None:
+                    self.stage("diagram", lambda session: draw(session, article))
             with RunTrace(self.trace_root or self.output).span("render"):
                 (self.output / "report.html").write_text(
                     render(
@@ -278,6 +288,8 @@ def build_session(
     brief=False,
     trace_root=None,
     strategy="workflow",
+    diagrams=True,
+    description="",
 ):
     """One factory for URL workers, embedded use and the standalone CLI."""
     from .config import selection
@@ -311,6 +323,8 @@ def build_session(
         brief=brief,
         trace_root=trace_root,
         strategy=strategy,
+        diagrams=diagrams,
+        description=description,
         terms=terms,
         verify=verify,
     )

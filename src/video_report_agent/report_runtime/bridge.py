@@ -71,6 +71,7 @@ def generate_report(run: Path, metadata: dict, video=None):
             brief=metadata["report_mode"] == "brief",
             trace_root=run,
             strategy=strategy,
+            diagrams=options.get("diagrams") is True,
         )
         if options["verify"] and options.get("native_media", True) != session.supports_native:
             raise ValueError("音画授权范围已变化")

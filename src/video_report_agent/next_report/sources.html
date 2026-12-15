@@ -1,7 +1,7 @@
 <dialog aria-labelledby="label">
  <div class="panel">
   <div class="dialog-head"><span id="label">对照原文</span><button class="close" aria-label="关闭">×</button></div>
-  <input id="query" type="text" inputmode="search" placeholder="搜索原文或时间" aria-label="搜索原文或时间">
+  <input id="query" type="text" inputmode="search" aria-label="查找原文" placeholder="搜索原文或时间" aria-label="搜索原文或时间">
   <div class="tabs">
    <button data-mode="bound">本段引用</button><button data-mode="all">完整转写</button>
    <button data-mode="av">音画记录</button>
@@ -27,10 +27,12 @@ const records = JSON.parse($('#sources').textContent);
 const ids = new Map(records.map(r=>[r.id,r]));
 const cited = $$('main [data-source-units],main [data-source-evidence]');
 const av = records.filter(r=>r.channel);
-let selected=new Set(), mode='all', excerpt='';
+let selected=new Set(), mode='all', anchor=null, visibleSource=null;
+const positions = new Map(records.map((r,i)=>[r.id,i]));
+const longSource = records.some(r=>r.end_ms>=3600000);
 function time(ms){
   const s=Math.floor(ms/1000);
-  return [Math.floor(s/60),s%60].map(n=>String(n).padStart(2,'0')).join(':');
+  return (longSource?[Math.floor(s/3600),Math.floor(s/60)%60,s%60]:[Math.floor(s/60),s%60]).map(n=>String(n).padStart(2,'0')).join(':');
 }
 function node(parent,tag,text,cls){
   const el=document.createElement(tag);
@@ -47,57 +49,63 @@ function related(){
   }
   return group;
 }
-function draw(focus){
-  const needle=query.value.trim().toLowerCase(), group=related();
-  query.placeholder=mode==='bound'?'在本段引用中搜索':mode==='av'?'搜索音画记录':'搜索原文或时间';
-  for(const tab of tabs){
+function draw(focus,offset=0) {
+  const bound=mode==='bound';
+  const group=related();
+  dialog.classList.toggle('snippet',bound);
+  $('#label').textContent=bound?'本段出处':'对照原文';
+  query.hidden=bound;
+  query.placeholder=mode==='av'?'搜索音画记录':'搜索原文或时间';
+  for(const tab of tabs) {
     const key=tab.dataset.mode;
-    tab.hidden=(key==='bound'&&!selected.size)||(key==='av'&&!av.length);
+    tab.hidden=(key==='bound'&&(!selected.size||bound))||(key==='av'&&!av.length);
+    tab.textContent=bound&&key==='all'?'看上下文':key==='all'?'完整转写':key==='bound'?'本段出处':'音画记录';
     tab.setAttribute('aria-pressed',String(mode===key));
   }
+  const needle=query.value.trim().toLowerCase();
+  const source=bound?[...group].map(id=>ids.get(id)).filter(Boolean).sort((a,b)=>positions.get(a.id)-positions.get(b.id)):mode==='av'?av:records;
+  const matches=needle?source.filter(r=>(time(r.start_ms)+' '+time(r.end_ms)+' '+r.id+' '+(r.channel||'')+' '+r.text).toLowerCase().includes(needle)):source;
+  const pageSize=bound?4:50;
+  const pos=focus?matches.findIndex(r=>r.id===focus):-1;
+  if(pos>=0)offset=Math.max(0,pos-2);
   rows.replaceChildren();
-  if(excerpt&&!needle&&mode==='bound'){
-    const passage=node(rows,'details','','excerpt');
-    node(passage,'summary','报告原段');
-    node(passage,'p',excerpt);
-    passage.open=excerpt.length<220;
+  function pageButton(text,next){
+    const btn=node(rows,'button',text,'page');
+    btn.onclick=()=>{draw(null,next);rows.focus()};
   }
-  if(!cited.length)node(rows,'div','导入稿没有段落引用，可在这里检索原文。','note');
-  if(mode==='av')node(rows,'div','仅显示随稿提供的局部核查记录。','note');
-  let count=0, target;
-  for(const r of records){
-    if(mode==='bound'&&!group.has(r.id)||mode==='av'&&!r.channel)continue;
-    const stamp=time(r.start_ms)+'–'+time(r.end_ms);
-    if(needle&&!(stamp+' '+r.id+' '+(r.channel||'')+' '+r.text).toLowerCase().includes(needle))continue;
-    count++;
-    const item=node(rows,'section','',selected.has(r.id)?'marked':'');
-    if(focus===r.id){target=item;item.classList.add('marked')}
+  if(offset>0)pageButton('上一组',Math.max(0,offset-pageSize));
+  const page=matches.slice(offset,offset+pageSize);
+  visibleSource=(page.find(r=>selected.has(r.id))||page[0])?.id;
+  for(const r of page) {
+    const item=node(rows,'section','',selected.has(r.id)||focus===r.id?'marked':'');
     const meta=node(item,'div','','stamp');
-    node(meta,'span',stamp);
-    node(meta,'strong',r.channel||'转写');
-    if(mode==='bound')node(meta,'span',selected.has(r.id)?'直接引用':'相关记录');
+    node(meta,'span',time(r.start_ms)+'–'+time(r.end_ms));
+    if(r.channel)node(meta,'strong',r.channel);
+    if(bound&&!selected.has(r.id))node(meta,'span','相关');
     if(r.status==='uncertain')node(meta,'strong','存疑');
     if(r.conflicts_with)node(meta,'strong','存在冲突');
-    if(mode!=='all'){
-      const go=node(meta,'button','看上下文');
-      go.onclick=()=>{mode='all';query.value='';draw(r.id)};
-    }
     node(item,'p',r.text);
     if(r.conflicts_with){
       const other=ids.get(r.conflicts_with);
       const link=node(item,'button','对照 '+time(other.start_ms)+' 的'+(other.channel||'转写')+' ↗','note');
-      link.onclick=()=>{mode='all';query.value='';draw(other.id)};
+      link.onclick=()=>{mode='all';query.value='';draw(r.conflicts_with)};
     }
   }
-  if(!count)node(rows,'div','没有匹配的记录，请换个词试试。','note');
+  if(!matches.length)node(rows,'div','没有匹配的记录，请换个词试试。','note');
+  if(offset+pageSize<matches.length)pageButton('下一组 · 还剩 '+(matches.length-offset-pageSize)+' 条',offset+pageSize);
   rows.scrollTop=0;
-  if(target){target.classList.add('highlight');target.scrollIntoView({block:'center'})}
+  if(pos>=0){
+    const target=rows.querySelectorAll('section')[pos-offset];
+    rows.scrollTop=Math.max(0,target.offsetTop-rows.offsetTop-70);
+  }
 }
 function openSources(refs,block,focus){
   selected=new Set(refs);
-  excerpt=block?.innerText.trim()||'';
+  anchor?.classList.remove('highlight');
+  anchor=block;
+  anchor?.classList.add('highlight');
   mode=refs.length?'bound':'all';query.value='';
-  block?.classList.add('highlight');
+  dialog.classList.toggle('snippet',mode==='bound');
   dialog.showModal();draw(focus);
 }
 for(const block of cited){
@@ -106,6 +114,7 @@ for(const block of cited){
   if(block.matches('dl>div'))host=block.querySelector(':scope>dd')||block;
   if(block.matches('.evidence-rows>li'))host=block.querySelector('.evidence-body')||block;
   if(block.matches('tr'))host=block.cells[0];
+  if(block.matches('figure'))host=block.querySelector('figcaption')||block;
   if(block.matches('table,ol,ul')){
     const list=block.matches('table')?block.parentElement:block;
     host=document.createElement('div');
@@ -114,17 +123,40 @@ for(const block of cited){
   if(!host)continue;
   host.classList.add('cited');
   const btn=node(host,'button','','cite');
-  btn.title='本段引用 · '+time(ids.get(refs[0]).start_ms);
+  btn.innerHTML='<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7 .1l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7-.1l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>';
+  btn.setAttribute('aria-haspopup','dialog');
+  btn.title='本段出处 · '+time(Math.min(...refs.map(id=>ids.get(id).start_ms)));
   btn.setAttribute('aria-label',btn.title);
   btn.onclick=()=>openSources(refs,block);
+}
+for(const img of document.querySelectorAll('.next-diagram')){
+  const frame=img.parentElement;
+  img.tabIndex=0;
+  img.setAttribute('role','button');
+  img.setAttribute('aria-label','放大图示：'+img.alt);
+  img.setAttribute('aria-pressed','false');
+  function zoom(){
+    const on=frame.classList.toggle('zoom');
+    img.setAttribute('aria-pressed',String(on));
+    img.setAttribute('aria-label',(on?'缩小':'放大')+'图示：'+img.alt);
+    frame.scrollLeft=0;
+  }
+  img.onclick=zoom;
+  img.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();zoom()}};
 }
 $('.open').hidden=false;
 $('.open').onclick=()=>openSources([]);
 $('.close').onclick=()=>dialog.close();
-dialog.addEventListener('close',()=>{$('main .highlight')?.classList.remove('highlight');rows.replaceChildren()});
-dialog.addEventListener('click',e=>{if(e.clientX<dialog.getBoundingClientRect().left)dialog.close()});
+dialog.addEventListener('close',()=>{anchor?.classList.remove('highlight');anchor=null;rows.replaceChildren()});
+dialog.addEventListener('click',e=>{
+  const r=dialog.getBoundingClientRect();
+  if(e.target===dialog&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom))dialog.close();
+});
 query.oninput=()=>draw();
-for(const tab of tabs)tab.onclick=()=>{mode=tab.dataset.mode;query.value='';draw()};
+for(const tab of tabs)tab.onclick=()=>{
+  const focus=mode==='bound'&&tab.dataset.mode==='all'?visibleSource:null;
+  mode=tab.dataset.mode;query.value='';draw(focus);
+};
 function fromHash(){
   const id=location.hash.slice(1);
   if(ids.has(id))openSources([],null,id);

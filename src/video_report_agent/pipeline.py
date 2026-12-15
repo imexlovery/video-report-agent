@@ -176,6 +176,10 @@ def create_run(
             ):
                 raise ValueError("核查方式与模型能力不一致，请重新选择")
             native["next_runtime"]["native_media"] = audio
+        # The top-level diagrams flag is for Pi. Next never inherits Pi drawing credentials.
+        native["next_runtime"]["diagrams"] = bool(
+            diagrams and report_mode == "standard" and native["next_runtime"]["strategy"] == "agent"
+        )
         diagrams = style_edit = False
     diagrams = diagrams and report_mode != "brief"
     drawing = diagram_model_config(diagram_model_selection) if diagrams else None

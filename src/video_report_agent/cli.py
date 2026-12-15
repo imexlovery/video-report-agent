@@ -22,6 +22,7 @@ def main():
         run = sub.add_parser(command)
         run.add_argument("url")
         if command == "generate":
+            run.add_argument("--no-diagrams", action="store_true", help="关闭按需图示")
             run.add_argument("--runtime", choices=["pi", "next"])
             run.add_argument("--provider")
             run.add_argument("--model", help="Next 模型")
@@ -173,6 +174,7 @@ def main():
                 args.runs,
                 args.url,
                 **extra,
+                diagrams=not getattr(args, "no_diagrams", False),
                 report_mode=args.report_mode,
                 term_correction=args.term_correction,
                 report_inspection=args.report_inspection,

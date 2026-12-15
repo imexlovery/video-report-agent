@@ -317,6 +317,16 @@ class Writer:
             "选取材料时只回复 JSON，材料充分时直接选择 submit 并附正文。不要代码围栏。",
             *(tool.example for tool in self.tools.values()),
         ]
+        if s.diagrams and not s.brief and remaining > 1:
+            rules.append(
+                "可按需调用独立绘图。若一张图比段落更容易讲清反馈回路、方向、"
+                "对象间作用或空间关系，优先把这处交给绘图。正文需要图的位置单独写一行 "
+                '<p class="diagram" data-source-units="原编号">一句能独立成立的关系说明</p>。'
+                "图注要交代谁和谁之间发生了什么，优先选具体的局部关系，"
+                "绑定相关原文。不要写绘图指令、SVG 或“如下图”。"
+                "提交后由独立绘图请求使用这一行和所引材料，占用一轮预算。图与列表不重复。"
+                "图示无增益就省略。"
+            )
         if s.brief:
             rules.append("本次为速览，用最少的段落讲清核心结论、条件、依据和例外，正文上限2400字。")
         media_tools = " 或 ".join(name for name in ("frames", "clip") if name in self.tools)

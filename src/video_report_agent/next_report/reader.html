@@ -9,7 +9,7 @@
 *{box-sizing:border-box}
 :root{color:#242424;background:white;font:16px/1.65 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;--line:#e5e5e5;--muted:#686868}
 body,h1,h2,h3,h4,p,dl,ol,ul,dd{margin:0}
-body:has(dialog[open]){overflow:hidden}
+body:has(dialog[open]:not(.snippet)){overflow:hidden}
 button,input{font:inherit;color:inherit}
 a{color:inherit;text-underline-offset:.22em}
 a,button{touch-action:manipulation}
@@ -66,8 +66,8 @@ thead,table>tbody>tr:first-child:has(>th:only-child){background:#f5f5f5}
 .byline div{padding:10px 0}
 {{source_css}}
 @media(min-width:1280px){
- body:has(dialog[open]){padding-right:506px}
- body:has(dialog[open]) nav,#rows .excerpt{display:none}
+ body:has(dialog[open]:not(.snippet)){padding-right:506px}
+ body:has(dialog[open]:not(.snippet)) nav{display:none}
  dialog::backdrop{background:transparent}
 }
 @media(max-width:1219px){

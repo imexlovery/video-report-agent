@@ -38,6 +38,8 @@ def main(argv=None):
     p.add_argument("--video", type=Path)
     p.add_argument("--output", type=Path)
     p.add_argument("--brief", action="store_true")
+    p.add_argument("--no-diagrams", action="store_true", help="关闭 Next 精读按需绘图")
+    p.add_argument("--description-file", type=Path, help="视频简介纯文本，仅用于精读排版")
     p.add_argument("--strategy", choices=("agent", "workflow"))
     p.add_argument("--provider", choices=PROVIDERS)
     p.add_argument("--model")
@@ -117,6 +119,8 @@ def main(argv=None):
         p.error("workflow 局部核查需要 --terms")
     if not a.native and (a.sample_seconds or a.seconds_per_frame != 40):
         p.error("采样参数仅供直读使用")
+    if a.description_file and (a.brief or strategy != "agent"):
+        p.error("--description-file 仅用于 Next agent 精读")
     stages = []
     if a.native and strategy == "workflow":
         stages.append(direct_video(a.seconds_per_frame, a.sample_seconds))
@@ -134,6 +138,8 @@ def main(argv=None):
         native=bool(a.native),
         max_calls=a.max_calls,
         brief=a.brief,
+        diagrams=not a.no_diagrams,
+        description=a.description_file.read_text(encoding="utf-8") if a.description_file else "",
         strategy=strategy,
     )
     engine.run(

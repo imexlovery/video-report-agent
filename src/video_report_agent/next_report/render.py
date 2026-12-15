@@ -14,7 +14,7 @@ TAGS = set("""
     table caption colgroup col thead tbody tfoot tr th td code pre sub sup blockquote
 """.split())
 INLINE = {"strong", "em", "b", "i", "code", "span", "small", "sub", "sup"}
-BINDABLE = set("h3 article p li div tr pre blockquote dd dt table ol ul".split())
+BINDABLE = set("h3 article p li div tr pre blockquote dd dt table ol ul figure".split())
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
         "param", "source", "track", "wbr"}
 DECORATION = {"meta", "section-time", "num"}
@@ -52,6 +52,8 @@ def _semantics(tag, attr):
 class Article(HTMLParser):
     def __init__(self, draft: str, source: Evidence, *, imported: bool, standard=False):
         self.standard = standard
+        self.diagram_url = ""
+        self.description = ""
         super().__init__()
         self.source = source
         self.document = imported and bool(re.match(r"\s*<(?:!doctype\s+html|html\b)", draft, re.I))
@@ -130,6 +132,8 @@ class Article(HTMLParser):
             tag in {"nav", "footer", "details", "script", "style"} or classes & DECORATION
             or (tag == "button" and "open" in classes and "hidden" in attr)
             or (tag == "meter" and attr.get("aria-hidden") == "true")
+            or (tag == "img" and "next-diagram" in classes and
+                (attr.get("src") or "").startswith("data:image/svg+xml;base64,"))
         )):
             if tag not in VOID:
                 self.skip += 1
@@ -139,7 +143,11 @@ class Article(HTMLParser):
             return
         if self.standard and len(self.stack) >= 80:
             raise ValueError("正文嵌套过深，请改用并列条目")
-        if tag not in TAGS or "data-source-frames" in attr:
+        exported_figure = self.document and (
+            (tag == "figure" and "data-report-diagram" in attr) or
+            (tag == "figcaption" and self.stack and self.stack[-1][0] == "figure")
+        )
+        if (tag not in TAGS and not exported_figure) or "data-source-frames" in attr:
             raise ValueError(f"不支持的正文或画面绑定 <{tag}>")
         parent = self.stack[-1][0] if self.stack else ""
         if (tag in PARENTS and parent not in PARENTS[tag]) or (
@@ -207,8 +215,10 @@ class Article(HTMLParser):
             self.out.append("</div>")
 
 
-def _attribution(source):
+def _attribution(source, *, byline_only=False):
     lines = [s.removeprefix("# ") for s in source.header]
+    if byline_only:
+        lines=[s for s in lines if not s.startswith(("文字稿主来源：","文字稿主来源:"))]
     if len(lines) > 1 and lines[0] in lines[1]:
         lines.pop(0)
     text = "\n".join(lines)

@@ -7,11 +7,21 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit
 from xml.etree import ElementTree as ET
 
+from ..report_content import _render_video_description
 from .render import URL, _attribution, source_panel
 
 COMPONENTS = {
-    "dl": ("definitions", "evidence", "viewpoints", "comparison", "metrics", "percent"),
-    "p": ("callout", "keyline"),
+    "dl": (
+        "definitions",
+        "evidence",
+        "viewpoints",
+        "comparison",
+        "metrics",
+        "percent",
+        "mapping",
+        "tiles",
+    ),
+    "p": ("callout", "keyline", "diagram"),
     "ul": ("branches",),
     "ol": ("steps",),
 }
@@ -30,6 +40,14 @@ def parse_body(fragment):
         raise ValueError("正文含无效字符或未配对标签") from None
     if body[0].tag != "h1" or len(body.findall("h2")) != len(body.findall(".//h2")):
         raise ValueError("h1 和 h2 直接放在正文顶层，无需外壳")
+    diagrams = list(body.iterfind(".//p[@class='diagram']"))
+    if len(diagrams) > 1:
+        raise ValueError("一篇最多一幅图，请选择最值得画的关系")
+    for item in diagrams:
+        if item not in body or not item.get("data-source-units") or len(item):
+            raise ValueError("图示用顶层 p，绑定来源单元，只写一句纯文字说明")
+        if len(item.text or "") > 200:
+            raise ValueError("图示说明请收窄到 200 字以内的一个关系")
     for group in body.iter("dl"):
         if not group.get("class"):
             continue
@@ -100,7 +118,14 @@ def _html(node):
 def _format_group(group):
     """Preserve item order, text and bindings. Never split a group to fill a grid."""
     kind = group.get("class")
-    if not kind or kind == "viewpoints":
+    if not kind:
+        return
+    if kind == "viewpoints":
+        if len(group) == 1:
+            group.tag = "div"
+            group.set("class", "callout")
+            group[0][0].tag = "h3"
+            group[0][1].tag = "div"
         return
     if kind == "definitions":
         # Long entries need the full reading width. Keep the entire set together.
@@ -109,6 +134,17 @@ def _format_group(group):
             for i, item in enumerate(group):
                 item.set("class", "category")
                 item.set("data-tone", ("rust", "plum", "ochre")[i % 3])
+        return
+    if kind == "tiles":
+        group.set("class", "categories categories-balanced")
+        for item in group:
+            item.set("class", "category")
+        return
+    if kind == "mapping":
+        for item in group:
+            item.set("class", "mapping-row")
+            item[0].set("class", "mapping-task")
+            item[1].set("class", "mapping-relation")
         return
     if kind == "percent":
         values = ["".join(item[1].itertext()).strip() for item in group]
@@ -145,7 +181,9 @@ def _format_group(group):
         return
     if kind == "evidence":
         group.tag = "ol"
-        group.set("class", "evidence-rows")
+        # A long argument loses too many lines in the two-column variant.
+        full = any(len("".join(item[1].itertext())) > 120 for item in group)
+        group.set("class", "evidence-rows evidence-full" if full else "evidence-rows")
         for item in group:
             item.tag = "li"
             title, detail = item
@@ -232,6 +270,40 @@ def _sections(body, source):
     return "".join(sections)
 
 
+def _place_diagram(body, article):
+    item = body.find("p[@class='diagram']")
+    if item is None:
+        return
+    item.attrib.pop("class")
+    if not article.diagram_url:
+        return
+    box = _element("figure", "report-figure")
+    box.attrib.update(item.attrib)
+    item.attrib.clear()
+    item.tag = "figcaption"
+    box.set("data-report-diagram", "true")
+    ET.SubElement(
+        box, "img", src=article.diagram_url, alt=item.text, attrib={"class": "next-diagram"}
+    )
+    item.set("class", "caption")
+    box.append(item)
+    body[list(body).index(item)] = box
+
+
+def _source_notes(source, origin):
+    if origin == "音画直读":
+        return "仅依据本次实际选取的原声音画片段。"
+    names = {"asr": "语音识别", "bilibili_ai": "B 站 AI 字幕", "subtitle_track": "平台字幕"}
+    labels = []
+    for line in source.header:
+        if line.startswith(("文字稿主来源：", "文字稿主来源:")):
+            key = re.split("[:：]", line, 1)[1].strip()
+            labels.append("文字稿主来源：" + escape(names.get(key, key)) + "。")
+    if source.observations:
+        labels.append("部分内容还参考了局部音画材料。")
+    return "".join(labels) or "根据视频文字稿整理。"
+
+
 def render_standard(article, *, origin="精读", public=False):
     """Assemble the trusted template without passing its scripts or styles to the model."""
     template = (
@@ -268,6 +340,7 @@ def render_standard(article, *, origin="精读", public=False):
                 parent[pos] = wrapper
     for group in list(body.iter("dl")):
         _format_group(group)
+    _place_diagram(body, article)
     title = body[0]
     body.remove(title)
     intro = _html(title)
@@ -276,15 +349,14 @@ def render_standard(article, *, origin="精读", public=False):
         body.remove(lead)
         lead.set("class", "lead")
         intro += _html(lead)
-    credit = _attribution(article.source)
+    credit = _attribution(article.source, byline_only=True)
     if credit:
         intro += f'<p class="meta">{credit}</p>'
     if not public:
         before += '<button type="button" class="open meta" hidden>对照原文</button>'
-    notes = (
-        "仅依据本次实际选取的原声音画片段。"
-        if origin == "音画直读"
-        else "根据视频转写及实际取用的辅助材料整理。"
+    notes = _source_notes(article.source, origin)
+    description = (
+        _render_video_description(article.description) if article.description.strip() else ""
     )
     notes += "章节时间表示引用材料的最早起点和最晚终点，中间可能不连续。"
     return (
@@ -292,6 +364,7 @@ def render_standard(article, *, origin="精读", public=False):
         + marker
         + intro
         + "</header>"
+        + description
         + _sections(body, article.source)
         + "<details><summary>来源说明</summary>"
         + notes
