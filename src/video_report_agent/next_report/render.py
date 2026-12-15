@@ -13,7 +13,7 @@ TAGS = set("""
     table caption colgroup col thead tbody tfoot tr th td code pre sub sup var blockquote
 """.split())
 INLINE = {"strong", "em", "b", "i", "code", "var", "span", "small", "sub", "sup"}
-BINDABLE = set("h3 article p li div tr pre blockquote dd dt table ol ul figure".split())
+BINDABLE = set("h3 article p li div tr th td pre blockquote dd dt table ol ul figure".split())
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
         "param", "source", "track", "wbr"}
 DECORATION = {"meta", "section-time", "num"}
@@ -65,8 +65,11 @@ class Article(HTMLParser):
         self.bindings = 0
         self.references = []
         self.paragraphs = 0
-        self.feed(draft)
-        self.close()
+        try:
+            self.feed(draft)
+            self.close()
+        except ValueError as exc:
+            raise ValueError(f"第 {self.getpos()[0]} 行：{exc}") from None
         if self.stack or self.skip or (self.document and self.inside):
             raise ValueError("报告标签未闭合")
         if not self.titles or not self.paragraphs:
@@ -89,7 +92,7 @@ class Article(HTMLParser):
         if not refs:
             return ""
         if tag not in BINDABLE or any(not v or not v.strip() for v in refs):
-            raise ValueError("请在正文段落、列表项或表格行上提供有效来源")
+            raise ValueError(f"请在正文段落、列表项或表格行上提供有效来源，检查 <{tag}>")
         ids = list(dict.fromkeys(" ".join(refs).split()))
         unknown = set(ids) - self.source.units.keys() - self.source.observations.keys()
         if unknown:

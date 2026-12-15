@@ -13,7 +13,8 @@ BINDING = re.compile(r'(<(?:p|li|tr) data-source-units=")(unit-[0-9]+(?: +unit-[
 
 # Only shorthand on the authoring tags; never infer an absent source or a range.
 SHORT = re.compile(
-    r'(<(?:p|li|tr|div)(?: class="[a-z-]+")? data-source-units=")([0-9]+(?: +[0-9]+)*)("(?=[ >]))'
+    r'(<(?:p|li|tr|div|th|td|dt|dd)(?: class="[a-z-]+"| scope="(?:row|col)(?:group)?")?'
+    r' data-source-units=")([0-9]+(?: +[0-9]+)*)("(?=[ >]))'
 )
 
 

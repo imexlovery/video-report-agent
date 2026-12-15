@@ -156,6 +156,30 @@ def test_rejected_first_draft_can_be_corrected_by_line(tmp_path):
     assert not (s.output / "draft-1.txt").exists()
 
 
+def test_revise_rejected_lines_in_place_and_keep_valid_middle(tmp_path):
+    old = DRAFT.replace(U, "unit-999999")
+    old += '\n<h2>中间标题</h2>\n<p data-source-units="unit-888888">依据</p>'
+    more = f'<p data-source-units="{V}">可核对的条件</p>'
+    patch = "@@ 2-2\n" + DRAFT.splitlines()[1] + "\n@@ 4-4\n" + more
+    s, calls = session(tmp_path, [old, act("revise", patch, submit=True)])
+    s.run(TEXT)
+    assert "第 2 行" in calls[1][0] and '"action":"revise"' in calls[1][0]
+    assert (s.output / "draft.txt").read_text() == DRAFT + "\n<h2>中间标题</h2>\n" + more
+
+
+def test_table_cell_citations_keep_scope_and_verify_each_id(tmp_path):
+    table = (
+        '<table><tr data-source-units="1"><th scope="row" data-source-units="2">名称</th>'
+        '<td data-source-units="3">条件</td></tr></table>'
+    )
+    s, _ = session(tmp_path, [HEAD + table])
+    article = s.run(T, repair=True)
+    assert article.references[-3:] == [[U], [V], ["unit-000003"]]
+    assert 'scope="row"' in render_standard(article)
+    with pytest.raises(ValueError, match="第 2 行.*unit-999999"):
+        parse(HEAD + '\n<table><tr><td data-source-units="unit-999999">错</td></tr></table>')
+
+
 @pytest.mark.parametrize("count", [1, 2, 5, 9, 15])
 def test_all_items_are_preserved_with_bindings(count):
     a = parse(START + group("definitions", count))
