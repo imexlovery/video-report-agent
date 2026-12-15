@@ -10,6 +10,7 @@
 - [稀疏画面辅助理解的实验结论](sparse-visual-understanding.md)
 - [DECISIONS：重要选择、原因与代价](DECISIONS.md)
 - [报告与评测口径](PROJECT.md#评测口径)
+- [报告编辑偏好与评审方法](report-editorial-preferences.md)
 - [报告设计偏好](report-design-preferences.md)
 - [项目首页与快速开始](../README.md)
 - CLI 使用指南 · [简体中文](cli.md) / [English](cli.en.md)
