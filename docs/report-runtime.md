@@ -44,7 +44,7 @@ uv run python -m video_report_agent.report_runtime --provider openai-chat --disc
 
 ## 快速使用
 
-以下命令均从 Core 根目录执行，输出目录必须不存在。订阅示例不需要模型 API Key。
+以下命令均从 Core 根目录执行，输出目录必须不存在。订阅示例不需要模型 API Key。`video-report-next` 与 `python -m video_report_agent.report_runtime` 使用同一个命令入口和参数。
 
 ```sh
 uv run python -m video_report_agent.report_runtime --provider openai-codex --doctor
@@ -68,7 +68,7 @@ uv run python -m video_report_agent.report_runtime --provider gemini --model gem
 在独立命令中使用 `--mp4`，或以 `build_session(..., native=True, strategy="agent")` 构建会话后调用 `session.run(None, video=Path("source.mp4"), original=True)`。只读本次文件，不读取旁边的文字稿、字幕、简介或其他视频。无需 Pi。只支持精读和含原声、起止对齐的本地 MP4（最长 100 分钟）。需安装 FFmpeg 和 FFprobe。传入 `--attribution` 的单行来源信息及 `--description-file` 中的简介只用于排版。只处理获准发送给所选模型的素材。
 
 ```sh
-uv run python -m video_report_agent.report_runtime --provider openai-codex --model gpt-6.3-astra --thinking low --mp4 source.mp4 --output .local/evals/my-original
+uv run video-report-next --provider openai-codex --model gpt-6.3-astra --thinking low --mp4 source.mp4 --output .local/evals/my-original
 ```
 
 | 通道 | 文件与权限 | 核验依据 |

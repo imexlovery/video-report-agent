@@ -4,6 +4,7 @@ import io
 import json
 import shutil
 import subprocess
+import sys
 
 import httpx
 import pytest
@@ -17,6 +18,20 @@ DRAFT = '<h1>试车</h1>\n<p data-source-units="5">绿灯亮起。</p>'
 USAGE = {"input_tokens": 40, "cached_input_tokens": 0, "output_tokens": 10}
 ORIGIN = "Bilibili；甲；《试车》；https://www.bilibili.com/video/BV1qxn16yEvP/"
 READ = dict(start=5, end=10, frames=[5.1, 9.2], audio=[[5, 10]], status="ok")
+
+
+def test_standalone_entry_and_playback_load_without_pi():
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; sys.modules['video_report_agent.pi'] = None; "
+            "import video_report_agent.report_runtime.__main__; "
+            "import video_report_agent.report_runtime.playback; "
+            "import video_report_agent.next_report.standard",
+        ],
+        check=True,
+    )
 
 
 @pytest.fixture(autouse=True)

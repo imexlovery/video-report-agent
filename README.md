@@ -27,6 +27,7 @@
 | 想在线生成报告 | [打开 VReport](https://vreport.tri4t.xyz) |
 | 已有转写、字幕或长篇文本 | [下载 Skill ZIP v0.7.0](https://github.com/imexlovery/video-report-agent/releases/download/skill-zip-v0.7.0/video-report-skill-v0.7.0.zip)，交给自己的 AI Agent |
 | 有视频链接，想在本地运行 | [使用完整 CLI](#方式二运行完整-cli-流水线)，生成转写或报告 |
+| 已有本地 MP4，想直接让 Astra 听原声、看画面 | [用 Next 自主读片](docs/report-runtime.md#让-astra-自主读一个-mp4)，无需 Pi 或预先转写 |
 
 <a name="方式一交给自己的-coding-agent"></a>
 

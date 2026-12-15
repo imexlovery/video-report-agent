@@ -1,6 +1,6 @@
 # Video Report CLI 使用指南
 
-[Next 独立运行时](report-runtime.md)支持 Codex 订阅、OpenAI Responses、兼容 Chat Completions、DeepSeek 和 Gemini 官方接口。URL 任务选 `generate --runtime next --provider …`，已有转写或本地视频选 `python -m video_report_agent.report_runtime --provider …`。Next 需要明确指定 Provider，默认由作者自主选工具。`--transcript` 和 `--native` 二选一。可用 `--strategy workflow` 对照旧流程。
+[Next 独立运行时](report-runtime.md)支持 Codex 订阅、OpenAI Responses、兼容 Chat Completions、DeepSeek 和 Gemini 官方接口。URL 任务选 `video-report generate --runtime next --provider …`。已有材料用 `video-report-next`，显式选择 Provider。以下介绍默认 Pi 流程及可选的 Next 入口。
 
 简体中文 | [English](cli.en.md) · [项目首页](../README.md)
 
@@ -74,6 +74,17 @@ uv run video-report transcribe 'https://www.youtube.com/watch?v=VIDEO_ID'
 输出目录为 `runs/<run-id>/`。`transcribe` 交付 `transcript.md`；`generate` 继续生成 `report.html` 和 `report.png`。截图失败时 HTML 仍可完成，可查看 `status.json` 的 `image_error`。
 
 <a id="next"></a>
+## Next 自主读片或阅读转写
+
+`video-report-next` 直接启动 Next，无需 Pi。输入三选一。用 `--mp4` 让 Astra 从完整文件自行选择原声和画面，用 `--transcript` 阅读 Core 转写，或用 `--native` 复现分窗取材。仅在允许将材料交给所选模型时运行。下面两条命令使用 Codex 的 ChatGPT 登录。
+
+```sh
+uv run video-report-next --provider openai-codex --model gpt-6.3-astra --thinking low --mp4 source.mp4 --output runs/original
+uv run video-report-next --provider openai-codex --model gpt-6.2-sol --thinking medium --transcript transcript.md --output runs/reading
+```
+
+输出目录须为新目录。打开 `report.html` 阅读，用 `receipt.json` 核对调用、取材和估算费用。允许保留作者选中的原片画面时，可给 `--mp4` 加 `--stills`。直读的文件要求、订阅与 API 的区别见[原片说明](report-runtime.md#让-astra-自主读一个-mp4)。
+
 ## Next 从已有转写写作或重排
 
 这一实验命令直接使用 Core 输出的 `transcript.md`。每次指定一个**不存在的新目录**。以下三个选项互斥。
@@ -181,7 +192,7 @@ uv run video-report fetch-xiaohongshu '完整分享链接' --output .local/media
 | 画面辅助理解 | 关闭 | CLI 添加 `--visual-enhancement` 开启，省略即关闭；Python 用 `visual_enhancement=True/False` |
 | 报告检查 `report_inspection` | 关闭 | CLI `--report-inspection` 开启；Python `create_run(..., report_inspection=True/False)` |
 | 独立文风校订 `style_edit` | 开启 | CLI `--no-style-edit` 关闭、`--style-edit` 开启；Python `create_run(..., style_edit=True/False)` |
-| 独立图示 `generate_diagram` | Standard 开启，Agent 按需调用；Brief 关闭 | Standard 可用 Python `create_run(..., diagrams=False)` 关闭；Brief 暂不提供此功能；当前没有 CLI 开关 |
+| 独立图示 `generate_diagram` | Standard 开启，Agent 按需调用。Brief 关闭 | Standard 可用 `--no-diagrams` 或 Python `create_run(..., diagrams=False)` 关闭 |
 | OCR 画面文字识别（旧融合流程） | 关闭 | CLI 用 `--transcript-mode fused --ocr-mode auto` 开启，`--ocr-mode off` 关闭；需安装 `enhancement` 扩展 |
 
 画面辅助会额外取得视频轨、抽取 9 帧，使用本次任务选定的主报告模型生成画面描述，再交给报告 Agent。它沿用主模型的 provider、model、思考档位与 Pi 认证（API Key 或 OAuth），无需单独的视觉模型或 Key。主模型须实际支持图片，并在 `config/pi/models.json` 对应模型中声明 `"input": ["text", "image"]`；未声明图片输入时会明确报错。开启后会增加一次图文模型请求的耗时与用量。

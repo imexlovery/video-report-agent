@@ -1,6 +1,12 @@
 # Video Report CLI
 
-[Next](report-runtime.md) supports Codex with ChatGPT sign-in, the OpenAI Responses API, OpenAI-compatible Chat Completions, DeepSeek, and Gemini. Set `VREPORT_RUNTIME=next` and explicitly choose `VREPORT_PROVIDER` or pass `--runtime next --provider …` to generate. Use `uv run python -m video_report_agent.report_runtime --provider openai-codex --doctor` for a local check. API adapters require their own keys and never fall back to the subscription.
+[Next](report-runtime.md) supports Codex with ChatGPT sign-in, the OpenAI Responses API, OpenAI-compatible Chat Completions, DeepSeek, and Gemini. Set `VREPORT_RUNTIME=next` and explicitly choose `VREPORT_PROVIDER` or pass `--runtime next --provider …` to generate. Use `uv run video-report-next --provider openai-codex --doctor` for a local check. API adapters require their own keys and never fall back to the subscription.
+
+For local files, `video-report-next` runs independently of Pi. Choose `--transcript` for a Core transcript, `--native` for the windowed reader or `--mp4` for autonomous playback. The following example lets Astra request sound and frames from a single local file through the Codex subscription. Only supply media you may share with the selected model. Use a new output directory. Open `report.html` to read the result and `receipt.json` to inspect usage and playback. Add `--stills` only if you may retain selected frames in the report.
+
+```sh
+uv run video-report-next --provider openai-codex --model gpt-6.3-astra --thinking low --mp4 source.mp4 --output runs/original
+```
 
 
 [简体中文](cli.md) | English · [Project README](../README.en.md)
@@ -78,7 +84,7 @@ Outputs live in `runs/<run-id>/`. `transcribe` writes `transcript.md`; `generate
 
 The experimental `video-report next transcript.md --output runs/new` command requires a fresh directory and one explicit action. Use `--prepare` to export the writing input offline, `--import-html article.html` to reflow a semantic fragment or a text-based Standard report offline, or `--generate` to call the configured runtime (Local Pi by default). Generation can incur charges and requires the complete input to fit in context. The original `generate` command is unchanged.
 
-Offline operations and Pi accept [optional timestamped observations](cli.md#next). With `VREPORT_RUNTIME=next`, `--generate` uses the independent agent and rejects imported observations. For local files, `uv run python -m video_report_agent.report_runtime` accepts either `--transcript` or `--native`. Use `--strategy workflow` to compare against the earlier fixed pipeline. The reader embeds **the entire transcript** and supplied observations in `report.html`. Check them before sharing. Paragraph references provide navigation and do not validate the meaning of a claim.
+Offline operations and Pi accept [optional timestamped observations](cli.md#next). With `VREPORT_RUNTIME=next`, `--generate` uses the independent agent and rejects imported observations. For local files, `video-report-next` and `python -m video_report_agent.report_runtime` share an entry point. Use `--strategy workflow` with a transcript or windowed input to compare against the earlier fixed pipeline. The full transcript and supplied observations stay in the working directory. Source IDs in the report identify evidence. They cannot establish whether a claim is accurate.
 
 ## Choose subtitle and transcript sources
 
@@ -144,7 +150,7 @@ These switches apply to the complete Core pipeline. The standalone Skill ZIP use
 | Visual enhancement | Off | Add `--visual-enhancement` to enable; omit to disable. Python: `visual_enhancement=True/False` |
 | Report inspection (`report_inspection`) | Off | Add `--report-inspection` to enable. Python: `create_run(..., report_inspection=True/False)` |
 | Independent style editing (`style_edit`) | On | Use `--no-style-edit` to disable, `--style-edit` to enable. Python: `create_run(..., style_edit=True/False)` |
-| Independent diagrams (`generate_diagram`) | On as needed for Standard; off for Brief | Python: `create_run(..., diagrams=False)` disables it for Standard. Brief does not currently offer it; no CLI switch |
+| Independent diagrams (`generate_diagram`) | Available on demand for Standard. Disabled for Brief | Use `--no-diagrams` or `create_run(..., diagrams=False)` to disable them for Standard. |
 | OCR (legacy fusion workflow) | Off | Use `--transcript-mode fused --ocr-mode auto` to enable, `--ocr-mode off` to disable. Requires the `enhancement` extra |
 
 Visual enhancement obtains a video track, samples nine frames and uses the task's selected report model to describe them. It shares the report model's provider, model, thinking level and Pi authentication (API Key or OAuth), then passes the descriptions to the report Agent. No separate vision model or key is needed. The model must support images and declare `"input": ["text", "image"]` in its `config/pi/models.json` entry; missing image input produces an explicit error. Enabling this adds one multimodal request's latency and usage.

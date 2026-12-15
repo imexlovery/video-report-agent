@@ -4,7 +4,6 @@ import asyncio
 import json
 from pathlib import Path
 
-from ..pi import PiRunner
 from ..trace import RunTrace
 from .evidence import Evidence
 from .render import Article, render
@@ -36,6 +35,8 @@ def run_next(
         (output / "prompt.txt").write_text(prompt)
         result.update(mode="generate" if generate else "prepare", prompt_chars=len(prompt))
         if generate:
+            from ..pi import PiRunner
+
             runner = PiRunner()
             with trace.span("agent", backend=runner.provider, model=runner.model):
                 draft = asyncio.run(runner.write_article(output, prompt))

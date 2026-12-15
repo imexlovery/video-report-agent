@@ -27,6 +27,7 @@ Download the HTML from GitHub and open it in a browser. The report follows your 
 | Generate a report online | [Open VReport](https://vreport.tri4t.xyz) |
 | Turn an existing transcript, subtitles, or long text into a report | [Download Skill ZIP v0.7.0](https://github.com/imexlovery/video-report-agent/releases/download/skill-zip-v0.7.0/video-report-skill-v0.7.0.zip) for your own AI agent |
 | Transcribe or generate a report locally from a video link | [Use the full CLI](#option-2-run-the-complete-cli-pipeline) |
+| Let Astra read a local MP4 directly | [Run Next](docs/cli.en.md) with `--mp4`. No Pi installation or transcript is required. |
 
 <a name="option-1-use-your-own-coding-agent"></a>
 

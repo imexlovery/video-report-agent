@@ -42,7 +42,7 @@ def materials(tmp_path):
 def test_export_and_import_run_offline_without_configuration(materials, tmp_path, monkeypatch):
     transcript, evidence = materials
     monkeypatch.setattr(cli, "load_dotenv", lambda *_: pytest.fail("read dotenv"))
-    monkeypatch.setattr("video_report_agent.next_report.PiRunner", lambda: pytest.fail("used Pi"))
+    monkeypatch.setattr("video_report_agent.pi.PiRunner", lambda: pytest.fail("used Pi"))
     (tmp_path / "notes.txt").write_text("do not load other files")
     target = tmp_path / "prep"
     command = ["video-report", "next", str(transcript), "--evidence", str(evidence), "--output"]
@@ -216,7 +216,7 @@ def test_next_av_citations_use_observation_text_and_keep_both_bindings(
     async def write(self, workspace, prompt):
         return DRAFT.replace('units="unit-000002"', 'units="av-1"')
 
-    monkeypatch.setattr("video_report_agent.next_report.PiRunner.write_article", write)
+    monkeypatch.setattr("video_report_agent.pi.PiRunner.write_article", write)
     out = tmp_path / "next"
     run_next(materials[0], out, evidence=materials[1], generate=True)
     source = material(out)
