@@ -498,8 +498,31 @@ def test_ambiguous_index_keeps_verbatim_material(tmp_path, monkeypatch):
     spec = config.selection(provider=config.CODEX)
     s = build_session(tmp_path / "indexed", spec, transcript=text, strategy="agent", indexed=True)
     assert not s.indexed and s.shared == shared_material(text)
-    for option in (dict(terms=True), dict(verify=True), dict(brief=True)):
+    for option in (dict(verify=True), dict(brief=True)):
         with pytest.raises(ValueError):
             build_session(
                 tmp_path / "bad", spec, transcript=T, strategy="agent", indexed=True, **option
             )
+
+
+def test_public_term_search_uses_the_same_numbering_as_the_article(tmp_path, monkeypatch):
+    from video_report_agent.report_runtime import build_session
+
+    replies = iter(['{"action":"find","query":"原声二"}', HEAD.replace(U, "2")])
+
+    def bind(chosen, prefix):
+        def ask(model, effort, prompt, media, limit):
+            assert prompt.startswith(prefix)
+            return dict(model=model, subscription=True, text=next(replies), status="completed")
+
+        return ask
+
+    monkeypatch.setattr(providers, "bind", bind)
+    spec = config.selection(provider=config.CODEX)
+    s = build_session(
+        tmp_path / "out", spec, transcript=T, strategy="agent", indexed=True, terms=True
+    )
+    s.run(T)
+    feedback = (s.output / "request-2.txt").read_text().split("匹配及邻文（最多十二条）")[-1]
+    assert "[2] 原声二" in feedback and "unit-000002" not in feedback
+    assert 'data-source-units="unit-000002"' in (s.output / "report.html").read_text()

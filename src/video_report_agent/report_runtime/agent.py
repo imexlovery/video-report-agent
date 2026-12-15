@@ -157,12 +157,12 @@ class Writer:
         for i, unit in enumerate(units):
             if args.query in unit["text"]:
                 indexes.update(range(max(0, i - 1), min(i + 2, len(units))))
-        self.feedback = "匹配及邻文（最多十二条）\n" + (
-            "\n".join(
-                u["id"] + " " + u["text"][:300] for u in (units[i] for i in sorted(indexes)[:12])
-            )
-            or "无匹配"
-        )
+        found = []
+        for i in sorted(indexes)[:12]:
+            uid = units[i]["id"]
+            label = f"[{uid[5:].lstrip('0') or '0'}]" if self.s.indexed else uid
+            found.append(f"{label} {units[i]['text'][:300]}")
+        self.feedback = "匹配及邻文（最多十二条）\n" + ("\n".join(found) or "无匹配")
 
     def frames(self, args, body):
         self.inspect("frames", args)

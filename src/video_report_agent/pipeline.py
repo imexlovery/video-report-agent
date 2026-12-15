@@ -182,7 +182,7 @@ def create_run(
         )
         native["next_runtime"]["indexed"] = bool(
             report_mode == "standard" and native["next_runtime"]["strategy"] == "agent"
-            and not (term_correction or visual_enhancement)
+            and not visual_enhancement
         )
         diagrams = style_edit = False
     diagrams = diagrams and report_mode != "brief"

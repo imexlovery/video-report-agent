@@ -163,7 +163,7 @@ def main(argv=None):
         indexed=bool(
             a.transcript
             and strategy == "agent"
-            and not (a.keep_timecodes or a.terms or a.verify or a.brief or a.image)
+            and not (a.keep_timecodes or a.verify or a.brief or a.image)
         ),
         description=a.description_file.read_text(encoding="utf-8") if a.description_file else "",
         strategy=strategy,

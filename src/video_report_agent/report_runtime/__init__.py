@@ -251,7 +251,6 @@ class Session:
                 or self.brief
                 or self.native
                 or self.verify
-                or self.terms
                 or images
                 or not self.shared
                 or self.indexed != indexed_material(transcript)
@@ -379,8 +378,8 @@ def build_session(
         raise ValueError("直读与转写插件不兼容")
     if verify and not terms and strategy == "workflow":
         raise ValueError("局部核查需要疑点定位")
-    if indexed and (strategy != "agent" or brief or native or verify or terms or not transcript):
-        raise ValueError("简写编号仅适用于不带取材插件的转写精读")
+    if indexed and (strategy != "agent" or brief or native or verify or not transcript):
+        raise ValueError("简写编号仅适用于不查画面的转写精读")
     view = indexed_material(transcript) if indexed else ""
     cacheable = max_calls > 1 and (terms or strategy == "agent")
     shared = shared_material(transcript) if transcript and (cacheable or view) else ""
