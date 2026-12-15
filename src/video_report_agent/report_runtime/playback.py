@@ -23,6 +23,7 @@ MAX_SECONDS = 6000
 PLAYBACK_SECONDS = 1320
 DEMUX = ["-protocol_whitelist", "file,pipe", "-f", "mov"]
 Second = Annotated[float, Field(ge=0, le=MAX_SECONDS, allow_inf_nan=False)]
+Span = Annotated[list[Second], Field(min_length=2, max_length=2)]
 
 
 @dataclass(frozen=True)
@@ -77,6 +78,7 @@ class Watch(BaseModel):
     speed: float = Field(default=1, ge=1, le=3)
     every: float | None = Field(default=None, ge=0.1, le=MAX_SECONDS)
     excerpt: float | None = Field(default=None, ge=0.1, le=MAX_SECONDS)
+    ranges: list[Span] = Field(default_factory=list, max_length=MAX_FRAMES)
     at: list[Second] = Field(default_factory=list, max_length=MAX_FRAMES)
     width: int = Field(default=640, ge=240, le=1600)
     replay: bool = False
@@ -99,13 +101,18 @@ class Watch(BaseModel):
             raise ValueError("请选择原声或指定画面秒数")
         if self.excerpt is not None and (not times or not self.audio):
             raise ValueError("分布听看需要 every 或 at，不能关闭原声")
+        if self.ranges and (not self.audio or self.excerpt is not None):
+            raise ValueError("ranges 选择多段原声，不能同时指定 excerpt 或关闭原声")
         spans = []
         if self.audio:
-            spans = (
-                merged((t, min(t + self.excerpt, end)) for t in times)
-                if self.excerpt is not None
-                else [[self.start, end]]
-            )
+            if self.ranges:
+                if any(not self.start <= a < b <= end for a, b in self.ranges):
+                    raise ValueError("请提供在原片可用区间内的起止秒数对")
+                spans = merged(self.ranges)
+            elif self.excerpt is not None:
+                spans = merged((t, min(t + self.excerpt, end)) for t in times)
+            else:
+                spans = [[self.start, end]]
             if any(b - a < 0.099 for a, b in spans):
                 raise ValueError("末尾过短，请把最后的取样点提前")
         return end, sorted(times), spans
@@ -305,7 +312,8 @@ def tool(movie):
             "speed 自选 1–3 倍，定位仍用原片时间。看画面请指定 every（每隔多少秒一张）"
             "或 at（指定秒数数组），width 为清晰度，每次最多 48 帧。"
             "仅看画面请传 audio=false。可在一次调用中同时听原声和看画面。"
-            "若另给 excerpt，就只从每个选取时刻起听 excerpt 秒。省略则听连续原声。"
+            "另给 excerpt 可从每个选取时刻起听指定秒数。需要不同长度的多段原声时"
+            "一次传 ranges=[[起,止],[起,止]]。两者都省略则听连续原声。"
             "有具体听辨疑点才设 replay=true 回听已读区间。"
             f"本轮累计播放容量 {PLAYBACK_SECONDS} 秒，按实际选取的原声总秒数除以倍速计算。"
         ),

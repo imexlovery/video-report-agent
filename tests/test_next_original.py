@@ -678,3 +678,28 @@ def test_distributed_reads_merge_overlaps_but_leave_unseen_gaps_unavailable(movi
         player.watch(dict(excerpt=7))
     with pytest.raises(ValueError):
         player.watch(dict(audio=False, excerpt=7, every=10))
+
+
+def test_variable_duration_batch_uses_only_requested_audio(movie, monkeypatch):
+    from video_report_agent.report_runtime import playback
+
+    extracted = []
+
+    def capture(path, start, length, speed):
+        extracted.append((start, length))
+        return b"ok"
+
+    monkeypatch.setattr(playback, "sound", capture)
+    player = Player(movie)
+    args = dict(ranges=[[12, 13], [5, 9], [1, 7]], speed=2)
+    parts = player.watch(args)["content"]
+    assert extracted == [(1, 8), (12, 1)]
+    assert local_read(args, json.loads(parts[0]["text"]), parts, movie)["audio"] == [
+        [1, 9],
+        [12, 13],
+    ]
+    for bad in ([[1]], [[12, 13, 14]], [[10, 9]], [[5, 25]], [[True, 3]]):
+        with pytest.raises(ValueError):
+            player.watch(dict(ranges=bad))
+    with pytest.raises(ValueError):
+        player.watch(dict(ranges=[[0, 1]], excerpt=1, every=1))
