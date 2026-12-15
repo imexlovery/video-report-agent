@@ -11,8 +11,9 @@ from ..next_report.render import Article, render
 from ..trace import RunTrace
 from .accounting import record_result
 from .config import ASTRA as ASTRA
-from .config import CODEX, image_capable, media_capable, native_capable
+from .config import CODEX, RESPONSES, image_capable, media_capable, native_capable
 from .normalize import normalize
+from .original import Original
 
 
 def shared_material(transcript):
@@ -35,6 +36,7 @@ class Session:
     stages: list = field(default_factory=list, init=False)
     source: Evidence | None = field(default=None, init=False)
     video: Path | None = field(default=None, init=False)
+    original: Original | None = field(default=None, init=False)
     hints: list = field(default_factory=list, init=False)
     windows: list = field(default_factory=list, init=False)
     segments: list = field(default_factory=list, init=False)
@@ -66,6 +68,8 @@ class Session:
         return self.supports_images or self.supports_native
 
     def snapshot(self, data):
+        if self.original:
+            data["playback"] = self.original.summary()
         data.update(provider=self.provider, billing=self.billing)
         path = self.output / "receipt.json"
         tmp = path.with_suffix(".tmp")
@@ -110,8 +114,16 @@ class Session:
             with RunTrace(self.trace_root or self.output).span("model", operation=name):
                 result = self.backend(self.model, self.effort, prompt, media or [], limit)
             record_result(record, self.provider, result)
+            reading = self.original and media and media[0].get("type") == "original_mp4"
+            if reading:
+                reads = result.get("video_reads", [])
+                record["media_reads"] = len(reads)
+                record["verified_windows"] = sum(r["status"] == "ok" for r in reads)
+                self.original.reads.extend(reads)
             if result["status"] != "completed" or not result["text"].strip():
                 raise ValueError("未正常成稿")
+            if reading:
+                self.source = self.original.evidence()
             record["status"] = "ok"
             (self.output / f"answer-{len(self.calls)}.txt").write_text(result["text"])
             return result["text"]
@@ -191,11 +203,27 @@ class Session:
         repair=False,
         seconds_per_frame=40,
         sample_seconds=None,
+        original=False,
+        attribution="",
     ):
         start = time.monotonic()
         self.output.mkdir(parents=True, exist_ok=False)
         state = "failed"
         try:
+            if original and (
+                not self.native
+                or self.model != ASTRA
+                or self.provider not in (CODEX, RESPONSES)
+                or self.strategy != "agent"
+                or sample_seconds is not None
+                or seconds_per_frame != 40
+                or self.brief
+                or self.verify
+                or self.terms
+            ):
+                raise ValueError("原片阅读只支持 Astra agent 精读，不能附带预设采样参数")
+            if attribution and (not original or not attribution.isprintable()):
+                raise ValueError("原片题头仅接受单行归属信息")
             if not self.native and not transcript:
                 raise ValueError("缺少转写")
             self.source = None if self.native else Evidence(transcript)
@@ -221,7 +249,14 @@ class Session:
                     raise ValueError("直读不可混入转写")
                 if filters or plugins:
                     raise ValueError("固定前后处理插件仅适用于 workflow")
-                if self.native:
+                if original:
+                    from .playback import Movie
+
+                    self.original = Original(
+                        Movie.open(video), self.provider == RESPONSES, attribution
+                    )
+                    self.media = [dict(type="original_mp4", source=self.original)]
+                elif self.native:
                     from .media import direct_video
 
                     self.stage("timeline", direct_video(seconds_per_frame, sample_seconds))
@@ -232,7 +267,11 @@ class Session:
                 raise ValueError("重复插件")
             for plugin in plugins:
                 self.stage(plugin.__name__, plugin)
-            if self.native and (not (self.media or self.segments) or self.source is None):
+            if (
+                self.native
+                and not self.original
+                and (not (self.media or self.segments) or self.source is None)
+            ):
                 raise ValueError("直读缺少音画")
             if self.strategy == "agent":
                 from .agent import Writer
@@ -257,6 +296,8 @@ class Session:
             state = "ok"
             return article
         finally:
+            if self.original:
+                self.original.cleanup.close()
             data = dict(
                 priced=bool(self.calls) and all("cost" in c for c in self.calls),
                 status=state,

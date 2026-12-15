@@ -8,9 +8,11 @@ from dotenv import load_dotenv
 
 from . import build_session, catalog
 from .config import (
+    ASTRA,
     CODEX,
     MODELS,
     PROVIDERS,
+    RESPONSES,
     credential,
     max_calls,
     media_capable,
@@ -34,6 +36,8 @@ def main(argv=None):
     src.add_argument("--doctor", action="store_true")
     src.add_argument("--transcript", type=Path)
     src.add_argument("--native", type=Path, help="Astra or Gemini, no transcript")
+    src.add_argument("--mp4", type=Path, help="Astra 自主读原片。Responses 将上传完整 MP4")
+    p.add_argument("--attribution", default="", help="原片来源、作者、标题和链接，仅用于题头")
     p.add_argument("--image", type=Path, action="append", default=[])
     p.add_argument("--video", type=Path)
     p.add_argument("--output", type=Path)
@@ -111,6 +115,19 @@ def main(argv=None):
         return
     if not a.output:
         p.error("需要 --output")
+    if a.mp4:
+        if (
+            config["model"] != ASTRA
+            or provider not in (CODEX, RESPONSES)
+            or strategy != "agent"
+            or a.brief
+            or a.sample_seconds is not None
+            or a.seconds_per_frame != 40
+        ):
+            p.error("--mp4 仅限 Astra agent 精读，采样由作者决定")
+        a.native = a.mp4
+    elif a.attribution:
+        p.error("--attribution 仅用于 --mp4")
     if a.native and (not direct or a.image or a.video or a.terms or a.verify):
         p.error("直读需要支持原生音视频的模型，不可同时使用附图或转写插件")
     if a.verify and (not a.video or not capable):
@@ -150,7 +167,21 @@ def main(argv=None):
         repair=a.repair,
         seconds_per_frame=a.seconds_per_frame,
         sample_seconds=a.sample_seconds,
+        original=bool(a.mp4),
+        attribution=a.attribution,
     )
+    extra = {}
+    if engine.original:
+        summary = engine.original.summary()
+        extra.update(
+            reader=summary["reader"],
+            media_reads=len(summary["reads"]),
+            distinct_frames=summary["distinct_frames"],
+            audio_seconds=summary["audio_seconds"],
+            upload_cleanup=summary.get("upload", {}).get("cleanup"),
+        )
+        if any("api_equivalent_range" in c for c in engine.calls):
+            extra["api_equivalent_usd_is_upper_estimate"] = True
     print(
         json.dumps(
             dict(
@@ -167,6 +198,7 @@ def main(argv=None):
                 )
                 if all("api_equivalent" in c for c in engine.calls)
                 else None,
+                **extra,
             )
         )
     )

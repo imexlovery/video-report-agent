@@ -36,6 +36,8 @@
 
 显式选择 [Next 运行时](report-runtime.md) 时，URL 任务或本地转写、原生音画共用一个 [Writer](../src/video_report_agent/report_runtime/agent.py)。它按任务授权和模型能力开放工具，作者逐轮决定下一步。Session 固定 Provider 和预算，复用现有证据、结构校验和阅读器。精读时，作者接收精简组件说明并选择结构，[Standard 渲染器](../src/video_report_agent/next_report/standard.py)在本地复用同一份模板，组装主题、时间、目录和引用。旧的固定流程仍可显式选择。
 
+独立 `--mp4` 入口把原片绑定到[播放器](../src/video_report_agent/report_runtime/playback.py)或托管视频工具。作者决定何时读哪里，[取材记录](../src/video_report_agent/report_runtime/original.py)按返回的通道与时间校验引用。URL 流程不自动选择或上传原片。
+
 直接处理本地转写的入口写入独立新目录，无共享缓存或数据库操作。输入须能放进所选模型的上下文。Next agent 精读可用同一渠道在余量内请求一幅局部图示，程序校验后嵌入。它不启动 Pi 或独立文风校订会话。URL 入口沿用原有下载、转写及持久化。
 
 ## 任务数据与接口

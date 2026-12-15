@@ -6,9 +6,10 @@ import math
 import os
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 
 
 def environment():
@@ -54,7 +55,7 @@ def login():
     return exe
 
 
-def _page(item):
+def _parts(item):
     """Codex may wrap an MCP multimodal response in a JSON text block."""
     result = item.get("result") or {}
     if item.get("status") != "completed" or item.get("error") or result.get("isError"):
@@ -66,7 +67,7 @@ def _page(item):
             raise ValueError("音画工具未正常完成")
         content = meta["content"]
         meta = json.loads(content[0]["text"])
-    return meta, {c["type"] for c in content}
+    return meta, content
 
 
 @dataclass
@@ -96,14 +97,15 @@ class _Playback:
         self.complete = cursor is None and self.images and self.sound
 
 
-def parse(lines, model, media):
+def parse(lines, model, media, *, original=None, receipts=None):
     usage = None
     text = ""
     playback = {}
     opened = set()
     valid = True
     reads = 0
-    for line in lines.splitlines():
+    history = []
+    for line in lines.splitlines() if isinstance(lines, str) else lines:
         ev = json.loads(line)
         if ev["type"] == "turn.completed":
             if usage is not None:
@@ -116,6 +118,18 @@ def parse(lines, model, media):
         item = ev["item"]
         if item["type"] == "agent_message":
             text = item["text"]
+        elif original and item["type"] == "mcp_tool_call":
+            from .original import local_read
+
+            reads += 1
+            if item.get("server") != "movie" or item.get("tool") != "watch":
+                valid = False
+                continue
+            try:
+                meta, parts = _parts(item)
+                history.append(local_read(item["arguments"], meta, parts, original.movie, receipts))
+            except (KeyError, IndexError, ValueError, TypeError, AttributeError, OverflowError):
+                history.append(dict(status="unverified"))
         elif (
             media
             and item["type"] == "mcp_tool_call"
@@ -127,9 +141,9 @@ def parse(lines, model, media):
             view = item["tool"].endswith("video_view")
             reads += int(view)
             try:
-                meta, kinds = _page(item)
+                meta, parts = _parts(item)
                 if view:
-                    playback[args["source_ref"]].advance(args, meta, kinds)
+                    playback[args["source_ref"]].advance(args, meta, {p["type"] for p in parts})
                 else:
                     path = Path(args["path"]).resolve()
                     ref = meta["source_ref"]
@@ -173,11 +187,14 @@ def parse(lines, model, media):
         usage=usage,
         subscription=True,
         media_reads=reads,
-        verified_windows=sum(w.complete for w in playback.values()),
+        verified_windows=sum(w.complete for w in playback.values())
+        + sum(r["status"] == "ok" for r in history),
+        video_reads=history,
     )
 
 
 def codex(model, effort, prompt, media, limit):
+    original = media[0]["source"] if media and media[0].get("type") == "original_mp4" else None
     exe = login()
     with TemporaryDirectory(prefix="vreport-") as temp:
         work = Path(temp)
@@ -225,7 +242,35 @@ def codex(model, effort, prompt, media, limit):
                     cmd.extend(["--image", str(img)])
                     rules += " 对应下一张附图。"
             media = []
-        if media:
+        if original:
+            if len(media) != 1 or original.hosted or model != "gpt-6.3-astra":
+                raise ValueError("完整 MP4 需要 Astra 订阅读片工具")
+            log = work / "playback.jsonl"
+            args = [
+                "-I",
+                "-m",
+                "video_report_agent.report_runtime.playback",
+                str(original.movie.path),
+                str(log),
+            ]
+            cmd.extend(
+                [
+                    "--disable",
+                    "apps",
+                    "--disable",
+                    "plugins",
+                    "-c",
+                    "mcp_servers.movie.command=" + json.dumps(sys.executable),
+                    "-c",
+                    "mcp_servers.movie.args=" + json.dumps(args, ensure_ascii=False),
+                    "-c",
+                    'mcp_servers.movie.default_tools_approval_mode="approve"',
+                    "-c",
+                    "mcp_servers.movie.tool_timeout_sec=120",
+                ]
+            )
+            rules += "只使用 movie.watch 直接查阅本次原片。它可以一次返回连续的音画。"
+        elif media:
             cmd.extend(
                 [
                     "--disable",
@@ -290,21 +335,30 @@ def codex(model, effort, prompt, media, limit):
         else:
             cmd.extend(["--disable", "apps", "--disable", "plugins"])
             rules += "不调用工具。"
-        try:
-            result = subprocess.run(
-                [*cmd, "-"],
-                cwd=work,
-                env=environment(),
-                capture_output=True,
-                text=True,
-                input=rules + "\n" + prompt,
-                timeout=900,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            raise ValueError("Codex CLI 未能完成请求") from None
-        if result.returncode:
-            raise ValueError("Codex 执行失败，请检查订阅、模型和额度")
-        return parse(result.stdout, model, paths)
+        # Whole-file reads may contain large inline media. Decode one event at a time
+        # and discard the temporary stream before returning to the writer.
+        with TemporaryFile(dir=work) as events:
+            try:
+                result = subprocess.run(
+                    [*cmd, "-"],
+                    cwd=work,
+                    env=environment(),
+                    stdout=events if original else subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    input=rules + "\n" + prompt,
+                    timeout=900,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                raise ValueError("Codex CLI 未能完成请求") from None
+            if result.returncode:
+                raise ValueError("Codex 执行失败，请检查订阅、模型和额度")
+            if original:
+                events.seek(0)
+                entries = log.read_text().splitlines() if log.exists() else []
+                receipts = {r["meta"]["read_id"]: r for r in map(json.loads, entries)}
+                return parse(events, model, paths, original=original, receipts=receipts)
+            return parse(result.stdout, model, paths)
 
 
 def windows(video, items):

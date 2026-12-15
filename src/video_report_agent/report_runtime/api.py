@@ -1,10 +1,66 @@
-"""No tool definitions, hidden follow-up requests or provider fallback."""
+"""Stateless Responses, optionally with the server's native MP4 reader."""
 
 import json
+import re
 
 import httpx
 
 from ..report_eval.direct import auth_headers
+from .config import ASTRA
+from .original import hosted_reads
+
+FILES = "https://api.openai.com/v1/files"
+
+
+def _delete_upload(original, headers, file_id):
+    try:
+        response = httpx.delete(
+            f"{FILES}/{file_id}", headers=headers, timeout=30, follow_redirects=False
+        )
+        if response.status_code == 404:
+            original.upload["cleanup"] = "absent"
+            return
+        response.raise_for_status()
+        result = response.json()
+        if result.get("id") == file_id and result.get("deleted") is True:
+            original.upload["cleanup"] = "deleted"
+            return
+    except (httpx.HTTPError, ValueError, AttributeError):
+        pass
+    # Keep the model usage and a recoverable local identifier if deletion could not be verified.
+    original.upload.update(cleanup="unconfirmed", pending_file_id=file_id)
+
+
+def _reference(original, headers):
+    if original.file_id is None:
+        path = original.movie.path
+        if path.stat().st_size > 512_000_000:
+            raise ValueError("完整 MP4 超过 Files 单文件限制")
+        original.upload.update(cleanup="unknown", expires_after_seconds=3600)
+        with path.open("rb") as movie:
+            response = httpx.post(
+                FILES,
+                headers=headers,
+                follow_redirects=False,
+                timeout=240,
+                files={"file": ("source.mp4", movie, "video/mp4")},
+                data={
+                    "purpose": "user_data",
+                    "expires_after[anchor]": "created_at",
+                    "expires_after[seconds]": "3600",
+                },
+            )
+        response.raise_for_status()
+        uploaded = response.json()
+        file_id = uploaded.get("id")
+        if not isinstance(file_id, str) or not re.fullmatch(r"file-[a-zA-Z0-9_-]{1,200}", file_id):
+            raise ValueError("未返回有效的视频文件编号")
+        original.cleanup.callback(_delete_upload, original, headers, file_id)
+        original.file_id = file_id
+        original.upload.update(cleanup="pending")
+        if uploaded.get("bytes") != path.stat().st_size:
+            raise ValueError("上传回执与原片大小不符")
+    return dict(type="input_video_reference", execution="server", file_id=original.file_id)
 
 
 def content_blocks(prompt, media, shared):
@@ -21,12 +77,19 @@ def responses(key, *, shared=""):
     headers = auth_headers(key)
 
     def request(model, effort, prompt, media, limit):
+        original = media[0]["source"] if media and media[0].get("type") == "original_mp4" else None
+        if original:
+            if model != ASTRA or len(media) != 1 or not original.hosted or shared:
+                raise ValueError("完整 MP4 需要独立的 Astra 视频会话")
+            media = [_reference(original, headers)]
         payload = dict(
             model=model,
             store=False,
             max_output_tokens=limit,
             input=[dict(role="user", content=content_blocks(prompt, media, shared))],
         )
+        if original:
+            payload["tools"] = [{"type": "video_read", "execution": "server"}]
         if effort != "default":
             payload["reasoning"] = {"effort": effort}
         if shared:
@@ -37,7 +100,7 @@ def responses(key, *, shared=""):
             "https://api.openai.com/v1/responses",
             json=payload,
             headers=headers,
-            timeout=240,
+            timeout=900 if original else 240,
         ) as result:
             result.raise_for_status()
             for line in result.iter_lines():
@@ -60,6 +123,17 @@ def responses(key, *, shared=""):
             for part in msg["content"]
             if part["type"] == "output_text"
         )
-        return dict(model=data["model"], usage=data.get("usage"), text=text, status=data["status"])
+        response = dict(
+            model=data["model"], usage=data.get("usage"), text=text, status=data["status"]
+        )
+        if original:
+            try:
+                response["video_reads"] = hosted_reads(
+                    data.get("output") or [], original.file_id, original.movie
+                )
+            except (TypeError, ValueError, KeyError, AttributeError, OverflowError):
+                # A protocol failure must not swallow the paid response's usage.
+                response.update(status="failed", video_reads=[])
+        return response
 
     return request

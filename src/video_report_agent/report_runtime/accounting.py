@@ -44,6 +44,18 @@ def record_result(record, provider, result):
             record["pricing_status"] = "unknown"
         else:
             record["api_equivalent" if provider == CODEX else "cost"] = cost
+            if provider == CODEX and result.get("media_reads") and cost.get("context_threshold"):
+                # Codex reports a whole turn, including tool continuations. Its sum cannot
+                # establish the size of the individual prompts that determine the rate.
+                base = dict(quote["usd_per_million"])
+                base.pop("tiers", None)
+                base.pop("context_over_200k", None)
+                short = price(dict(quote, usd_per_million=base), raw, record.get("started_at"))
+                if short:
+                    record["pricing_status"] = "aggregate_context_unknown"
+                    record["api_equivalent_range"] = dict(
+                        short_usd=short["total_usd"], long_usd=cost["total_usd"]
+                    )
     except (KeyError, TypeError, ValueError, AttributeError):
         # Preserve a usable article when the provider did not supply enough billing detail.
         record["pricing_status"] = "unknown"

@@ -63,6 +63,25 @@ uv run python -m video_report_agent.report_runtime --provider deepseek --model d
 uv run python -m video_report_agent.report_runtime --provider gemini --model gemini-3.8-flash --native source.mp4 --output .local/evals/gemini
 ```
 
+## 让 Astra 自主读一个 MP4
+
+在独立命令中使用 `--mp4`，或以 `build_session(..., native=True, strategy="agent")` 构建会话后调用 `session.run(None, video=Path("source.mp4"), original=True)`。只读本次文件，不读取旁边的文字稿、字幕、简介或其他视频。无需 Pi。只支持精读和含原声、起止对齐的本地 MP4（最长 100 分钟）。需安装 FFmpeg 和 FFprobe。传入 `--attribution` 的单行来源信息及 `--description-file` 中的简介只用于排版。只处理获准发送给所选模型的素材。
+
+```sh
+uv run python -m video_report_agent.report_runtime --provider openai-codex --model gpt-6.3-astra --thinking low --mp4 source.mp4 --output .local/evals/my-original
+```
+
+| 通道 | 文件与权限 | 核验依据 |
+|---|---|---|
+| Codex 订阅 | 由一次性本地播放器持有整份 MP4。Astra 调用 `movie.watch` 决定起止时间、声音、播放倍速、画面间隔、指定帧和分辨率。仅按请求解码，不预跑 ASR 或生成画面表。关闭其他应用、插件、命令和委派 | 配对本次播放器发出记录、CLI 工具完成事件和参数。大附件在 CLI 事件中可能被缩略。记录输出音轨区间、倍速、实际帧时间和复听时间，不能证明模型逐字听懂 |
+| OpenAI Responses | 选择 `--provider openai-responses` 会上传完整文件、使用 API 凭据并产生费用。只上传一次，传 `input_video_reference`，由原生 `video_read` 在服务端取材。任务结束尝试删除本次上传，另请求一小时过期 | 按调用标识核对返回的画面时间及音频起点。服务端不提供已解码时长，故音轨覆盖秒数为空。带声音返回的请求范围仅用于粗定位。若清理未确认，检查本地回执里的 `playback.upload` |
+
+两种传输均由同一位作者决定如何取证、组织文章、保存、审稿、局部修订与提交。原片引用填写整数秒数，内部转为按秒索引。使用已返回的声音或画面定位，不给作者伪造转写。不接受只打开元数据、只看到画面或只听到声音的原片报告。材料不足时失败，不切换模型、输入模式或计费渠道。编辑阶段不自动再发视频，有需要可用 `reopen` 主动重开。作者仍能选择精读组件。此模式不另派没有原始材料的绘图模型。
+
+本地播放器仅响应受控取材参数。相同读法不会反复返回，已听过的区间可明确选择局部复听。一次至多 48 帧，编码后单次材料不超过 15 MiB，每个播放器累计不超过 64 MiB，过大的请求返回提示供作者调整。限制保护传输和内存，不表示会读满。模型选取的音画可能稀疏，快听、口音、遮挡和远离镜头的文字仍可能造成误判。订阅与托管 API 的内部工具、时间及实际账单需要分别验收。
+
+成稿在 `report.html`，用量和时间线在 `receipt.json`。外层 `calls` 包含失败和返工，`playback.reads` 是内部取材，两个计数不可相加当作账单。订阅只作等价估算。含多次取材的汇总输入跨计价档时，单次上下文大小未知，`api_equivalent_range` 分列短、长上下文情景，命令行保守报上界。来源目录、点击过的时间和结构校验都不能替代事实审阅。参见 [视频工具协议](https://developers.openai.com/api/docs/guides/tools-video-understanding)、[文件生命周期](https://developers.openai.com/api/reference/resources/files/methods/create)和 [Astra 价格](https://developers.openai.com/api/docs/models/gpt-6.3-astra)。
+
 ## 两种输入，共用一个作者
 
 用户在开始前选好材料与可用权限。程序固定渠道、模型和思考档位，不允许模型切换输入模式、替换原片、启动其他 Agent 或执行 shell。
@@ -70,9 +89,10 @@ uv run python -m video_report_agent.report_runtime --provider gemini --model gem
 | 入口 | 初始材料 | 可选取证 |
 |---|---|---|
 | `--transcript transcript.md` | 带时间和 unit 编号的完整转写 | `--terms` 开放原文查找。只有 `--verify --video source.mp4` 才允许按编号采样原片。单独提供 `--image` 会把指定图片附在首轮，后续可用 `images` 再读 |
+| `--mp4 source.mp4` | 整片读取权限，无 ASR | Astra 使用上文的原片工具自主选取声音和画面 |
 | `--native source.mp4` | 原片的可选时间段目录，无 ASR | Astra 或原生音视频 Gemini 可选一段或多段，之后还能在允许范围内定点复查。仅有一轮预算时直接附上所选采样方案的全部材料 |
 
-Codex 订阅的原生直读需要上传所选音画窗口，视频工具会分页。运行前请预留读取时间。每个窗口按临时文件核对来源、时间范围、音轨、画面及续页链，缺页或只读元数据时不接收为完整窗口。`media_reads` 为工具读取次数，`verified_windows` 为通过校验的窗口数。它们不能证明模型已理解全部事实。Codex CLI 单次执行超时为 900 秒，不含之前的转码，超时不会自动换为转写或付费渠道。
+兼容模式 `--native` 在 Codex 订阅下需要上传所选音画窗口，视频工具会分页。运行前请预留读取时间。每个窗口按临时文件核对来源、时间范围、音轨、画面及续页链，缺页或只读元数据时不接收为完整窗口。`media_reads` 为工具读取次数，`verified_windows` 为通过校验的窗口数。它们不能证明模型已理解全部事实。Codex CLI 单次执行超时为 900 秒，不含之前的转码，超时不会自动换为转写或付费渠道。
 
 URL 的 `generate --runtime next` 走转写入口，`--term-correction` 和 `--visual-enhancement` 分别开放原文查找和局部媒体核查。公开任务禁止媒体核查。原生模式从本地文件启动。两种方式都不自动联网查词。
 
@@ -130,7 +150,7 @@ flowchart TD
 - 原文与媒体分开保存，转写不被改写。正文用 `data-source-units` 绑定单元。引用 `data-source-evidence` 的 av 编号须在同处引用对应 unit。原生模式禁止引用未提供过的片段。程序能确认发送范围，不能保证模型读懂了材料。
 - 取材附件默认仅传给下一轮。若附件返回后的动作无法解析或观察无效，保留取材记录，可用 `replay` 在预算内重读一次。模型可在该轮的动作里附 `observations`，每个窗口一条，可标存疑。程序绑定真实的编号和时间。没有文字观察时，`media` 只记录提供过的材料，不代表模型看到了某个事实。静帧不接受声音观察。
 - 每次模型响应占一轮，动作或稿件被拒也计入。最后一轮只能交稿或修改后提交。未成功提交时保留回执，不自动选用历史草稿。写作请求失败直接停止。成稿后仅执行可选图示，失败时保留可独立阅读的图注和正文。调用次数不包含 Codex 内部视频分页，也不等价于费用上限。
-- 局部取材全程最多四个窗口。默认取单元中点前 5 秒至后 8 秒，静帧取附近三个时刻。相同位置和工具不重复取材。原生整段阅读另按时间段目录限制，总计划采样上限 100 帧。默认每段 180 秒，`--seconds-per-frame` 默认 40。Codex 订阅的 Astra agent 在完整音轨模式可接受最长 100 分钟的时间轴，超过 20 分钟按 300 秒分窗，超过 50 分钟按 600 秒分窗，超过 60 分钟默认帧间隔调整为 60 秒。超过 120 秒的临时视频以 2 FPS、360p 预处理，再由视频工具采样。其他路线和片段抽样仍限 20 分钟。时长是本地取材上限，模型上下文、视频工具分页和超时会影响实际完成范围。可用 `--sample-seconds 20` 限制到每 120 秒的前 20 秒，局部复查也不能越界。不同传输后端的实际采样可能不同。
+- 旧窗口模式和转写辅助取证全程最多四个局部窗口。这些采样设置不适用于 `--mp4`。默认取单元中点前 5 秒至后 8 秒，静帧取附近三个时刻。相同位置和工具不重复取材。原生整段阅读另按时间段目录限制，总计划采样上限 100 帧。默认每段 180 秒，`--seconds-per-frame` 默认 40。Codex 订阅的 Astra agent 在完整音轨模式可接受最长 100 分钟的时间轴，超过 20 分钟按 300 秒分窗，超过 50 分钟按 600 秒分窗，超过 60 分钟默认帧间隔调整为 60 秒。超过 120 秒的临时视频以 2 FPS、360p 预处理，再由视频工具采样。其他路线和片段抽样仍限 20 分钟。时长是本地取材上限，模型上下文、视频工具分页和超时会影响实际完成范围。可用 `--sample-seconds 20` 限制到每 120 秒的前 20 秒，局部复查也不能越界。不同传输后端的实际采样可能不同。
 - `--repair` 在 agent 中开启确定性的本地引用规范化。可将 `data-source-units="12 15"` 还原为来源中唯一对应的完整单元编号。缺失、歧义或区间表达不会自动猜测。校验反馈可由作者在剩余预算内自行处理。每轮的动作、用量和状态见 `receipt.json`，阶段见 `run.trace.jsonl`。模型回答、草稿、原片和诊断留在本地，公开任务导出时移除完整转写。
 
 ### 兼容和对照

@@ -115,6 +115,8 @@ class Writer:
             self.tools["find"] = Tool(
                 '{"action":"find","query":"词语"} 在转写中查原词和相邻上下文。', Find, self.find
             )
+        if session.original:
+            return
         if (session.verify or session.native) and session.supports_images:
             self.tools["frames"] = Tool(
                 '{"action":"frames","units":["unit-000001"]} 取对应位置的三张静帧。',
@@ -262,7 +264,7 @@ class Writer:
 
     def check(self, text):
         s = self.s
-        draft = normalize(text, s.source) if self.repair else text
+        draft = normalize(text, s.source) if self.repair or s.original else text
         article = Article(draft, s.source, imported=False, standard=not s.brief)
         seen = {w["id"] for w in s.windows}
         for refs in article.references:
@@ -270,7 +272,7 @@ class Writer:
                 obs = s.source.observations.get(uid)
                 if obs and obs.unit_id not in refs:
                     raise ValueError(f"引用 {uid} 时请同时标出 {obs.unit_id}")
-                if s.native and not obs and uid not in seen:
+                if s.native and not s.original and not obs and uid not in seen:
                     raise ValueError(f"尚未读取 {uid}，不能引用")
         return draft, article
 
@@ -284,7 +286,7 @@ class Writer:
 
     def can_offer_drawing(self, remaining):
         s = self.s
-        if not s.diagrams or s.brief or remaining < 2:
+        if not s.diagrams or s.brief or s.original or remaining < 2:
             return False
         return (
             not s.native
@@ -319,7 +321,7 @@ class Writer:
                 excerpts.append(f"{uid} {text[:120]}")
             lines.append((f"第{index + 1}处 " + " | ".join(excerpts))[:220])
         self.feedback = "\n".join(lines)[:4000]
-        if not self.s.brief:
+        if not self.s.brief and not self.s.original:
             self.feedback += "\n" + article.review_notes()
             if self.can_offer_drawing(self.s.max_calls - len(self.s.calls)):
                 figure = article.body.find("p[@class='diagram']")
@@ -380,9 +382,17 @@ class Writer:
 
     def prompt(self, remaining):
         s = self.s
-        writing = s.source.writing_rules(standard=not s.brief)
+        if s.original and not self.attachments and remaining >= 2:
+            self.tools["reopen"] = Tool(
+                '{"action":"reopen"} 需要复核原声或画面时重新开放原片，'
+                "下一轮会保留稿件，不会重发旧附件。",
+                Args, self.images,
+            )
+        else:
+            self.tools.pop("reopen", None)
+        writing = Evidence.writing_rules(standard=not s.brief)
         rules = [
-            s.shared or shared_material(s.source.transcript),
+            "" if s.original else s.shared or shared_material(s.source.transcript),
             "你是本次报告的唯一作者。当前任务是选择下一步。你的答复会交给报告程序，"
             "它负责执行动作并把结果发回来。下列写作要求只约束提交的正文。",
             writing,
@@ -398,7 +408,9 @@ class Writer:
                 if name != "revise" or self.draft or self.rejected
             ),
         ]
-        if self.repair and not s.brief:
+        if s.original:
+            rules.append(s.original.instructions(bool(self.attachments)))
+        elif self.repair and not s.brief:
             rules.append(
                 'data-source-units 用 unit- 后的数字简写，如原句 [unit-000012 | 45–48s] '
                 '写 data-source-units="12"，绝不能用时间 45 或 48。'
@@ -432,7 +444,7 @@ class Writer:
         if s.brief:
             rules.append("本次为速览，用最少的段落讲清核心结论、条件、依据和例外，正文上限2400字。")
         media_tools = " 或 ".join(name for name in ("frames", "clip") if name in self.tools)
-        if s.native:
+        if s.native and not s.original:
             rules.append(
                 "当前为原生音画模式，来源表仅为可读片段目录，不是转写。"
                 "未取材时用 clip 按编号批量取原声音画。若附件已提供，直接根据实际读取的材料写作，"
@@ -449,7 +461,7 @@ class Writer:
             )
         if "frames" in self.tools and "clip" in self.tools:
             rules.append("画面文字和图表先看静帧，声音和连续动作才需要有原声的片段。")
-        if s.native or s.verify:
+        if (s.native or s.verify) and not s.original:
             rules.append(
                 f"{media_tools} 可在请求里加 at 指定单元范围内的绝对秒数来局部复查。"
                 "每轮使用过的附件不会自动重发。"
@@ -466,7 +478,7 @@ class Writer:
                     for w in s.windows
                 )
             )
-        if s.source.observations:
+        if s.source and s.source.observations:
             rules.append(
                 "已记录的音画旁证\n"
                 + json.dumps(
@@ -486,7 +498,7 @@ class Writer:
             )
             if any(w["mode"] == "clip" for w in self.pending):
                 rules.append("有原声的片段还可使用 audio 记录听到的内容。")
-        if self.pending or s.source.observations:
+        if self.pending or (s.source and s.source.observations):
             rules.append(
                 "引用音画时，给同一元素的 data-source-evidence 标 av 编号，\n"
                 "data-source-units 包含该编号对应的原 unit。不同位置的证据不能借用。"

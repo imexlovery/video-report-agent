@@ -1,0 +1,340 @@
+"""Read-only playback for a single MP4. The writer chooses every read, including speed."""
+
+import base64
+import json
+import math
+import re
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+# Keep decoder and stdio working sets bounded independently of the source's compression.
+MAX_FRAMES = 48
+MAX_BYTES = 15 * 1024 * 1024
+MAX_SECONDS = 6000
+DEMUX = ["-protocol_whitelist", "file,pipe", "-f", "mov"]
+Second = Annotated[float, Field(ge=0, le=MAX_SECONDS, allow_inf_nan=False)]
+
+
+@dataclass(frozen=True)
+class Movie:
+    path: Path
+    duration: float
+    width: int
+    height: int
+
+    @classmethod
+    def open(cls, path):
+        path = Path(path).resolve(strict=True)
+        if not path.is_file() or path.suffix.lower() != ".mp4":
+            raise ValueError("需要本地 MP4 文件")
+        args = [
+            "ffprobe",
+            "-v",
+            "error",
+            *DEMUX,
+            "-show_entries",
+            "stream=codec_type,width,height,start_time,duration",
+            "-of",
+            "json",
+            path,
+        ]
+        try:
+            data = subprocess.check_output(args, stderr=subprocess.DEVNULL, timeout=20)
+            tracks = json.loads(data)["streams"]
+            video, sound = [
+                next(t for t in tracks if t["codec_type"] == kind) for kind in ("video", "audio")
+            ]
+            lengths = [float(t["duration"]) for t in (sound, video)]
+            starts = [float(t["start_time"]) for t in (sound, video)]
+            w, h = video["width"], video["height"]
+            if (
+                not all(0.1 < n <= MAX_SECONDS for n in lengths)
+                or not all(abs(t) <= 0.25 for t in starts)
+                or abs(lengths[1] - lengths[0]) > 1
+                or not (0 < w <= 8192 and 0 < h <= 8192)
+            ):
+                raise ValueError
+        except (KeyError, StopIteration, ValueError, TypeError, subprocess.SubprocessError):
+            raise ValueError("需要起止对齐、含原声与画面的 MP4，最长 100 分钟") from None
+        return cls(path, lengths[0], w, h)
+
+
+class Watch(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    start: Second = 0
+    end: Second | None = None
+    audio: bool = True
+    speed: float = Field(default=1, ge=1, le=3)
+    every: float | None = Field(default=None, ge=0.1, le=MAX_SECONDS)
+    at: list[Second] = Field(default_factory=list, max_length=MAX_FRAMES)
+    width: int = Field(default=640, ge=240, le=1600)
+    replay: bool = False
+
+    def plan(self, duration):
+        end = duration if self.end is None else min(duration, self.end)
+        if not self.start < end or (self.audio and end - self.start < 0.1):
+            raise ValueError("起止秒数必须在原片内，原声至少 0.1 秒")
+        if self.every and (end - self.start) / self.every > MAX_FRAMES:
+            raise ValueError(f"单次最多 {MAX_FRAMES} 帧，请增大 every 或缩短时间")
+        times = set(self.at)
+        if self.every:
+            times.update(
+                self.start + i * self.every
+                for i in range(math.ceil((end - self.start) / self.every))
+            )
+        if len(times) > MAX_FRAMES or any(not self.start <= t < end for t in times):
+            raise ValueError("画面时刻须落在所选区间内，且总数不超过 48")
+        if not times and not self.audio:
+            raise ValueError("请选择原声或指定画面秒数")
+        return end, sorted(times)
+
+
+def merged(intervals):
+    result = []
+    for a, b in sorted(intervals):
+        if result and a <= result[-1][1]:
+            result[-1][1] = max(b, result[-1][1])
+        else:
+            result.append([a, b])
+    return result
+
+
+def frame(path, at, width):
+    """Use the PTS of the decoded frame, not the requested seek position."""
+    p = subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-hide_banner",
+            "-xerror",
+            *DEMUX,
+            "-ss",
+            str(at),
+            "-copyts",
+            "-threads",
+            "2",
+            "-i",
+            path,
+            "-map",
+            "0:v:0",
+            "-frames:v",
+            "1",
+            "-vf",
+            f"scale={width}:{width}:force_original_aspect_ratio=decrease,showinfo=checksum=0",
+            "-c:v",
+            "mjpeg",
+            "-q:v",
+            "3",
+            "-threads",
+            "1",
+            "-f",
+            "image2pipe",
+            "pipe:1",
+        ],
+        check=True,
+        timeout=30,
+        capture_output=True,
+    )
+    match = re.search(
+        rb"\[Parsed_showinfo_\d+ [^\]]+\]\s+n:\s*0 .*?pts_time:([\d.eE+-]+)", p.stderr
+    )
+    if not match or not p.stdout.startswith(b"\xff\xd8"):
+        raise ValueError("该时间点没有可解码画面，请选邻近的时刻")
+    pts = float(match[1])
+    if not math.isfinite(pts) or pts < 0 or abs(pts - at) > 1:
+        raise ValueError("画面时间无法对齐")
+    return pts, p.stdout
+
+
+def sound(path, start, length, speed):
+    # Input -t is on the source clock. Changing tempo must not read past the requested end.
+    p = subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+            "-xerror",
+            *DEMUX,
+            "-ss",
+            str(start),
+            "-t",
+            str(length),
+            "-i",
+            path,
+            "-map",
+            "0:a:0",
+            "-map_metadata",
+            "-1",
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-af",
+            f"atempo={math.sqrt(speed)},atempo={math.sqrt(speed)}" if speed > 1 else "anull",
+            "-b:a",
+            "40k",
+            "-f",
+            "mp3",
+            "-progress",
+            "pipe:2",
+            "pipe:1",
+        ],
+        check=True,
+        timeout=60,
+        capture_output=True,
+    )
+    times = re.findall(rb"(?m)^out_time_us=(\d+)", p.stderr)
+    if not times or not p.stdout or abs(int(times[-1]) / 1e6 - length / speed) > 0.2:
+        raise ValueError("未能读全指定音轨，请缩小范围重试")
+    return p.stdout
+
+
+def blob(kind, mime, data):
+    return dict(type=kind, mimeType=mime, data=base64.b64encode(data).decode("ascii"))
+
+
+def label(text):
+    return dict(type="text", text=text)
+
+
+class Player:
+    """One pipe, one capability. No caller-supplied paths or external network requests."""
+
+    def __init__(self, movie):
+        self.movie = movie
+        self.seen = set()
+        self.sent = 0
+        self.heard = []
+
+    def watch(self, args):
+        opt = Watch.model_validate(args)
+        end, times = opt.plan(self.movie.duration)
+        key = (
+            opt.start,
+            end,
+            opt.speed if opt.audio else 0,
+            tuple(times),
+            opt.width if times else 0,
+        )
+        if key in self.seen:
+            raise ValueError("这一读法已经返回。沿用已有内容，或精看未解决的细节")
+        if opt.audio and not opt.replay and any(a <= opt.start < end <= b for a, b in self.heard):
+            raise ValueError(
+                "此处原声已返回。核对画面请设 audio=false，有具体听辨疑点可选局部并设 replay=true"
+            )
+        path = self.movie.path
+        content, samples, audio = [], [], []
+        if opt.audio:
+            # Split only for timestamp orientation and per-recording limits.
+            a = opt.start
+            while a < end:
+                b = min(end, a + 240)
+                if end - b < 0.5:
+                    b = end
+                data = sound(path, a, b - a, opt.speed)
+                content += [
+                    label(f"原片 {a:g}–{b:g} 秒，{opt.speed:g} 倍播放。定位用原片秒数。"),
+                    blob("audio", "audio/mpeg", data),
+                ]
+                audio.append([a, b])
+                a = b
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            for t, data in pool.map(lambda at: frame(path, at, opt.width), times):
+                if t >= self.movie.duration or t >= end:
+                    raise ValueError("片尾已没有画面，请向前选取")
+                content.extend([label(f"画面 {t:.3f} 秒"), blob("image", "image/jpeg", data)])
+                samples.append(t)
+        size = sum(len(c.get("data", "")) for c in content)
+        if size > MAX_BYTES or self.sent + size > 64 * 1024 * 1024:
+            raise ValueError("材料过大，请缩小本次音画范围")
+        self.seen.add(key)
+        self.sent += size
+        self.heard = merged(self.heard + audio)
+        meta = dict(audio=audio, frames=samples, speed=opt.speed, width=opt.width)
+        if self.heard:
+            content.append(
+                label(
+                    f"已给过原声的区间（原片秒）{self.heard}。仅有具体疑点才回听，"
+                    "已有材料够用就成稿。"
+                )
+            )
+        return dict(content=[label(json.dumps(meta, separators=(",", ":"))), *content])
+
+
+def tool(movie):
+    return dict(
+        name="watch",
+        description=(
+            f"唯一 MP4 原片，{movie.duration:.3f} 秒，{movie.width}×{movie.height}，有原声。"
+            "任意选取 [start,end) 绝对秒数，不填就是整片。audio 默认 true 听原声，"
+            "speed 自选 1–3 倍，定位仍用原片时间。看画面请指定 every（每隔多少秒一张）"
+            "或 at（指定秒数数组），width 为清晰度，每次最多 48 帧。"
+            "仅看画面请传 audio=false。可在一次调用中同时听原声和看画面。"
+            "有具体听辨疑点才设 replay=true 回听已读区间。"
+        ),
+        inputSchema=Watch.model_json_schema(),
+        annotations=dict(readOnlyHint=True, destructiveHint=False, openWorldHint=False),
+    )
+
+
+def serve(movie, incoming, outgoing, log=None):
+    player = Player(movie)
+    for line in incoming:
+        started = time.monotonic()
+        req = json.loads(line)
+        if "id" not in req:
+            continue
+        method, params = req.get("method"), req.get("params", {})
+        message = dict(jsonrpc="2.0", id=req["id"])
+        receipt = None
+        if method == "initialize":
+            message["result"] = dict(
+                protocolVersion=params["protocolVersion"],
+                capabilities={"tools": {}},
+                serverInfo=dict(name="vreport", version="1"),
+            )
+        elif method == "tools/list":
+            message["result"] = {"tools": [tool(movie)]}
+        elif method == "tools/call" and params.get("name") == "watch":
+            try:
+                message["result"] = player.watch(params.get("arguments", {}))
+                if log:
+                    parts = message["result"]["content"]
+                    meta = json.loads(parts[0]["text"])
+                    meta["read_id"] = len(player.seen)
+                    parts[0] = label(json.dumps(meta, separators=(",", ":")))
+                    receipt = dict(
+                        meta=meta,
+                        kinds=[c["type"] for c in parts if c.get("data")],
+                        arguments=params.get("arguments", {}),
+                    )
+            except (OSError, subprocess.SubprocessError, ValidationError):
+                message["result"] = dict(
+                    isError=True, content=[label("参数或解码失败，未返回音画")]
+                )
+            except ValueError as exc:
+                message["result"] = dict(isError=True, content=[label(str(exc)[:150])])
+        elif method == "ping":
+            message["result"] = {}
+        else:
+            message["error"] = dict(code=-32601, message="Method not found")
+        print(json.dumps(message, ensure_ascii=False), file=outgoing, flush=True)
+        if receipt:
+            # codex exec may abbreviate large binary payloads in its JSON event stream.
+            # Confirm what actually left this pipe, paired with the CLI completion event.
+            receipt["seconds"] = time.monotonic() - started
+            print(json.dumps(receipt), file=log, flush=True)
+
+
+if __name__ == "__main__":
+    with Path(sys.argv[2]).open("x") as log:
+        serve(Movie.open(sys.argv[1]), sys.stdin, sys.stdout, log)
