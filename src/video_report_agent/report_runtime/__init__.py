@@ -137,6 +137,8 @@ class Session:
                 record["verified_windows"] = sum(r["status"] == "ok" for r in reads)
                 self.original.reads.extend(reads)
             if result["status"] != "completed" or not result["text"].strip():
+                if self.provider == CODEX and record.get("failure"):
+                    raise ValueError(f"订阅请求未完成（{record['failure']}）")
                 raise ValueError("未正常成稿")
             (self.output / f"answer-{len(self.calls)}.txt").write_text(result["text"])
             record["status"] = "ok"

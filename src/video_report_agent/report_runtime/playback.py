@@ -21,6 +21,9 @@ MAX_SECONDS = 6000
 # 64 MiB of decoded mono audio at 24 kHz/16-bit, leaving headroom for codec padding.
 # This is a per-context transport allowance, not a cap on source duration or total reads.
 PLAYBACK_SECONDS = 1320
+# A single tool result can lose its last recordings before the context fills.
+# 960 s preserved the final spoken markers in the subscription transport checks.
+READ_SECONDS = 960
 DEMUX = ["-protocol_whitelist", "file,pipe", "-f", "mov"]
 Second = Annotated[float, Field(ge=0, le=MAX_SECONDS, allow_inf_nan=False)]
 Span = Annotated[list[Second], Field(min_length=2, max_length=2)]
@@ -203,7 +206,7 @@ def sound(path, start, length, speed):
             "-af",
             f"atempo={math.sqrt(speed)},atempo={math.sqrt(speed)}" if speed > 1 else "anull",
             "-b:a",
-            "40k",
+            "32k",
             "-f",
             "mp3",
             "-progress",
@@ -260,6 +263,11 @@ class Player:
         path = self.movie.path
         content, samples, audio = [], [], []
         consumed = sum(b - a for a, b in spans) / opt.speed
+        if consumed > READ_SECONDS:
+            raise ValueError(
+                f"单次原声最多播放 {READ_SECONDS} 秒，此次未取材。"
+                f"本轮还有 {int(self.remaining)} 秒，可在本轮分开请求。"
+            )
         if consumed > self.remaining:
             raise ValueError(
                 f"本轮只剩 {int(self.remaining)} 秒播放容量。请选择能装下的区间，"
@@ -315,7 +323,8 @@ def tool(movie):
             "另给 excerpt 可从每个选取时刻起听指定秒数。需要不同长度的多段原声时"
             "一次传 ranges=[[起,止],[起,止]]。两者都省略则听连续原声。"
             "有具体听辨疑点才设 replay=true 回听已读区间。"
-            f"本轮累计播放容量 {PLAYBACK_SECONDS} 秒，按实际选取的原声总秒数除以倍速计算。"
+            f"每次播放至多 {READ_SECONDS} 秒，本轮可多次请求，累计最多 {PLAYBACK_SECONDS} 秒，"
+            "按所选原声秒数除以倍速计算。"
         ),
         inputSchema=Watch.model_json_schema(),
         annotations=dict(readOnlyHint=True, destructiveHint=False, openWorldHint=False),

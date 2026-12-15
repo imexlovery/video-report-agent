@@ -703,3 +703,16 @@ def test_variable_duration_batch_uses_only_requested_audio(movie, monkeypatch):
             player.watch(dict(ranges=bad))
     with pytest.raises(ValueError):
         player.watch(dict(ranges=[[0, 1]], excerpt=1, every=1))
+
+
+def test_per_result_transport_bound_preserves_capacity_for_split_reads(movie, monkeypatch):
+    from video_report_agent.report_runtime import playback
+
+    monkeypatch.setattr(playback, "sound", lambda *a: b"sound")
+    player = Player(Movie(movie.path, 2400, movie.width, movie.height))
+    with pytest.raises(ValueError, match="单次原声"):
+        player.watch(dict(speed=2))
+    assert player.heard == [] and player.remaining == playback.PLAYBACK_SECONDS
+    player.watch(dict(end=1200, speed=2))
+    player.watch(dict(start=1200, speed=2))
+    assert player.heard == [[0, 2400]] and player.remaining == playback.PLAYBACK_SECONDS - 1200

@@ -142,3 +142,41 @@ def test_invalid_tools_and_incomplete_media(tmp_path):
         [dict(video, result=tool_result({"isError": True, "content": []}))],
     ]:
         assert cli.parse(result(meta, *calls), "model", [path])["status"] == "failed"
+
+
+def test_reconnect_requires_new_answer_and_an_unambiguous_terminal_event():
+    reconnect = event("error", message="Reconnecting... 2/5")
+    success = cli.parse(reconnect + "\n" + result(), "model", [])
+    assert success["status"] == "completed" and success["reconnects"] == 1
+    final = result().splitlines()
+    for sequence in [
+        [final[0], reconnect, final[1]],
+        [event("error", message="terminal"), *final],
+        [event("turn.failed"), reconnect, *final],
+        [*final, reconnect],
+        [*final, "{"],
+    ]:
+        assert cli.parse(sequence, "model", [])["status"] == "failed"
+
+
+def test_interrupted_original_does_not_publish_or_discard_completed_reads(tmp_path):
+    from video_report_agent.report_runtime.original import Original
+    from video_report_agent.report_runtime.playback import Movie
+
+    original = Original(Movie(tmp_path / "movie.mp4", 2, 320, 240), False)
+    info = dict(audio=[[0, 2]], frames=[1], speed=1, width=640, read_id=1)
+    sent = {1: dict(arguments=dict(at=[1]), meta=info, kinds=["audio", "image"], seconds=1.1)}
+    item = dict(
+        type="mcp_tool_call",
+        server="movie",
+        tool="watch",
+        arguments=dict(at=[1]),
+        result=tool_result(info),
+        status="completed",
+    )
+    partial = [event("item.completed", item=item), '{"type":']
+    out = cli.parse(
+        partial, "model", [], original=original, receipts=sent, interrupted="cli_timeout"
+    )
+    assert out["status"] == "failed" and out["failure"] == "cli_timeout" and out["usage"] is None
+    assert out["video_reads"][0]["frames"] == [1]

@@ -7,7 +7,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field
 
 from ..next_report.evidence import Evidence
-from .playback import PLAYBACK_SECONDS, Movie, Watch, frame, merged
+from .playback import PLAYBACK_SECONDS, READ_SECONDS, Movie, Watch, frame, merged
 
 
 def _time(t, duration):
@@ -231,19 +231,19 @@ class Original:
                     "如 [[25,70],[250,280]]，避免逐处往返。原声可自选倍速。"
                     "术语密集、多人插话时重在听准，快听存疑处可还原速。"
                 )
-                if self.movie.duration > PLAYBACK_SECONDS:
+                if self.movie.duration > READ_SECONDS:
                     text += (
-                        f"本轮音频容量为播放 {PLAYBACK_SECONDS} 秒，消耗为原片秒数除以倍速。"
-                        "按话题或时间分批，自定区间，先判断哪些部分需要完整听。"
+                        f"单次音频可播放 {READ_SECONDS} 秒，本轮多次累计 {PLAYBACK_SECONDS} 秒，"
+                        "消耗为原片秒数除以倍速。可在本轮分批，按内容选择最合适的范围。"
                     )
                     if can_continue:
                         text += "需要接着读可用 bookmark，只记下决定结论的事实与转折，别从头重放。"
                     if self.movie.duration > 3 * PLAYBACK_SECONDS:
                         text += (
-                            "长片优先考虑一次分布听看，再按需精听。用 every 或 at 横跨首尾选点，"
-                            "用 excerpt 选每段秒数，自定密度，留出精听转折和片尾的余量。"
-                            "把待核区间集中给 ranges。未取材处未知，引用限实际返回的区间。"
-                            "需要连续听清则照常分批，不把局部观察推断成全片。"
+                            "长对谈的分歧与回答可能隔很远。尽量连续听，按需用笔记续读。"
+                            "也可用 every 或 at 横跨首尾选点，指定 excerpt 分布试听，"
+                            "把待核区间集中给 ranges。注意别漏过转折，不推断未读的经过。"
+                            "笔记用原片时间加人物、观点、独有例证和回应，别写成文章。"
                         )
         text += (
             "读者要理解事情的来龙去脉，不需要逐分钟复盘。开头用一两句说清切口和主要答案。"

@@ -4,6 +4,7 @@ import base64
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -97,22 +98,37 @@ class _Playback:
         self.complete = cursor is None and self.images and self.sound
 
 
-def parse(lines, model, media, *, original=None, receipts=None):
+def parse(lines, model, media, *, original=None, receipts=None, interrupted=None):
     usage = None
     text = ""
     playback = {}
     opened = set()
-    valid = True
+    problem = interrupted
+    reconnects = 0
     reads = 0
     history = []
     for line in lines.splitlines() if isinstance(lines, str) else lines:
-        ev = json.loads(line)
+        try:
+            ev = json.loads(line)
+        except (ValueError, UnicodeError):
+            problem = problem or "malformed_event"
+            continue
+        if usage is not None:
+            problem = problem or "event_after_completion"
         if ev["type"] == "turn.completed":
             if usage is not None:
                 raise ValueError("Codex 返回多个轮次")
             usage = ev["usage"]
+        if ev["type"] == "error" and re.fullmatch(
+            r"Reconnecting(?:\.{3}|…) [1-9]\d*/[1-9]\d*", str(ev.get("message", ""))
+        ):
+            # Retry notices use the same event type as terminal errors. Require
+            # a fresh assistant answer and a completed turn after the notice.
+            text = ""
+            reconnects += 1
+            continue
         if ev["type"] in ("turn.failed", "error"):
-            valid = False
+            problem = problem or "transport_error"
         if ev["type"] != "item.completed":
             continue
         item = ev["item"]
@@ -123,7 +139,7 @@ def parse(lines, model, media, *, original=None, receipts=None):
 
             reads += 1
             if item.get("server") != "movie" or item.get("tool") != "watch":
-                valid = False
+                problem = problem or "unexpected_tool"
                 continue
             try:
                 meta, parts = _parts(item)
@@ -169,9 +185,9 @@ def parse(lines, model, media, *, original=None, receipts=None):
                 OSError,
                 OverflowError,
             ):
-                valid = False
-        elif item["type"] not in ("reasoning", "error"):
-            valid = False
+                problem = problem or "invalid_clip"
+        elif item["type"] != "reasoning":
+            problem = problem or "unexpected_item"
     if (
         not usage
         or not text
@@ -179,11 +195,13 @@ def parse(lines, model, media, *, original=None, receipts=None):
         or len(opened) != len(media)
         or not all(window.complete for window in playback.values())
     ):
-        valid = False
+        problem = problem or "incomplete_response"
     return dict(
         model=model,
         text=text,
-        status="completed" if valid else "failed",
+        status="failed" if problem else "completed",
+        failure=problem,
+        reconnects=reconnects,
         usage=usage,
         subscription=True,
         media_reads=reads,
@@ -338,6 +356,7 @@ def codex(model, effort, prompt, media, limit):
         # Whole-file reads may contain large inline media. Decode one event at a time
         # and discard the temporary stream before returning to the writer.
         with TemporaryFile(dir=work) as events:
+            interrupted = None
             try:
                 result = subprocess.run(
                     [*cmd, "-"],
@@ -349,15 +368,30 @@ def codex(model, effort, prompt, media, limit):
                     input=rules + "\n" + prompt,
                     timeout=900,
                 )
-            except (OSError, subprocess.TimeoutExpired):
+                if result.returncode:
+                    interrupted = "cli_exit"
+            except subprocess.TimeoutExpired:
+                interrupted = "cli_timeout"
+            except OSError:
                 raise ValueError("Codex CLI 未能完成请求") from None
-            if result.returncode:
+            if interrupted and not original:
                 raise ValueError("Codex 执行失败，请检查订阅、模型和额度")
             if original:
                 events.seek(0)
-                entries = log.read_text().splitlines() if log.exists() else []
-                receipts = {r["meta"]["read_id"]: r for r in map(json.loads, entries)}
-                return parse(events, model, paths, original=original, receipts=receipts)
+                entries = log.read_bytes().splitlines(keepends=True) if log.exists() else []
+                receipts = {}
+                for line in entries:
+                    if line.endswith(b"\n"):
+                        entry = json.loads(line)
+                        receipts[entry["meta"]["read_id"]] = entry
+                return parse(
+                    events,
+                    model,
+                    paths,
+                    original=original,
+                    receipts=receipts,
+                    interrupted=interrupted,
+                )
             return parse(result.stdout, model, paths)
 
 
