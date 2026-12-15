@@ -204,6 +204,28 @@ def test_no_implicit_submission_or_call_beyond_budget(tmp_path, movie):
     assert receipt["status"] == "failed" and len(receipt["calls"]) == 2
 
 
+def test_two_turn_choice_is_explicit(tmp_path):
+    s, calls = session(tmp_path, [act("review", DRAFT), act("submit")], budget=2)
+    s.run(TEXT)
+    assert "本轮就要提交含图稿" in calls[0][0] and "校样" not in calls[0][0]
+    assert "稿中尚无独立图" not in calls[1][0]
+
+
+@pytest.mark.parametrize("observed", [True, False])
+def test_only_offer_native_figures_with_local_evidence(tmp_path, movie, observed):
+    readings = [dict(id="av-1", channel="screen", text="现场画面")] if observed else []
+    s, calls = session(
+        tmp_path,
+        [act("clip", units=[U]), act("review", DRAFT, observations=readings), act("submit")],
+        native=True,
+    )
+    s.run(None, video=movie)
+    assert "原生图示需" in calls[1][0]
+    assert ("稿中尚无独立图" in calls[2][0]) is observed
+    assert ("图示选题" in calls[2][0]) is observed
+    assert len(s.calls) == 3
+
+
 def test_native_batch_and_focus_stay_in_sample(tmp_path, movie):
     s, calls = session(
         tmp_path,

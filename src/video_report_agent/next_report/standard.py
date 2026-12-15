@@ -85,7 +85,11 @@ def review_notes(article):
         else:
             pending.append(unit)
     finish()
-    lines = []
+    lines = [
+        "从原文反查草稿，优先补足缺失的独立问题、解释和改变结论的条件。"
+        "已引用处也要核对有无遗漏比较的另一面。可用 revise 一次改多处，"
+        "保留原有信息。无需修改时可提交当前稿。"
+    ]
     if gaps:
         lines.append(
             "以下连续片段没有直接引用，按跨度列出。回查是否漏掉独立观点、条件或反例；"
@@ -96,6 +100,21 @@ def review_notes(article):
                 f"{first['id']}–{last['id']}（约{length // 1000}秒）"
                 f"{first['text'][:50]} … {middle['text'][:50]} … {last['text'][:50]}"
             )
+    # The ending can resolve an earlier question even if it already has citations.
+    units = list(article.source.units.values())
+    if len(units) > 24:
+        lines.append("回看收尾，区分新判断、回应和寒暄。编号只用于定位。")
+        lines.extend(f"{u['id']} {u['text'][:64]}" for u in units[-16:])
+    crowded = []
+    for item in article.body.iter():
+        if item.tag not in ("dd", "td", "li") and item.get("class") not in ("callout", "keyline"):
+            continue
+        text = "".join(item.itertext()).strip()
+        if len(text) > 90:
+            crowded.append((len(text), text[:22]))
+    if crowded:
+        lines.append("以下组件单项可能过密。将展开说明移至相邻通栏正文，不删信息。")
+        lines.extend(f"{n} 字 · {title}…" for n, title in sorted(crowded, reverse=True)[:6])
     if not any(
         n.tag in ("table", "dl", "ol", "ul") or n.get("class") in ("callout", "keyline")
         for n in article.body.iter()

@@ -11,9 +11,9 @@ from .evidence import Evidence
 URL = re.compile(r"""https?://[^\s<>"']+""")
 TAGS = set("""
     header section article div h1 h2 h3 h4 p strong em b i ol ul li dl dt dd span small
-    table caption colgroup col thead tbody tfoot tr th td code pre sub sup blockquote
+    table caption colgroup col thead tbody tfoot tr th td code pre sub sup var blockquote
 """.split())
-INLINE = {"strong", "em", "b", "i", "code", "span", "small", "sub", "sup"}
+INLINE = {"strong", "em", "b", "i", "code", "var", "span", "small", "sub", "sup"}
 BINDABLE = set("h3 article p li div tr pre blockquote dd dt table ol ul figure".split())
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
         "param", "source", "track", "wbr"}

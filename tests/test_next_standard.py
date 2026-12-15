@@ -44,6 +44,17 @@ def test_editor_is_preloaded_and_not_the_full_template(tmp_path):
     assert 'class="paper"' in page and "{{BODY}}" not in page and "{{TITLE}}" not in page
 
 
+def test_review_accepts_math_variables_without_live_attributes(tmp_path):
+    draft = HEAD + f'<p data-source-units="{U}">第 <var onclick="bad()">n</var> 次。</p>'
+    s, _ = session(tmp_path, [act("review", draft), act("submit")])
+    s.run(T)
+    assert s.stages[0]["status"] == "ok"
+    html = (s.output / "report.html").read_text()
+    assert "<var>n</var>" in html and 'onclick="bad()"' not in html
+    with pytest.raises(ValueError, match="嵌套"):
+        parse(HEAD + "<var><p>错误嵌套</p></var>")
+
+
 def test_brief_keeps_its_previous_reader(tmp_path):
     s, calls = session(tmp_path, [HEAD], brief=True)
     s.run(T)
@@ -57,6 +68,78 @@ def test_review_identifies_unreferenced_range_and_submit_is_optional(tmp_path):
     assert "unit-000002–unit-000003" in calls[1][0]
     assert "不同意见的依据" in calls[1][0]
     assert (s.output / "draft.txt").read_text() == HEAD
+
+
+def test_standard_reviews_the_end_and_local_density_without_shortening(tmp_path):
+    source = "".join(f"[unit-{i:06} | {i}.000–{i + 1}.000s] 观点{i}\n" for i in range(1, 41))
+    draft = (
+        HEAD
+        + "".join(f'<p data-source-units="unit-{i:06}">正文{i}。</p>' for i in range(2, 30))
+        + group("comparison", 1, "窄列说明" * 28, uid="unit-000040")
+    )
+    s, calls = session(tmp_path, [act("review", draft, visual="保留对照"), act("submit")])
+    s.run("# 样例\n\n" + source)
+    assert "资料齐全" in calls[0][0] and "材料充分时直接选择 submit" not in calls[0][0]
+    feedback = calls[1][0].split("处来源绑定。")[-1]
+    assert "第30处 unit-000040 观点40" in feedback and "unit-000039 观点39" in feedback
+    assert "窄列说明" in feedback and "不删信息" in feedback
+    assert "稿中尚无独立图" in feedback
+    assert (s.output / "draft.txt").read_text() == draft
+    assert "保留对照" not in (s.output / "report.html").read_text()
+
+
+@pytest.mark.parametrize("settings", [{"budget": 2}, {"diagrams": False}])
+def test_no_drawing_suggestion_when_unavailable(tmp_path, settings):
+    s, calls = session(tmp_path, [act("review", HEAD), act("submit")], **settings)
+    s.run(T)
+    assert "稿中尚无独立图" not in calls[1][0]
+    assert 'class="diagram"' not in calls[1][0]
+
+
+@pytest.mark.parametrize("submit", [True, False])
+def test_revise_disjoint_lines_together(tmp_path, submit):
+    a = f'<p data-source-units="{U}">补充条件</p>'
+    b = f'<p data-source-units="{V}">原来的例子</p>'
+    draft = HEAD + "\n<h2>主题</h2>\n" + b + "\n<p>旧结论</p>"
+    patch = f"@@ 2-2\r\n<h2>新主题</h2>\r\n{a}\r\n@@ 4-4\r\n<p>新结论</p>"
+    answers = [act("review", draft), act("revise", patch, submit=submit)]
+    if not submit:
+        answers.append(act("submit"))
+    s, calls = session(tmp_path, answers, budget=len(answers))
+    s.run(T)
+    assert '{"action":"revise"' not in calls[0][0] and '{"action":"revise"' in calls[1][0]
+    assert (s.output / "draft-1.txt").read_text() == draft
+    assert (s.output / "draft.txt").read_text() == "\n".join(
+        [HEAD, "<h2>新主题</h2>", a, b, "<p>新结论</p>"]
+    )
+    assert s.stages[1]["submit"] is submit
+
+
+@pytest.mark.parametrize(
+    "last",
+    [
+        "@@ 1-1\n<p>重叠</p>",
+        "@@ 3-3\n<p>越界</p>",
+        "@@ 2 - 2\n<p>无效标记</p>",
+        "@@ 2-2\n<script>禁止</script>",
+        '@@ 2-2\n<p data-source-units="unit-999999">未知来源</p>',
+        "@@ 2-2",
+    ],
+)
+def test_invalid_revise_preserves_previous_snapshot(tmp_path, last):
+    draft = HEAD + "\n<p>旧结论</p>"
+    s, _ = session(
+        tmp_path,
+        [
+            act("save", draft),
+            act("revise", "@@ 1-1\n" + HEAD.replace("导语", "新导语") + "\n" + last),
+            act("submit"),
+        ],
+    )
+    s.run(T)
+    assert s.stages[1]["status"] == "rejected"
+    assert not (s.output / "draft-2.txt").exists()
+    assert (s.output / "draft.txt").read_text() == draft
 
 
 def test_rejected_first_draft_can_be_corrected_by_line(tmp_path):
