@@ -92,6 +92,11 @@ def chat(key, url, *, deepseek=False, token_field="max_tokens"):
             usage=usage(data.get("usage")),
             text=text if valid else "",
             status="completed" if valid else "failed",
+            **(
+                {"failure": "output_content_rejected"}
+                if choice.get("finish_reason") == "content_filter" or msg.get("refusal")
+                else {}
+            ),
         )
 
     return request

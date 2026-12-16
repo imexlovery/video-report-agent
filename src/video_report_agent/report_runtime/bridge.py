@@ -17,6 +17,14 @@ class NativeFailure(RuntimeError):
     pass
 
 
+def original_access(provider):
+    from .config import CODEX, RESPONSES
+
+    if provider not in (CODEX, RESPONSES):
+        raise ValueError("该接口不支持原片理解")
+    return "upload" if provider == RESPONSES else "playback"
+
+
 def require_original(chosen, options):
     from .config import ASTRA, CODEX, RESPONSES
 
@@ -24,12 +32,19 @@ def require_original(chosen, options):
         chosen["model"] != ASTRA
         or chosen["provider"] not in (CODEX, RESPONSES)
         or options.get("strategy") != "agent"
-        or options.get("public") is not False
+        or (
+            options.get("public") is not False
+            and (
+                options.get("public") is not True
+                or options.get("original_consent") != original_access(chosen["provider"])
+            )
+        )
+        or options.get("fallback")
         or options.get("terms")
         or options.get("verify")
         or options.get("indexed")
     ):
-        raise ValueError("原片理解需要本地 Astra agent，不能同时使用转写插件")
+        raise ValueError("原片理解需要已授权的原生视频模型，不能同时使用转写或备用模型")
 
 
 def validate_route(metadata):
@@ -103,6 +118,14 @@ def generate_report(run: Path, metadata: dict, video=None):
         )
         if options["verify"] and options.get("native_media", True) != session.supports_native:
             raise ValueError("音画授权范围已变化")
+        session.hosted = options["public"]
+        alternate = options.get("fallback")
+        if alternate:
+            from .config import selection
+
+            if not session.hosted or alternate.get("provider") != chosen["provider"]:
+                raise ValueError("备用模型必须与主模型共用渠道")
+            session.fallback = selection(**alternate, defaults=False)
         article = session.run(
             text,
             video=video,
@@ -110,7 +133,7 @@ def generate_report(run: Path, metadata: dict, video=None):
             repair=True,
             check_layout=options.get("check_layout") is True,
             original=original,
-            stills=original and metadata["report_mode"] == "standard",
+            stills=original and not options["public"] and metadata["report_mode"] == "standard",
             attribution=" ".join(metadata.get("attribution", "").split()) if original else "",
         )
     except InvalidMovie as exc:
@@ -124,7 +147,7 @@ def generate_report(run: Path, metadata: dict, video=None):
         if article.standard:
             from ..next_report.standard import render_standard
 
-            html = render_standard(article, public=True)
+            html = render_standard(article, public=True, origin="音画直读" if original else "精读")
         else:
             html = html.partition("<script>")[0] + "</body></html>"
         if 'id="sources"' in html or "<script" in html:

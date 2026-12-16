@@ -145,6 +145,13 @@ def gemini(key):
             usage=usage(data.get("usageMetadata")),
             text="".join(p["text"] for p in answer if not p.get("thought")) if valid else "",
             status="completed" if valid else "failed",
+            **(
+                {"failure": "input_content_rejected"}
+                if (data.get("promptFeedback") or {}).get("blockReason")
+                else {"failure": "output_content_rejected"}
+                if row.get("finishReason") == "SAFETY"
+                else {}
+            ),
         )
 
     call.windows = video_parts

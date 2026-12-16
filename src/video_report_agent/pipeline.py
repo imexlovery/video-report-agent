@@ -71,6 +71,7 @@ def create_run(
     style_edit: bool = True,
     next_style_edit: bool = False,
     original_video: bool = False,
+    original_consent=None,
     search_provider=None,
     search_model=None,
     visual_enhancement: bool = False,
@@ -82,6 +83,7 @@ def create_run(
     subtitle_file=None,
     model_selection=None,
     model_recovery=None,
+    next_fallback=None,
     asr_backend=None,
     asr_model=None,
     ocr_backend=None,
@@ -98,11 +100,11 @@ def create_run(
     hosted=False,
 ) -> Path:
     if original_video and (
-        runtime_name != "next" or hosted or transcript_only or transcript_mode != "auto"
+        runtime_name != "next" or (hosted and not original_consent) or transcript_only or transcript_mode != "auto"
         or transcript_sources is not None or subtitle_file or subtitle_content is not None
         or ocr_mode != "off" or visual_enhancement or term_correction or source_login
     ):
-        raise ValueError("原片理解仅用于本地 Next，不能同时使用转写或辅助取证")
+        raise ValueError("原片理解需要 Next 和原片授权，不能同时使用转写或辅助取证")
     if report_mode not in ("standard", "brief"):
         raise ValueError("report_mode must be standard or brief")
     if transcript_mode not in {"auto", "asr-only", "fused"}:
@@ -176,9 +178,15 @@ def create_run(
             public=hosted,
             provider=model_selection["provider"],
         )
+        if next_fallback:
+            if not hosted or next_fallback.get("provider") != model_selection["provider"]:
+                raise ValueError("备用模型必须与主模型共用渠道")
+            native["next_runtime"]["fallback"]=selection(**next_fallback, defaults=False)
         if original_video:
             from .report_runtime.bridge import require_original
 
+            if hosted:
+                native["next_runtime"]["original_consent"] = original_consent
             require_original(model_selection, native["next_runtime"])
             native["next_runtime"]["original"] = True
         if visual_enhancement:

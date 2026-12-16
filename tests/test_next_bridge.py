@@ -163,3 +163,118 @@ def test_url_copy_edit_persists_both_versions(tmp_path, monkeypatch):
     assert "正文" in docs["next/draft.txt"]
     assert "修订稿" in docs["next/final.txt"] and "修订稿" in store.html(run.name)
     assert usage.execution_statistics(run, status)["llm_calls"] == 2
+
+
+@pytest.mark.parametrize("status,switch", [(503, True), (429, True), (401, False), (400, False)])
+def test_hosted_backup_and_compact_trace(tmp_path, monkeypatch, status, switch):
+    import json
+
+    import httpx
+
+    seen = []
+
+    def transport(secret, url, **kw):
+        def request(model, effort, prompt, media, limit):
+            seen.append(model)
+            if model == "primary":
+                raise httpx.HTTPStatusError(
+                    "private fixture",
+                    request=httpx.Request("POST", url),
+                    response=httpx.Response(status),
+                )
+            return dict(
+                text='<h1>合成标题</h1><p data-source-units="unit-000001">正文</p>',
+                model=model,
+                status="completed",
+                usage=dict(input_tokens=100, output_tokens=8, cached_input_tokens=20),
+            )
+
+        return request
+
+    monkeypatch.setattr(providers.chat, "chat", transport)
+    monkeypatch.setenv("VREPORT_CHAT_BASE_URL", "https://example.invalid/v1")
+    monkeypatch.setenv("VREPORT_CHAT_API_KEY", "fixture-key")
+    spec = config.selection("primary", "default", provider=config.CHAT)
+    run = pipeline.create_run(
+        tmp_path,
+        URL,
+        runtime_name="next",
+        hosted=True,
+        transcript_mode="auto",
+        prepared_source=source(),
+        model_selection=spec,
+        next_fallback=dict(spec, model="backup"),
+    )
+    result = pipeline.generate(run, render_image=False)
+    assert seen == (["primary", "backup"] if switch else ["primary"])
+    assert result["state"] == ("RENDERED" if switch else "FAILED")
+    assert not list((run / "next").glob("request-*.txt")) and not list(
+        (run / "next").glob("answer-*.txt")
+    )
+    log = (run / "model-attempts.jsonl").read_text()
+    assert "private fixture" not in log and "fixture-key" not in log and "合成标题" not in log
+    events = [json.loads(x) for x in log.splitlines()]
+    assert events[1]["http_status"] == status and events[-1]["kind"] == "task_result"
+    if switch:
+        assert (
+            events[2]["recovery_action"] == "switch_model" and events[-1]["final_model"] == "backup"
+        )
+        assert usage.execution_statistics(run, result)["llm_calls"] == 2
+
+
+def test_nonzero_codex_and_stream_failure(monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+
+    import httpx
+
+    from video_report_agent.report_runtime import api, attempts, codex
+
+    monkeypatch.setattr(codex, "login", lambda: "fake")
+
+    def failed(*args, **kwargs):
+        return SimpleNamespace(
+            returncode=1, stdout='{"type":"turn.failed","error":{"message":"quota"}}'
+        )
+
+    monkeypatch.setattr(codex.subprocess, "run", failed)
+    result = codex.codex("test", "low", "fixture", [], 200)
+    assert result["failure"] == "auth" and result["status"] == "failed"
+
+    def timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired("fake", 1)
+
+    monkeypatch.setattr(codex.subprocess, "run", timeout)
+    with pytest.raises(attempts.InterruptedCall):
+        codex.codex("test", "low", "fixture", [], 200)
+    from contextlib import nullcontext
+
+    monkeypatch.setattr(
+        httpx,
+        "stream",
+        lambda *a, **k: nullcontext(
+            httpx.Response(
+                200, request=httpx.Request("POST", "https://example.invalid"), content=b""
+            )
+        ),
+    )
+    with pytest.raises(attempts.InterruptedCall):
+        api.responses("fixture")("test", "default", "fixture", [], 200)
+
+
+def test_streaming_quota_is_not_a_transient_error(monkeypatch):
+    from contextlib import nullcontext
+
+    import httpx
+
+    from video_report_agent.report_runtime import api, attempts
+
+    response = httpx.Response(
+        429,
+        request=httpx.Request("POST", "https://example.invalid"),
+        stream=httpx.ByteStream(b'{"error":{"code":"insufficient_quota"}}'),
+    )
+    monkeypatch.setattr(httpx, "stream", lambda *a, **kw: nullcontext(response))
+    with pytest.raises(httpx.HTTPStatusError) as exc:
+        api.responses("fixture")("test", "default", "fixture", [], 200)
+    assert attempts.failure(exc.value, None)["failure_category"] == "auth_or_quota_failure"

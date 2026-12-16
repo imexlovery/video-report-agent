@@ -11,7 +11,8 @@ from typing import Protocol
 from ..next_report.evidence import UNIT, Evidence
 from ..next_report.render import Article, render
 from ..trace import RunTrace
-from .accounting import record_result
+from . import attempts
+from .accounting import counts, record_result
 from .config import ASTRA as ASTRA
 from .config import CODEX, RESPONSES, image_capable, media_capable, native_capable
 from .normalize import normalize
@@ -64,6 +65,8 @@ class Session:
     indexed: str = field(default="", kw_only=True, repr=False)
     brief: bool = False
     trace_root: Path | None = None
+    hosted: bool = field(default=False, kw_only=True)
+    fallback: dict | None = field(default=None, kw_only=True)
 
     style_edit: bool = field(default=False, kw_only=True)
     diagrams: bool = field(default=True, kw_only=True)
@@ -110,6 +113,28 @@ class Session:
         )
 
     def ask(self, name, prompt, media=None, limit=6000):
+        try:
+            return self._attempt(name, prompt, media, limit)
+        except Exception:
+            if (
+                not self.hosted
+                or name in ("style", "diagram", "check")
+                or not self.calls
+                or self.calls[-1]["name"] != name
+            ):
+                raise
+            category = self.calls[-1].get("failure_category")
+            if not attempts.can_switch(self, category):
+                raise
+        # The server froze an alternate on the same transport and account.
+        from .providers import bind
+
+        choice, self.fallback = self.fallback, None
+        self.backend = bind(choice)
+        self.model, self.effort = choice["model"], choice["thinking"]
+        return self._attempt(name + "-backup", prompt, media, limit, category)
+
+    def _attempt(self, name, prompt, media, limit, switch_reason=None):
         if (
             media
             and not self.supports_native
@@ -121,6 +146,7 @@ class Session:
         start = time.monotonic()
         record = dict(
             name=name,
+            model=self.model,
             started_at=time.time(),
             status="running",
             provider=self.provider,
@@ -132,9 +158,26 @@ class Session:
             self.calls.append(record)
             number = len(self.calls)
             self.progress()
-        (self.output / f"request-{number}.txt").write_text(prompt)
+        if not self.hosted:
+            (self.output / f"request-{number}.txt").write_text(prompt)
+        attempts.emit(
+            self,
+            "request_started",
+            attempt=number,
+            provider=self.provider,
+            model=self.model,
+            thinking=self.effort,
+            operation=name,
+            agent_role="auxiliary" if name in ("style", "diagram", "check") else "main",
+            requested_at=record["started_at"],
+            recovery_action="switch_model" if switch_reason else None,
+            switch_reason=switch_reason,
+        )
+        result = None
         try:
-            with RunTrace(self.trace_root or self.output).span("model", operation=name):
+            with RunTrace(self.trace_root or self.output).span(
+                "model", operation=name, redact_error=True
+            ):
                 result = self.backend(self.model, self.effort, prompt, media or [], limit)
             with self._io:
                 record_result(record, self.provider, result)
@@ -150,10 +193,14 @@ class Session:
                 if self.provider == CODEX and record.get("failure"):
                     raise ValueError(f"订阅请求未完成（{record['failure']}）")
                 raise ValueError("未正常成稿")
-            (self.output / f"answer-{number}.txt").write_text(result["text"])
+            if not self.hosted:
+                (self.output / f"answer-{number}.txt").write_text(result["text"])
             with self._io:
                 record["status"] = "ok"
             return result["text"]
+        except Exception as exc:
+            record.update(attempts.failure(exc, result))
+            raise
         finally:
             with self._io:
                 if record["status"] == "running":
@@ -161,6 +208,18 @@ class Session:
                 record["seconds"] = time.monotonic() - start
                 record["finished_at"] = time.time()
                 self.progress()
+                attempts.emit(
+                    self,
+                    "request_finished",
+                    attempt=number,
+                    model=record.get("model") or self.model,
+                    provider=self.provider,
+                    stop_reason="stop" if record["status"] == "ok" else "error",
+                    failure_category=record.get("failure_category"),
+                    http_status=record.get("http_status"),
+                    seconds=record["seconds"],
+                    usage=counts(record.get("usage")),
+                )
 
     def stage(self, name, func, *, details=None):
         start = time.monotonic()
@@ -423,6 +482,20 @@ class Session:
                 style_edit=self.style_edit,
             )
             self.snapshot(data)
+            last = next(
+                (c for c in reversed(self.calls) if c["name"] not in ("style", "diagram", "check")),
+                {},
+            )
+            attempts.emit(
+                self,
+                "task_result",
+                success=state == "ok",
+                final_provider=self.provider,
+                final_model=last.get("model") or self.model,
+                failure_category=None
+                if state == "ok"
+                else last.get("failure_category") or "agent_error",
+            )
 
 
 def build_session(

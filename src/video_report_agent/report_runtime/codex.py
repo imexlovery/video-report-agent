@@ -128,7 +128,16 @@ def parse(lines, model, media, *, original=None, receipts=None, interrupted=None
             reconnects += 1
             continue
         if ev["type"] in ("turn.failed", "error"):
-            problem = problem or "transport_error"
+            detail = str(ev.get("error") or ev.get("message") or "").lower()
+            if any(
+                term in detail
+                for term in ("unauthorized", "authentication", "quota", "usage limit", "401", "403")
+            ):
+                problem = problem or "auth"
+            elif "content_filter" in detail:
+                problem = problem or "output_content_rejected"
+            else:
+                problem = problem or "transport_error"
         if ev["type"] != "item.completed":
             continue
         item = ev["item"]
@@ -379,7 +388,14 @@ def codex(model, effort, prompt, media, limit):
             except OSError:
                 raise ValueError("Codex CLI 未能完成请求") from None
             if interrupted and not original:
-                raise ValueError("Codex 执行失败，请检查订阅、模型和额度")
+                if interrupted == "cli_timeout":
+                    from .attempts import InterruptedCall
+
+                    raise InterruptedCall("Codex 请求超时，费用未知")
+                parsed = parse(result.stdout or "", model, paths)
+                parsed["status"] = "failed"
+                parsed["failure"] = parsed.get("failure") or interrupted
+                return parsed
             if original:
                 events.seek(0)
                 entries = log.read_bytes().splitlines(keepends=True) if log.exists() else []

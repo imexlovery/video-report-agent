@@ -1037,7 +1037,8 @@ def test_original_brief_uses_audio_and_picture_without_stills(tmp_path, movie):
 
 
 @pytest.mark.parametrize("mode", ["standard", "brief"])
-def test_original_url_does_not_transcribe(tmp_path, movie, mode, monkeypatch):
+@pytest.mark.parametrize("hosted",[True,False])
+def test_original_url_does_not_transcribe(tmp_path, movie, mode, monkeypatch, hosted):
     from types import SimpleNamespace
 
     from video_report_agent import pipeline
@@ -1060,6 +1061,8 @@ def test_original_url_does_not_transcribe(tmp_path, movie, mode, monkeypatch):
         "BV1qxn16yEvP",
         runtime_name="next",
         original_video=True,
+        hosted=hosted,
+        original_consent="playback" if hosted else None,
         report_mode=mode,
         transcript_mode="auto",
         model_selection=dict(provider=config.CODEX, model=config.ASTRA, thinking="low"),

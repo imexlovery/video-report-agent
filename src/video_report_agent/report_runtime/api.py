@@ -7,6 +7,7 @@ from time import monotonic
 import httpx
 
 from ..report_eval.direct import auth_headers
+from .attempts import InterruptedCall
 from .config import ASTRA
 from .original import hosted_reads
 
@@ -121,10 +122,15 @@ def responses(key, *, shared=""):
             headers=headers,
             timeout=timeout,
         ) as result:
-            result.raise_for_status()
+            try:
+                result.raise_for_status()
+            except httpx.HTTPStatusError:
+                # Keep the structured quota code available after the stream closes.
+                result.read()
+                raise
             for line in result.iter_lines():
                 if monotonic() >= deadline:
-                    raise ValueError("响应流已超过总等待时间，费用未知")
+                    raise InterruptedCall("响应流已超过总等待时间，费用未知")
                 if not line.startswith("data: {"):
                     continue
                 event = json.loads(line[6:])
@@ -136,11 +142,20 @@ def responses(key, *, shared=""):
                     data = event["response"]
                     break
             else:
-                raise ValueError("响应流未结束，费用未知")
+                raise InterruptedCall("响应流未结束，费用未知")
         text = _answer(data.get("output") or [])
         response = dict(
             model=data["model"], usage=data.get("usage"), text=text, status=data["status"]
         )
+        if (data.get("incomplete_details") or {}).get("reason") == "content_filter" or any(
+            part.get("type") == "refusal"
+            for msg in data.get("output") or []
+            if msg.get("type") == "message"
+            for part in msg.get("content") or []
+        ):
+            response["failure"] = "output_content_rejected"
+        elif (data.get("error") or {}).get("code") in ("server_error", "rate_limit_exceeded"):
+            response["failure"] = "transport_error"
         if original:
             try:
                 response["video_reads"] = hosted_reads(

@@ -31,6 +31,10 @@ Next 的 `--list-models`、`--describe`、`--doctor` 和提交校验共用模型
 
 嵌入式调用方可以在 `report_runtime.scope.bind(values, reference)` 内解析配置、校验模型和创建任务。只传受信的接口环境参数和不含明文凭据的版本标识。不同上下文独立，退出后恢复原值。独立工作进程需显式传入 `scope.worker_env()`，恢复时核对同一版本，缺少对应配置时停止。不要把环境字典写入任务记录或日志。
 
+### URL 任务的调用摘要和恢复
+
+每次模型请求只在 `model-attempts.jsonl` 追加结构化摘要，包括阶段、模型、时间、用量和错误类别。调用回执用于费用核算。托管任务不写逐轮 request 和 answer 文本副本，独立评测仍保留。普通任务默认不切换。调用方可为托管文本任务显式冻结同渠道备用模型，遇到网络中断、服务忙等暂时性故障最多切换一次，计入现有请求上限；取消、剩余时间不足 120 秒、认证或内容拒绝不切换。不会更换账户、地址或计费渠道。
+
 ## 开源模型目录、自动识别与估价
 
 内置 [models.dev](https://github.com/anomalyco/models.dev) 的精简离线快照，随包附 MIT 许可。只保留可输出文本的模型元数据。目录用于识别输入能力、上下文、思考选项和美元单价，不能改写请求目标或替你切换供应商。模型目录有记录不表示账号有权限，也不意味着当前接口支持全部模态。生效能力取决于适配器和模型两者。
@@ -73,7 +77,7 @@ uv run python -m video_report_agent.report_runtime --provider gemini --model gem
 
 ## 让 Astra 自主读一个 MP4
 
-本地 URL 集成可显式调用 `create_run(..., runtime_name="next", original_video=True, transcript_mode="auto", model_selection=...)`。模型须为 Astra，渠道为 Codex 或 Responses，策略为 agent。任务保存 `next_runtime.original`，独立下载带声画的 MP4，跳过转写和 ASR，不使用字幕或音频缓存。精读允许作者选帧，速览不插帧。无法取得合格原片时返回错误，不自动改用转写。公开任务、辅助取证、原文查词、手动选源及导入字幕均不能与此模式混用。
+本地 URL 集成可显式调用 `create_run(..., runtime_name="next", original_video=True, transcript_mode="auto", model_selection=...)`。模型须为 Astra，渠道为 Codex 或 Responses，策略为 agent。任务保存 `next_runtime.original`，独立下载带声画的 MP4，跳过转写和 ASR，不使用字幕或音频缓存。精读允许作者选帧，速览不插帧。无法取得合格原片时返回错误，不自动改用转写。托管任务还须由调用方明确授权 original_consent，Codex 为 playback，Responses 为 upload，任务保存访问方式并在执行前校验。托管导出不嵌入选帧或本地复核工具。原片不能混用备用模型、辅助取证、原文查词、手动选源或导入字幕。
 
 在独立命令中使用 `--mp4`，或以 `build_session(..., native=True, strategy="agent")` 构建会话后调用 `session.run(None, video=Path("source.mp4"), original=True)`。只读本次文件，不读取旁边的文字稿、字幕、简介或其他视频。无需 Pi。支持精读与 `--brief` 速览。输入须为含原声、起止对齐的 MP4（最长 100 分钟）。插帧、原片核对页、版面复核与独立文风校订只用于精读。需安装 FFmpeg 和 FFprobe。传入 `--attribution` 的单行来源信息及 `--description-file` 中的简介只用于排版。只处理获准发送给所选模型的素材。
 
