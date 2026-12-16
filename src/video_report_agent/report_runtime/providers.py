@@ -1,8 +1,6 @@
 """Bind a single transport per run. No credential probing or fallback across channels."""
 
-import os
-
-from . import api, chat, config
+from . import api, chat, config, scope
 from .codex import codex
 from .gemini import gemini
 
@@ -12,7 +10,7 @@ def bind(chosen, shared=""):
     if provider == config.CODEX:
         # The CLI rechecks ChatGPT login before each invocation.
         return codex
-    secret = os.environ[config.credential(provider)]
+    secret = scope.get(config.credential(provider))
     if provider == config.GEMINI:
         return gemini(secret)
     if provider == config.RESPONSES:

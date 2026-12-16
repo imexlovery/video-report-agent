@@ -14,6 +14,8 @@ from pathlib import Path
 
 import httpx
 
+from . import scope
+
 BUNDLE = Path(__file__).with_name("models-dev.json.gz")
 URL = "https://models.dev/api.json"
 FIXED = {
@@ -150,14 +152,14 @@ def namespace(provider):
         return FIXED[provider]
     if provider != "openai-chat":
         return None
-    explicit = os.getenv("VREPORT_CHAT_CATALOG")
+    explicit = scope.get("VREPORT_CHAT_CATALOG")
     providers = database()["providers"]
     if explicit:
         if explicit not in providers:
             raise ValueError("未知 VREPORT_CHAT_CATALOG")
         return explicit
     url = (
-        os.getenv("VREPORT_CHAT_BASE_URL", "").strip().rstrip("/").removesuffix("/chat/completions")
+        scope.get("VREPORT_CHAT_BASE_URL", "").strip().rstrip("/").removesuffix("/chat/completions")
     )
     if not url:
         return None
@@ -177,14 +179,14 @@ def info(provider, model):
     item = db["providers"].get(ns, {}).get("models", {}).get(model, {})
     modes = item.get("inputs", ["text"])
     if provider == "openai-chat" and model in {
-        x.strip() for x in os.getenv("VREPORT_CHAT_IMAGE_MODELS", "").split(",") if x.strip()
+        x.strip() for x in scope.get("VREPORT_CHAT_IMAGE_MODELS", "").split(",") if x.strip()
     }:
         modes = sorted(set(modes) | {"image"})
     rates = item.get("cost", {})
     source = "models.dev"
-    if provider == "openai-chat" and os.getenv("VREPORT_CHAT_RATES"):
+    if provider == "openai-chat" and scope.get("VREPORT_CHAT_RATES"):
         try:
-            overrides = json.loads(os.environ["VREPORT_CHAT_RATES"])
+            overrides = json.loads(scope.get("VREPORT_CHAT_RATES"))
             if not isinstance(overrides, dict):
                 raise ValueError
             if model in overrides:
@@ -225,7 +227,7 @@ def discover(provider):
 
     if provider == config.CODEX:
         raise ValueError("Codex 不提供此查询，请使用 --list-models")
-    key = os.environ[config.credential(provider)]
+    key = scope.get(config.credential(provider))
     if provider == config.GEMINI:
         url = "https://generativelanguage.googleapis.com/v1beta/models"
         headers = {"x-goog-api-key": key}

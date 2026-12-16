@@ -6,7 +6,7 @@ import httpx
 
 from ..report_content import fill_video_description
 from ..usage import read_object
-from . import build_session
+from . import build_session, scope
 from .accounting import counts
 from .config import CHAT, chat_limit, endpoint_id
 from .playback import InvalidMovie
@@ -38,6 +38,10 @@ def validate_route(metadata):
     try:
         chosen = metadata["model_selection"]
         options = metadata["next_runtime"]
+        if options.get("route_ref") and options["route_ref"] != (
+            scope.reference() or scope.get("VREPORT_ROUTE_REF")
+        ):
+            raise ValueError("缺少原任务的模型配置")
         if set(chosen) != {"provider", "model", "thinking"} or not all(chosen.values()):
             raise ValueError("缺少冻结的配置")
         selection(**chosen, defaults=False)

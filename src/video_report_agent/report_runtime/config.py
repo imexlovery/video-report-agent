@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..report_eval.direct import auth_headers
+from . import scope
 from .catalog import info
 from .codex import login
 
@@ -131,7 +132,7 @@ def selection(model=None, thinking=None, *, provider=None, defaults=True):
 
 
 def chat_url():
-    base = os.getenv("VREPORT_CHAT_BASE_URL", "").strip().rstrip("/")
+    base = scope.get("VREPORT_CHAT_BASE_URL", "").strip().rstrip("/")
     try:
         url = urlsplit(base)
         host = url.hostname
@@ -156,7 +157,7 @@ def chat_url():
 
 
 def chat_limit():
-    name = os.getenv("VREPORT_CHAT_TOKEN_FIELD", "max_tokens")
+    name = scope.get("VREPORT_CHAT_TOKEN_FIELD", "max_tokens")
     if name not in ("max_tokens", "max_completion_tokens", "omit"):
         raise ValueError("VREPORT_CHAT_TOKEN_FIELD 配置无效")
     return name
@@ -183,9 +184,9 @@ def credential(provider=None):
         DEEPSEEK: "DEEPSEEK_API_KEY",
         GEMINI: "GEMINI_API_KEY",
     }[name]
-    if not os.getenv(env):
+    if not scope.get(env):
         raise ValueError(f"缺少 {env}")
-    auth_headers(os.environ[env])
+    auth_headers(scope.get(env))
     return env
 
 
@@ -217,6 +218,8 @@ def settings(*, terms=False, verify=False, public=False, provider=None):
         public=public,
         max_calls=max_calls(),
     )
+    if scope.reference():
+        options["route_ref"] = scope.reference()
     if provider == CHAT:
         options.update(endpoint_id=endpoint_id(provider), token_field=chat_limit())
     return options

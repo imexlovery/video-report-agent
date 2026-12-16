@@ -27,6 +27,10 @@ Next 的 `--list-models`、`--describe`、`--doctor` 和提交校验共用模型
 
 通用 Chat 填受信任的 HTTPS 基址（如以 /v1 结尾），或填写完整 /chat/completions。回环主机允许 HTTP。不可在地址中放账号、密钥、查询参数。拒绝重定向。兼容服务支持 reasoning_effort 时才明确选择档位。若不接受 max_tokens，设 `VREPORT_CHAT_TOKEN_FIELD=max_completion_tokens` 或 `omit`；后者由服务端控制长度。只接受单个 stop 完成的文本消息，tool_calls、拒答、截断和中断都不会触发换线路重试。
 
+### 并发调用
+
+嵌入式调用方可以在 `report_runtime.scope.bind(values, reference)` 内解析配置、校验模型和创建任务。只传受信的接口环境参数和不含明文凭据的版本标识。不同上下文独立，退出后恢复原值。独立工作进程需显式传入 `scope.worker_env()`，恢复时核对同一版本，缺少对应配置时停止。不要把环境字典写入任务记录或日志。
+
 ## 开源模型目录、自动识别与估价
 
 内置 [models.dev](https://github.com/anomalyco/models.dev) 的精简离线快照，随包附 MIT 许可。只保留可输出文本的模型元数据。目录用于识别输入能力、上下文、思考选项和美元单价，不能改写请求目标或替你切换供应商。模型目录有记录不表示账号有权限，也不意味着当前接口支持全部模态。生效能力取决于适配器和模型两者。
