@@ -1047,7 +1047,7 @@ def test_original_brief_uses_audio_and_picture_without_stills(tmp_path, movie):
 
 
 @pytest.mark.parametrize("mode", ["standard", "brief"])
-@pytest.mark.parametrize("hosted",[True,False])
+@pytest.mark.parametrize("hosted", [True, False])
 def test_original_url_does_not_transcribe(tmp_path, movie, mode, monkeypatch, hosted):
     from types import SimpleNamespace
 
@@ -1056,7 +1056,13 @@ def test_original_url_does_not_transcribe(tmp_path, movie, mode, monkeypatch, ho
     from video_report_agent.storage import Store
 
     monkeypatch.setattr(config, "login", lambda: "test")
-    monkeypatch.setattr(providers, "codex", session(tmp_path, [(DRAFT, [READ])]).backend)
+    from video_report_agent.report_runtime import original
+
+    monkeypatch.setattr(original, "frame", lambda path, t, width: (t + 0.0005, b"synthetic"))
+    draft = DRAFT
+    if mode == "standard":
+        draft += '<p class="still" data-source-units="5">画面。</p>'
+    monkeypatch.setattr(providers, "codex", session(tmp_path, [(draft, [READ])]).backend)
     monkeypatch.setattr(pipeline, "prepare_source", lambda *a, **kw: pytest.fail("subtitle"))
 
     def download(source, run):
@@ -1081,7 +1087,15 @@ def test_original_url_does_not_transcribe(tmp_path, movie, mode, monkeypatch, ho
     assert status["state"] == "RENDERED", status
     assert not (run / "transcript.md").exists()
     store = Store(tmp_path / "state.sqlite3", initialize=False)
-    assert "绿灯亮起" in store.html(run.name)
+    html = store.html(run.name)
+    assert "绿灯亮起" in html
+    assert ("data:image/jpeg" in html) == (mode == "standard")
+    assert ("player.bilibili.com" in html) == (mode == "standard")
+    if hosted:
+        assert "<script" not in html
+        assert bool(store.run(run.name)["input"]["next_runtime"].get("stills")) == (
+            mode == "standard"
+        )
     assert not status["asr_performed"]
 
 

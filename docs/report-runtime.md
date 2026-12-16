@@ -33,7 +33,7 @@ Next 的 `--list-models`、`--describe`、`--doctor` 和提交校验共用模型
 
 ### URL 任务的调用摘要和恢复
 
-每次模型请求只在 `model-attempts.jsonl` 追加结构化摘要，包括阶段、模型、时间、用量和错误类别。调用回执用于费用核算。托管任务不写逐轮 request 和 answer 文本副本，独立评测仍保留。普通任务默认不切换。调用方可为托管文本任务显式冻结同渠道备用模型，遇到网络中断、服务忙等暂时性故障最多切换一次，计入现有请求上限；取消、剩余时间不足 120 秒、认证或内容拒绝不切换。不会更换账户、地址或计费渠道。
+每次模型请求只在 `model-attempts.jsonl` 追加结构化摘要，包括阶段、模型、时间、用量和错误类别。调用回执用于费用核算。托管任务不写逐轮 request 和 answer 文本副本，独立评测仍保留。普通任务默认不切换。调用方可为托管文字任务显式冻结同渠道备用模型。Responses 还可在明确授权后使用独立 Chat 备用渠道。设置 VREPORT_STANDBY_ENABLED=1 并配置 VREPORT_STANDBY_BASE_URL、VREPORT_STANDBY_API_KEY、VREPORT_STANDBY_MODEL，调用方传入 standby_route() 的结果才生效。任务只保存非敏感模型参数和端点指纹，恢复时核对配置。备用单价可通过 VREPORT_STANDBY_RATES 配置，仅匹配回执中的完整模型 ID，与普通 Chat 价格分开。主写作请求遇到临时连接中断或服务繁忙，先尝试同渠道备用，再尝试独立渠道，各最多一次，共用原调用预算。取消、剩余时间不足 120 秒、认证或内容拒绝不切换。原片、订阅跨渠道及绘图、查证、独立文风校订失败均不触发外部备用。每次尝试按实际渠道记账。
 
 ## 开源模型目录、自动识别与估价
 
@@ -87,7 +87,7 @@ URL 入口通过 `create_run(..., runtime_name="next", screen_ocr=True)` 启用�
 
 ## 让 Astra 自主读一个 MP4
 
-本地 URL 集成可显式调用 `create_run(..., runtime_name="next", original_video=True, transcript_mode="auto", model_selection=...)`。模型须为 Astra，渠道为 Codex 或 Responses，策略为 agent。任务保存 `next_runtime.original`，独立下载带声画的 MP4，跳过转写和 ASR，不使用字幕或音频缓存。精读允许作者选帧，速览不插帧。无法取得合格原片时返回错误，不自动改用转写。托管任务还须由调用方明确授权 original_consent，Codex 为 playback，Responses 为 upload，任务保存访问方式并在执行前校验。托管导出不嵌入选帧或本地复核工具。原片不能混用备用模型、辅助取证、原文查词、手动选源或导入字幕。
+本地 URL 集成可显式调用 `create_run(..., runtime_name="next", original_video=True, transcript_mode="auto", model_selection=...)`。模型须为 Astra，渠道为 Codex 或 Responses，策略为 agent。任务保存 `next_runtime.original`，独立下载带声画的 MP4，跳过转写和 ASR，不使用字幕或音频缓存。精读允许作者选帧，速览不插帧。无法取得合格原片时返回错误，不自动改用转写。托管任务还须由调用方明确授权 original_consent，Codex 为 playback，Responses 为 upload，任务保存访问方式并在执行前校验。新托管原片精读在入队时记录 stills 授权，允许作者选用本次已返回且可精确解码的画面。无授权的旧任务、精简版和默认公开重排仅保留图注。未找到匹配帧时不替换为邻帧。托管 HTML 使用内嵌图片和静态定位链接，放大控件由站内阅读器绑定，不包含报告脚本、整段视频或本地复核工具。原片不能混用备用模型、辅助取证、原文查词、手动选源或导入字幕。
 
 在独立命令中使用 `--mp4`，或以 `build_session(..., native=True, strategy="agent")` 构建会话后调用 `session.run(None, video=Path("source.mp4"), original=True)`。只读本次文件，不读取旁边的文字稿、字幕、简介或其他视频。无需 Pi。支持精读与 `--brief` 速览。输入须为含原声、起止对齐的 MP4（最长 100 分钟）。插帧、原片核对页、版面复核与独立文风校订只用于精读。需安装 FFmpeg 和 FFprobe。传入 `--attribution` 的单行来源信息及 `--description-file` 中的简介只用于排版。只处理获准发送给所选模型的素材。
 

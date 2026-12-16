@@ -50,7 +50,7 @@ def emit(session, kind, **fields):
 
 
 def can_switch(session, category):
-    if not session.fallback or category != "transient_provider_failure":
+    if not (session.fallback or session.standby) or category != "transient_provider_failure":
         return False
     if len(session.calls) >= session.max_calls or not session.trace_root:
         return False

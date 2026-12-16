@@ -223,3 +223,28 @@ def settings(*, terms=False, verify=False, public=False, provider=None):
     if provider == CHAT:
         options.update(endpoint_id=endpoint_id(provider), token_field=chat_limit())
     return options
+
+
+
+def standby_settings():
+    """Isolate a dedicated text failover from regular Chat routes and prices."""
+    return {
+        "VREPORT_CHAT_BASE_URL": scope.get("VREPORT_STANDBY_BASE_URL", ""),
+        "VREPORT_CHAT_API_KEY": scope.get("VREPORT_STANDBY_API_KEY", ""),
+        "VREPORT_CHAT_TOKEN_FIELD": "max_tokens",
+        "VREPORT_CHAT_CATALOG": "",
+        "VREPORT_CHAT_IMAGE_MODELS": "",
+        "VREPORT_CHAT_METADATA": "",
+        "VREPORT_CHAT_RATES": scope.get("VREPORT_STANDBY_RATES", ""),
+    }
+
+
+def standby_route():
+    """Freeze the non-secret part of an explicitly enabled Responses → Chat route."""
+    if scope.get("VREPORT_STANDBY_ENABLED") != "1":
+        return None
+    model = scope.get("VREPORT_STANDBY_MODEL", "")
+    with scope.bind(standby_settings()):
+        credential(CHAT)
+        spec = selection(model, "low", provider=CHAT, defaults=False)
+        return dict(**spec, endpoint_id=endpoint_id(CHAT))

@@ -67,6 +67,8 @@ class Session:
     trace_root: Path | None = None
     hosted: bool = field(default=False, kw_only=True)
     fallback: dict | None = field(default=None, kw_only=True)
+    standby: dict | None = field(default=None, kw_only=True)
+    using_standby: bool = field(default=False, init=False)
 
     style_edit: bool = field(default=False, kw_only=True)
     diagrams: bool = field(default=True, kw_only=True)
@@ -113,27 +115,47 @@ class Session:
             )
         )
 
-    def ask(self, name, prompt, media=None, limit=6000):
-        try:
-            return self._attempt(name, prompt, media, limit)
-        except Exception:
-            if (
-                not self.hosted
-                or name in ("style", "diagram", "check")
-                or not self.calls
-                or self.calls[-1]["name"] != name
-            ):
-                raise
-            category = self.calls[-1].get("failure_category")
-            if not attempts.can_switch(self, category):
-                raise
-        # The server froze an alternate on the same transport and account.
+    def ask(self, name, prompt, media=None, limit=6000, *, retry_prompt=None):
+        from . import config, scope
         from .providers import bind
 
-        choice, self.fallback = self.fallback, None
-        self.backend = bind(choice)
-        self.model, self.effort = choice["model"], choice["thinking"]
-        return self._attempt(name + "-backup", prompt, media, limit, category)
+        operation, reason = name, None
+        while True:
+            if self.using_standby:
+                with scope.bind(config.standby_settings()):
+                    return self._attempt(operation, prompt, media, limit, reason)
+            try:
+                return self._attempt(operation, prompt, media, limit, reason)
+            except Exception:
+                if (
+                    not self.hosted
+                    or self.native
+                    or media
+                    or not (name.startswith("turn-") or name == "write")
+                    or not self.calls
+                    or self.calls[-1]["name"] != operation
+                ):
+                    raise
+                reason = self.calls[-1].get("failure_category")
+                if not attempts.can_switch(self, reason):
+                    raise
+            if self.fallback:
+                choice, self.fallback = self.fallback, None
+                self.backend = bind(choice)
+                operation = name + "-backup"
+            else:
+                if self.provider != RESPONSES or self.standby != config.standby_route():
+                    raise ValueError("备用渠道不可用")
+                choice, self.standby = self.standby, None
+                with scope.bind(config.standby_settings()):
+                    self.backend = bind(choice)
+                self.using_standby = True
+                self.provider = config.CHAT
+                self.supports_images = self.supports_native = False
+                operation = name + "-standby"
+            self.model, self.effort = choice["model"], choice["thinking"]
+            if retry_prompt is not None:
+                prompt = retry_prompt(self.max_calls - len(self.calls))
 
     def _attempt(self, name, prompt, media, limit, switch_reason=None):
         if (

@@ -40,6 +40,7 @@ def require_original(chosen, options):
             )
         )
         or options.get("fallback")
+        or options.get("standby")
         or options.get("terms")
         or options.get("screen_ocr")
         or options.get("verify")
@@ -76,6 +77,14 @@ def validate_route(metadata):
                 *pair
             ):
                 raise ValueError("取证能力变更")
+        if options.get("standby"):
+            from .config import RESPONSES, standby_route
+
+            if (
+                not options.get("public") or chosen["provider"] != RESPONSES
+                or options["standby"] != standby_route()
+            ):
+                raise ValueError("备用渠道配置已变化")
         if options.get("original"):
             require_original(chosen, options)
             if metadata.get("visual_enhancement") or metadata.get("transcript_sources"):
@@ -122,6 +131,10 @@ def generate_report(run: Path, metadata: dict, video=None):
         if options["verify"] and options.get("native_media", True) != session.supports_native:
             raise ValueError("音画授权范围已变化")
         session.hosted = options["public"]
+        session.standby = options.get("standby")
+        stills = original and metadata["report_mode"] == "standard" and (
+            not session.hosted or options.get("stills") is True
+        )
         alternate = options.get("fallback")
         if alternate:
             from .config import selection
@@ -136,7 +149,7 @@ def generate_report(run: Path, metadata: dict, video=None):
             repair=True,
             check_layout=options.get("check_layout") is True,
             original=original,
-            stills=original and not options["public"] and metadata["report_mode"] == "standard",
+            stills=stills,
             attribution=" ".join(metadata.get("attribution", "").split()) if original else "",
         )
     except InvalidMovie as exc:
@@ -150,7 +163,10 @@ def generate_report(run: Path, metadata: dict, video=None):
         if article.standard:
             from ..next_report.standard import render_standard
 
-            html = render_standard(article, public=True, origin="音画直读" if original else "精读")
+            html = render_standard(
+                article, public=True, origin="音画直读" if original else "精读",
+                allow_stills=stills,
+            )
         else:
             html = html.partition("<script>")[0] + "</body></html>"
         if 'id="sources"' in html or "<script" in html:
@@ -190,7 +206,7 @@ def calls(run):
                 billing=item.get("billing", data.get("billing")),
                 received_at=item.get("finished_at"),
                 message=dict(
-                    provider=provider,
+                    provider=item.get("provider") or provider,
                     model=model,
                     usage=usage,
                     stopReason="stop" if item["status"] == "ok" else "error",

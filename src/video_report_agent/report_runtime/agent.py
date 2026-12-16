@@ -735,7 +735,12 @@ class Writer:
             # Full Standard drafts include citations and reasoning in the output budget.
             limit = 16000 if not s.brief and s.provider == RESPONSES and s.model in MODELS else 6000
             prompt = self.layout_prompt() if submitted and s.indexed else self.prompt(remaining)
-            raw = s.ask(f"turn-{turn}", prompt, attachments, limit=limit)
+            raw = s.ask(
+                f"turn-{turn}", prompt, attachments, limit=limit,
+                retry_prompt=None if submitted else self.prompt,
+            )
+            # A single author turn can have exhausted several transport attempts.
+            remaining = 1 if submitted else s.max_calls - len(s.calls) + 1
             if s.original and attachments:
                 s.source = s.original.evidence(allow_partial=True)
             self.attachments = []

@@ -453,7 +453,7 @@ def render_review_player(report, size, duration):
     )
 
 
-def render_standard(article, *, origin="精读", public=False):
+def render_standard(article, *, origin="精读", public=False, allow_stills=False):
     """Assemble the trusted template without passing its scripts or styles to the model."""
     template = (
         Path(__file__).parents[1] / "skills/video-report/assets/report-template.html"
@@ -490,10 +490,11 @@ def render_standard(article, *, origin="精读", public=False):
     for group in list(body.iter("dl")):
         _format_group(group)
     _place_diagram(body, article)
-    if _place_stills(body, article, public):
+    if _place_stills(body, article, public and not (allow_stills and origin == "音画直读")):
         viewer = Path(__file__).with_name("stills.html").read_text()
-        controls = Path(__file__).with_name("stills.js").read_text()
-        viewer += f"<script>\n{controls}\nbindStillGallery(document);\n</script>"
+        if not public:
+            controls = Path(__file__).with_name("stills.js").read_text()
+            viewer += f"<script>\n{controls}\nbindStillGallery(document);\n</script>"
         after = after.replace("</body>", viewer + "</body>")
     title = body[0]
     body.remove(title)

@@ -323,3 +323,111 @@ def test_hosted_screen_text_only(tmp_path, monkeypatch):
     assert result["state"] == "RENDERED", result
     assert len(seen) == 2 and "读数 38" in seen[1]
     assert not list((run / "next").glob("request-*"))
+
+
+
+@pytest.mark.parametrize("budget,fail", [(4, 503), (3, 503), (2, 503), (4, 401)])
+def test_explicit_external_text_route(tmp_path, monkeypatch, budget, fail):
+    import httpx
+
+    from video_report_agent.report_runtime import bridge
+
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-primary")
+    monkeypatch.setenv("VREPORT_STANDBY_BASE_URL", "https://standby.invalid/v1")
+    monkeypatch.setenv("VREPORT_STANDBY_MODEL", "dev/fixture")
+    monkeypatch.setenv("VREPORT_STANDBY_API_KEY", "fixture-special")
+    monkeypatch.setenv("VREPORT_STANDBY_ENABLED", "1")
+    monkeypatch.setenv("VREPORT_STANDBY_RATES", '{"dev/fixture":[0,0,0,0]}')
+    monkeypatch.setenv("VREPORT_MAX_CALLS", str(budget))
+    sent = []
+
+    def first(secret, **kwargs):
+        assert secret == "fixture-primary"
+
+        def response(model, *args):
+            sent.append(model)
+            raise httpx.HTTPStatusError(
+                "offline",
+                request=httpx.Request("POST", "https://example.invalid"),
+                response=httpx.Response(fail),
+            )
+
+        return response
+
+    def post(url, *, json, headers, **kwargs):
+        assert url == "https://standby.invalid/v1/chat/completions"
+        assert (
+            headers.get("Authorization", headers.get("authorization")) == "Bearer fixture-special"
+        )
+        sent.append(json["model"])
+        text = json["messages"][0]["content"]
+        assert f"含本轮还可回答 {budget - 2} 次。" in text
+        assert ("最后一轮，请直接" in text) == (budget == 3)
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", url),
+            json={
+                "model": json["model"],
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {"content": '<h1>示例</h1><p data-source-units="1">事实。</p>'},
+                    }
+                ],
+                "usage": {"prompt_tokens": 30, "completion_tokens": 10, "total_tokens": 40},
+            },
+        )
+
+    monkeypatch.setattr(providers.api, "responses", first)
+    monkeypatch.setattr(httpx, "post", post)
+    spec = config.selection("gpt-6.2-sol", "high", provider=config.RESPONSES)
+    run = pipeline.create_run(
+        tmp_path,
+        URL,
+        runtime_name="next",
+        hosted=True,
+        transcript_mode="auto",
+        prepared_source=source(),
+        model_selection=spec,
+        next_fallback=dict(spec, model="gpt-6.1-terra", thinking="medium"),
+        next_standby=config.standby_route(),
+    )
+    result = pipeline.generate(run, render_image=False)
+    expected = ["gpt-6.2-sol", "gpt-6.1-terra", "dev/fixture"]
+    assert sent == expected[: 1 if fail == 401 else budget]
+    assert (result["state"] == "RENDERED") == (len(sent) == 3)
+    if len(sent) == 3:
+        assert bridge.calls(run)[-1]["message"]["usage"]["cost"]["total"] == 0
+        assert [c["message"]["provider"] for c in bridge.calls(run)] == [
+            config.RESPONSES,
+            config.RESPONSES,
+            config.CHAT,
+        ]
+    for path in (run / "input.json", run / "next/receipt.json", run / "model-attempts.jsonl"):
+        text = path.read_text()
+        assert "fixture-special" not in text and "standby.invalid" not in text
+    monkeypatch.setenv("VREPORT_STANDBY_BASE_URL", "https://changed.invalid/v1")
+    with pytest.raises(bridge.NativeFailure):
+        bridge.validate_route(
+            Store(tmp_path / "state.sqlite3", initialize=False).run(run.name)["input"]
+        )
+
+
+
+@pytest.mark.parametrize("name", ["select", "verify", "check", "diagram", "style"])
+def test_auxiliary_failure_never_spends_the_writing_reserve(tmp_path, name):
+    import httpx
+
+    from video_report_agent.report_runtime import Session
+
+    def unavailable(*args):
+        raise httpx.ConnectError("offline")
+
+    s = Session(
+        tmp_path, unavailable, "gpt-6-luna", "high", provider=config.RESPONSES,
+        hosted=True, trace_root=tmp_path, fallback={"model": "unused"},
+        standby={"model": "unused-external"},
+    )
+    with pytest.raises(httpx.ConnectError):
+        s.ask(name, "synthetic")
+    assert len(s.calls) == 1 and s.fallback and s.standby

@@ -85,6 +85,7 @@ def create_run(
     model_selection=None,
     model_recovery=None,
     next_fallback=None,
+    next_standby=None,
     asr_backend=None,
     asr_model=None,
     ocr_backend=None,
@@ -195,6 +196,15 @@ def create_run(
             if not hosted or next_fallback.get("provider") != model_selection["provider"]:
                 raise ValueError("备用模型必须与主模型共用渠道")
             native["next_runtime"]["fallback"]=selection(**next_fallback, defaults=False)
+        if next_standby:
+            from .report_runtime.config import RESPONSES, standby_route
+
+            if (
+                not hosted or model_selection["provider"] != RESPONSES
+                or original_video or visual_enhancement or next_standby != standby_route()
+            ):
+                raise ValueError("不允许此文本备用渠道")
+            native["next_runtime"]["standby"] = next_standby
         if original_video:
             from .report_runtime.bridge import require_original
 
@@ -202,6 +212,8 @@ def create_run(
                 native["next_runtime"]["original_consent"] = original_consent
             require_original(model_selection, native["next_runtime"])
             native["next_runtime"]["original"] = True
+            if hosted and report_mode == "standard":
+                native["next_runtime"]["stills"] = True
         if visual_enhancement:
             from .report_runtime.config import native_capable
 
