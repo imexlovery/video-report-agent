@@ -149,6 +149,7 @@ def generate_report(run: Path, metadata: dict, video=None):
             repair=True,
             check_layout=options.get("check_layout") is True,
             original=original,
+            video_title=metadata.get("title") or "",
             stills=stills,
             attribution=" ".join(metadata.get("attribution", "").split()) if original else "",
         )

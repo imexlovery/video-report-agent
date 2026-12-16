@@ -473,7 +473,7 @@ def test_malformed_source_and_missing_track(tmp_path, monkeypatch):
 
 def test_local_receipt_cannot_invent_material(movie):
     args = dict(start=5, end=10, at=[6.0])
-    meta = dict(frames=[6.03], audio=[[5, 10]], speed=1, width=640)
+    meta = dict(frames=[6.03], audio=[[5, 10]], speed=1, width=1600)
     parts = [dict(type="audio", data="X"), dict(type="image", data="Y")]
     assert local_read(args, meta, parts, movie)["frames"] == [6.03]
     for change in [dict(audio=[[5, 9]]), dict(audio=[[6, 10]]), dict(frames=[12]), dict(speed=2)]:
@@ -1002,7 +1002,7 @@ def test_cli_ctrl_c_saves_real_completed_reads_then_propagates(tmp_path, movie, 
             next(a.split("=", 1)[1] for a in command if a.startswith("mcp_servers.movie.args="))
         )
         log = Path(args[-1])
-        m = dict(audio=[[0, 5]], frames=[1], speed=1, width=640, read_id=1)
+        m = dict(audio=[[0, 5]], frames=[1], speed=1, width=1600, read_id=1)
         opts = dict(start=0, end=5, at=[1])
         log.write_text(
             json.dumps(dict(meta=m, arguments=opts, kinds=["audio", "image"], seconds=0.2)) + "\n"

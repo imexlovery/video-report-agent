@@ -87,7 +87,7 @@ class Watch(BaseModel):
     excerpt: float | None = Field(default=None, ge=0.1, le=MAX_SECONDS)
     ranges: list[Span] = Field(default_factory=list, max_length=MAX_FRAMES)
     at: list[Second] = Field(default_factory=list, max_length=MAX_FRAMES)
-    width: int = Field(default=640, ge=240, le=1600)
+    width: int = Field(default=1600, ge=240, le=1600)
     replay: bool = False
 
     def plan(self, duration):
@@ -323,7 +323,7 @@ def tool(movie):
             f"唯一 MP4 原片，{movie.duration:.3f} 秒，{movie.width}×{movie.height}，有原声。"
             "任意选取 [start,end) 绝对秒数，不填就是整片。audio 默认 true 听原声，"
             "speed 自选 1–3 倍，定位仍用原片时间。看画面请指定 every（每隔多少秒一张）"
-            "或 at（指定秒数数组），width 为清晰度，每次最多 48 帧。"
+            "或 at（指定秒数数组），width 默认为 1600 像素，可按需调低，每次最多 48 帧。"
             "仅看画面请传 audio=false。可在一次调用中同时听原声和看画面。"
             "另给 excerpt 可从每个选取时刻起听指定秒数。需要不同长度的多段原声时"
             "一次传 ranges=[[起,止],[起,止]]。两者都省略则听连续原声。"

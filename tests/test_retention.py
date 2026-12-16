@@ -242,3 +242,18 @@ def test_cancel_keeps_completed_asr_before_transcript_is_ready(tmp_path):
     assert (run / "audio.wav").exists()
     assert (run / "asr.json").exists()
     assert not (run / "canonical-transcript.jsonl").exists()
+
+
+def test_only_terminal_upload_scratch_is_immediate(tmp_path, monkeypatch):
+    monkeypatch.setenv("MEDIA_MAX_AGE_DAYS", "7")
+    monkeypatch.setenv("MEDIA_KEEP_LAST", "0")
+    for state in ["RENDERED", "FAILED", "RUNNING"]:
+        run = make_run(tmp_path, state, state=state)
+        part = run / "next/.astra-abc/part-0.mp4"
+        part.parent.mkdir(parents=True)
+        part.write_bytes(b"temporary")
+    cleanup_media(tmp_path)
+    for state in ["RENDERED", "FAILED", "RUNNING"]:
+        run = tmp_path / state
+        assert (run / "download/source.mp4").exists()
+        assert (run / "next/.astra-abc/part-0.mp4").exists() == (state == "RUNNING")

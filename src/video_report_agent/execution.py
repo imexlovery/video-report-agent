@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from .pipeline import write_json
-from .retention import cleanup_cancelled_run
+from .retention import cleanup_cancelled_run, cleanup_upload_scratch
 from .storage import Store
 from .style_edit import STYLE_DOCUMENTS, recover_interrupted_style
 from .task_container import wait_for_cleanup
@@ -85,6 +85,7 @@ def generate(
             process.wait()
             # Docker tasks are supervised outside this process group. Wait for
             # parent-death cleanup before cancellation deletes generation files.
+            cleanup_upload_scratch(run)
             wait_for_cleanup(run)
             if recover_interrupted_style(run):
                 RunTrace(run).emit("style_recovered", "style-recovery", "style",

@@ -209,7 +209,7 @@ class Session:
                 reads = result.get("video_reads", [])
                 record["media_reads"] = len(reads)
                 record["verified_windows"] = sum(r["status"] == "ok" for r in reads)
-                self.original.reads.extend(reads)
+                self.original.record_reads(media[0]["source"], reads)
                 if record.get("failure") == "cli_cancelled":
                     raise KeyboardInterrupt
             if result["status"] != "completed" or not result["text"].strip():
@@ -349,6 +349,7 @@ class Session:
         seconds_per_frame=40,
         sample_seconds=None,
         original=False,
+        video_title="",
         attribution="",
         stills=False,
         check_layout=None,
@@ -432,7 +433,9 @@ class Session:
                     )
                     if review_player:
                         source_size = self.original.movie.path.stat().st_size
-                    self.media = [dict(type="original_mp4", source=self.original)]
+                    self.original.prepare(self.output, self.max_calls, video_title)
+                    source = self.original.parts[-1] if self.original.parts else self.original
+                    self.media = [dict(type="original_mp4", source=source)]
                 elif self.native:
                     from .media import direct_video
 

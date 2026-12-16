@@ -25,6 +25,15 @@ _MEDIA_SUFFIXES = {
 }
 
 
+def cleanup_upload_scratch(run: Path) -> None:
+    """A killed encoder cannot run its TemporaryDirectory cleanup."""
+    output = run / "next"
+    if not output.is_symlink():
+        for folder in output.glob(".astra-*"):
+            if folder.is_dir() and not folder.is_symlink():
+                shutil.rmtree(folder, ignore_errors=True)
+
+
 def cleanup_media(root: Path, *, database_path=None) -> None:
     """Keep terminal runs' media for seven days by default; zero disables a limit."""
     try:
@@ -46,6 +55,7 @@ def cleanup_media(root: Path, *, database_path=None) -> None:
                     )
         cutoff = time.time() - days * 86400
         for index, (finished, run) in enumerate(sorted(terminal, reverse=True)):
+            cleanup_upload_scratch(run)
             # Only the opt-in raw stream expires; compact traces remain usable.
             raw = run / "pi.raw.events.jsonl"
             if trace_days and finished < time.time() - trace_days * 86400:

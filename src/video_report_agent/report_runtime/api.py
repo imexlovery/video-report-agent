@@ -7,6 +7,7 @@ from time import monotonic
 import httpx
 
 from ..report_eval.direct import auth_headers
+from ..video_formats import FILE_LIMIT
 from .attempts import InterruptedCall
 from .config import ASTRA
 from .original import hosted_reads
@@ -36,7 +37,7 @@ def _delete_upload(original, headers, file_id):
 def _reference(original, headers):
     if original.file_id is None:
         path = original.movie.path
-        if path.stat().st_size > 512_000_000:
+        if path.stat().st_size > FILE_LIMIT:
             raise ValueError("完整 MP4 超过 Files 单文件限制")
         original.upload.update(cleanup="unknown", expires_after_seconds=3600)
         with path.open("rb") as movie:

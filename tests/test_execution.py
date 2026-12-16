@@ -22,7 +22,11 @@ def test_timeout_stops_worker_and_child(tmp_path, monkeypatch):
         return original([sys.executable, "-c", worker], cwd=run, **kwargs)
 
     monkeypatch.setattr(execution.subprocess, "Popen", launch)
+    scratch = run / "next/.astra-killed"
+    scratch.mkdir(parents=True)
+    (scratch / "part.mp4").write_bytes(b"incomplete")
     status = execution.generate(run, timeout=0.5)
+    assert not scratch.exists()
     assert status["state"] == "FAILED"
     assert status["error_category"] == "EXECUTION_TIMEOUT"
     time.sleep(2)

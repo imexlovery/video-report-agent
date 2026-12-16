@@ -164,7 +164,7 @@ def test_interrupted_original_does_not_publish_or_discard_completed_reads(tmp_pa
     from video_report_agent.report_runtime.playback import Movie
 
     original = Original(Movie(tmp_path / "movie.mp4", 2, 320, 240), False)
-    info = dict(audio=[[0, 2]], frames=[1], speed=1, width=640, read_id=1)
+    info = dict(audio=[[0, 2]], frames=[1], speed=1, width=1600, read_id=1)
     sent = {1: dict(arguments=dict(at=[1]), meta=info, kinds=["audio", "image"], seconds=1.1)}
     item = dict(
         type="mcp_tool_call",

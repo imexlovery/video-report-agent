@@ -5,6 +5,8 @@ import math
 import subprocess
 from contextlib import ExitStack
 from dataclasses import dataclass, field
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from ..next_report.evidence import Evidence
 from .playback import PLAYBACK_SECONDS, READ_SECONDS, Movie, Watch, frame, merged
@@ -122,6 +124,46 @@ class Original:
     cleanup: ExitStack = field(default_factory=ExitStack)
     file_id: str | None = field(default=None, repr=False)
 
+    offset: float = 0
+    parts: list["Original"] = field(default_factory=list)
+
+    def prepare(self, output, slots, title):
+        from ..video_formats import TARGET_BYTES
+        from .upload_media import prepare_upload
+
+        if not self.hosted or self.movie.path.stat().st_size <= TARGET_BYTES:
+            return
+        folder = self.cleanup.enter_context(TemporaryDirectory(dir=output, prefix=".astra-"))
+        sources = prepare_upload(self.movie, Path(folder), slots, title)
+        self.upload.update(mode="split" if len(sources) > 1 else "transcode", parts=[])
+        for offset, movie in sources:
+            part = Original(movie, True, offset=offset)
+            self.parts.append(part)
+            self.cleanup.enter_context(part.cleanup)
+            self.upload["parts"].append(dict(
+                offset=offset, duration=movie.duration, bytes=movie.path.stat().st_size,
+                width=movie.width, height=movie.height, upload=part.upload,
+            ))
+
+    def record_reads(self, part, reads):
+        if part is self:
+            self.reads.extend(reads)
+            return
+        # hosted_reads already validated the file ID and all local timestamps.
+        part.reads.extend(reads)
+        for read in reads:
+            if read["status"] != "ok":
+                self.reads.append(read)
+                continue
+            shifted = dict(read)
+            for key in ("start", "end", "audio_start"):
+                if key in read:
+                    shifted[key] = min(self.movie.duration, part.offset + read[key])
+            shifted["frames"] = [
+                t + part.offset for t in read["frames"] if t + part.offset < self.movie.duration
+            ]
+            self.reads.append(shifted)
+
     def summary(self):
         audio = [pair for r in self.reads for pair in r.get("audio", [])]
         covered = merged(audio)
@@ -142,6 +184,8 @@ class Original:
         )
 
     def require_both(self):
+        for part in self.parts:
+            part.require_both()
         if not any(r.get("frames") for r in self.reads) or not any(
             r.get("audio") or "audio_start" in r for r in self.reads
         ):
@@ -184,23 +228,27 @@ class Original:
     def illustrate(self, article):
         """Resolve an opt-in still from an already returned frame, never from prompt URLs."""
         available = {}
-        for read in self.reads:
-            for t in read.get("frames", []):
-                available.setdefault(f"unit-{int(t):06d}", set()).add(t)
+        for part in self.parts or [self]:
+            for read in part.reads:
+                for t in read.get("frames", []):
+                    absolute = part.offset + t
+                    if absolute < self.movie.duration:
+                        key = f"unit-{int(absolute):06d}"
+                        available.setdefault(key, set()).add((part.movie, t, absolute))
         size = 0
         for item in article.body.findall("p[@class='still']"):
             uid = item.get("data-source-units", "")
             if len(available.get(uid, ())) != 1 or uid in article.stills:
                 self.illustrated.append(dict(status="caption_only"))
                 continue
-            (pts,) = available[uid]
+            ((movie, local, pts),) = available[uid]
             try:
                 # Re-decode at presentation size. A seek rounding to a different frame
                 # must never silently substitute a different observation.
                 actual, data = frame(
-                    self.movie.path, max(0, pts - 0.0005), min(self.movie.width, 1280)
+                    movie.path, max(0, local - 0.0005), min(movie.width, 1280)
                 )
-                if abs(actual - pts) > 0.002 or size + len(data) > 6 * 1024 * 1024:
+                if abs(actual - local) > 0.002 or size + len(data) > 6 * 1024 * 1024:
                     raise ValueError("未取得可交付的已读画面")
             except (OSError, ValueError, subprocess.SubprocessError):
                 self.illustrated.append(dict(status="caption_only", pts=pts))
@@ -212,10 +260,17 @@ class Original:
     def instructions(self, reading, can_continue=True):
         tool = "video_read" if self.hosted else "movie.watch"
         text = (
-            f"材料为一整份 {self.movie.duration:.3f} 秒的 MP4，无转写。"
+            f"原片总长 {self.movie.duration:.3f} 秒，无转写。"
             '正文 data-source-units 只填直接证据所在的原片整数秒数，如 "28 132"。'
             "同一论据只标最有用的时刻，跨处才分列。不要重复枚举相邻秒数。"
         )
+        if len(self.parts) > 1:
+            last = self.parts[-1]
+            text += (
+                f"全片按时间顺序分段。当前只开放最后一段，长 {last.movie.duration:.3f} 秒。"
+                f"video_read 使用段内秒数，引用时先加 {last.offset:.6f} 秒再取整。"
+                "此前笔记使用全片秒数。合并接缝处重复内容，结合全部笔记交一份连贯报告。"
+            )
         if reading:
             text += (
                 f"用 {tool} 自主读取原声和画面。由你选时间、密度和清晰度。"
