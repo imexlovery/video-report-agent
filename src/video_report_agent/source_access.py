@@ -225,7 +225,8 @@ def inspect_source(source, *, cookies=None, check_audio=True, on_metadata=None,
             if not 0 < snapshot.get("duration_ms", 0) <= MAX_SECONDS * 1000:
                 return snapshot, jar, "ORIGINAL_VIDEO_INVALID", "SKIPPED"
             ready = _original_available(ydl, info)
-            return snapshot, jar, "READY" if ready else "UNAVAILABLE", "READY" if ready else "FAILED"
+            return ((snapshot, jar, "READY", "READY") if ready
+                    else (snapshot, jar, "UNAVAILABLE", "FAILED"))
         if capture is not None:
             capture["download_info"] = _download_info(info)
         available = (_open_media(ydl, info.get("formats") or []) if check_audio
@@ -271,7 +272,8 @@ def prepare_source_result(value, *, on_metadata=None, original=False):
     source = resolve_source(value)
     captured = {}
     snapshot, _, access, audio = inspect_source(
-        source, on_metadata=on_metadata, capture=captured, **({"original": True} if original else {}),
+        source, on_metadata=on_metadata, capture=captured,
+        **({"original": True} if original else {}),
     )
     public = {
         **_public_metadata(source, snapshot), "access": access, "audio": audio,

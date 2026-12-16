@@ -8,6 +8,8 @@ import time
 from pathlib import Path
 
 from .pipeline import write_json
+from .report_runtime.api import finish_uploads
+from .report_runtime.container import recover_stage
 from .retention import cleanup_cancelled_run, cleanup_original_media, cleanup_upload_scratch
 from .storage import Store
 from .style_edit import STYLE_DOCUMENTS, recover_interrupted_style
@@ -85,14 +87,18 @@ def generate(
             process.wait()
             # Docker tasks are supervised outside this process group. Wait for
             # parent-death cleanup before cancellation deletes generation files.
-            cleanup_upload_scratch(run)
             wait_for_cleanup(run)
+            recover_stage(run)
+            cleanup_upload_scratch(run)
             if recover_interrupted_style(run):
                 RunTrace(run).emit("style_recovered", "style-recovery", "style",
                                    status="fallback", reason="interrupted")
             store.capture(run, execution_id, names=STYLE_DOCUMENTS)
     path = run / "status.json"
     record = store.run(run.name)
+    if record["input"].get("next_runtime"):
+        finish_uploads(run, record["input"])
+        store.capture(run, execution_id, names=("next/receipt.json",))
     status = record["result"] or record["status"]
     if cancelled:
         status.update(state="CANCELLED", stage="CANCELLED", finished_at=time.time())

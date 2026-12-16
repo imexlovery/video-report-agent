@@ -81,7 +81,11 @@ def polish(session, draft, original):
         if not slots:
             return "skip:no_text", draft, original
         text = json.dumps({i: s["text"] for i, s in slots.items()}, ensure_ascii=False)
-        answer = session.ask("style", PROMPT + text, limit=2000)
+        # High-effort Responses can exhaust a 2k output budget on reasoning alone.
+        limit = (
+            6000 if session.provider == "openai-responses" and session.effort == "high" else 2000
+        )
+        answer = session.ask("style", PROMPT + text, limit=limit)
         revised = patch(draft, slots, answer)
         if revised == draft:
             return "unchanged", draft, original

@@ -9,6 +9,7 @@
 - `fetch-douyin` / `fetch-xiaohongshu` 默认匿名取平台字幕，可用时省去媒体下载，否则获取音频并生成 16 kHz WAV；仅明确需要登录时读取用户本机提供的 Cookie。备用导出脚本仅写本机文件。专用 fetch 入口止于取材；统一 preflight / fetch-source 与自动转写流水线已接入。见 [使用说明](cli.md#抖音与小红书取材)。
 - 可以独立复制 Skill 与模板，让自己的 AI Agent 阅读完整转写，也可以通过 `video-report generate` 执行下载到报告的完整流水线。
 - 显式切换到 [Next 报告运行时](report-runtime.md) 后，单个作者按需取证、保存草稿、对照引用和修改正文。支持普通转写、本地抽帧 OCR、选段音画与 Astra 从整份 MP4 自主取材。原片支持精读和速览。授权的托管原片精读也可保留选帧与时间链接，速览不插帧。精读由作者选择组件，程序按 Standard 模板渲染。转写精读默认开放自主绘图，可用 `--style-edit` 开启独立文风校订。用 `video-report-next --mp4` 可另存[逐段核对页](report-runtime.md#在本地对照原片)，在浏览器里回看原片。默认的 Pi 路径保持独立。
+- 可选 [Next 任务隔离和交付检查](report-runtime.md#任务权限与交付检查)。原片预检分别确认画面与音轨，转写预检会保留已有的非空简介。Responses 转写可显式开启联网辨名。长图渲染遇到损坏图片会报错，不缓存缺图成品。
 - 已有 Core 转写时，可单独使用 [Next 实验命令](cli.md#next)。支持离线准备输入、导入重排或明确调用 Pi 写正文。报告只保留来源标记与说明，不内嵌转写。
 - 自动流水线支持 Bilibili、YouTube、抖音、小红书的单视频及受限分享链接解析，最长 5 小时；CLI/Web 默认 `auto`，按作者字幕轨 → ai-zh → Paraformer V2 短路采用单路，Web 默认关闭旧的字幕融合 OCR。主动选源可做多路对照／融合；Core 保留旧显式 ASR-only/fused 调用。
 - `transcribe` 支持公开 YouTube 单视频，匿名依次选择原语言作者字幕、原语言自动字幕或 Paraformer V2 音频转写，交付 `transcript.md` 与规范单元。最长 5 小时，访问能力受上游和本机网络影响。见[文字稿来源](subtitle-sources.md)。

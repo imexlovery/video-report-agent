@@ -1,6 +1,7 @@
 """Do not infer the billing channel from a model ID shared across providers."""
 
 import time
+from decimal import Decimal
 
 from ..report_eval.costs import RATES, estimate, responses_cost
 from .catalog import info
@@ -26,6 +27,8 @@ def record_result(record, provider, result):
             record["reconnects"] = result["reconnects"]
         if result.get("media_reads") and "verified_windows" in result:
             record["verified_windows"] = result["verified_windows"]
+    if record.get("name") == "term-search":
+        record["web_search_calls"] = result.get("web_search_calls", 0)
     if raw is None:
         return
     try:
@@ -47,6 +50,10 @@ def record_result(record, provider, result):
         if cost is None:
             record["pricing_status"] = "unknown"
         else:
+            if record.get("web_search_calls"):
+                # Standard Responses web search, plus search content in token usage.
+                fee = Decimal("0.01") * record["web_search_calls"]
+                cost.update(web_search_usd=fee, total_usd=Decimal(str(cost["total_usd"])) + fee)
             record["api_equivalent" if provider == CODEX else "cost"] = cost
             if provider == CODEX and result.get("media_reads") and cost.get("context_threshold"):
                 # Codex reports a whole turn, including tool continuations. Its sum cannot

@@ -115,7 +115,9 @@ def mount(path: Path, destination: str) -> str:
     return f"type=bind,src={path.resolve()},dst={destination}"
 
 
-def launch_command(stage: Path, config: Path, pi_command: list[str], deadline: float) -> list[str]:
+def launch_command(
+    stage: Path, config: Path, pi_command: list[str], deadline: float, *, next_task=False
+) -> list[str]:
     if os.getuid() == 0:
         raise ValueError("Task controller must run as a non-root user")
     scope = os.getenv("PI_TASK_SCOPE", "video-report")
@@ -123,7 +125,7 @@ def launch_command(stage: Path, config: Path, pi_command: list[str], deadline: f
     name = "video-report-task-" + uuid.uuid4().hex
     expires = time.time() + max(0, deadline - time.monotonic())
     image = os.getenv("PI_TASK_IMAGE", "video-report-agent:linux-amd64")
-    metadata = json.loads((stage / "input.json").read_text())
+    metadata = {} if next_task else json.loads((stage / "input.json").read_text())
     search_env = []
     key_name = "DEEPSEEK_SEARCH_API_KEY"
     if metadata.get("term_correction", False):
@@ -145,8 +147,16 @@ def launch_command(stage: Path, config: Path, pi_command: list[str], deadline: f
         "PYTHONUNBUFFERED=1",
         "PLAYWRIGHT_BROWSERS_PATH=/opt/playwright",
         f"VIDEO_REPORT_PYTHON={IMAGE_PYTHON}",
-        "PI_CODING_AGENT_DIR=/tmp/pi-agent",
+        *([] if next_task else ["PI_CODING_AGENT_DIR=/tmp/pi-agent"]),
         *search_env,
+    ]
+    bootstrap = [] if next_task else [
+        "sh",
+        "-c",
+        'mkdir -p "$HOME" /tmp/pi-agent; cp /pi-config/*.json /tmp/pi-agent/; '
+        'if [ -f /pi-config/term-search-key ]; then '
+        f'export {key_name}="$(cat /pi-config/term-search-key)"; fi; exec "$@"',
+        "task-pi",
     ]
     create = [
         "docker",
@@ -187,19 +197,13 @@ def launch_command(stage: Path, config: Path, pi_command: list[str], deadline: f
         str(TASK_PATH),
         "--mount",
         mount(stage, str(TASK_PATH)),
-        "--mount",
-        mount(config, "/pi-config") + ",readonly",
+        *([] if next_task else ["--mount", mount(config, "/pi-config") + ",readonly"]),
         "--entrypoint",
         "/usr/bin/env",
         image,
         "-i",
         *task_env,
-        "sh",
-        "-c",
-        'mkdir -p "$HOME" /tmp/pi-agent; cp /pi-config/*.json /tmp/pi-agent/; '
-        'if [ -f /pi-config/term-search-key ]; then '
-        f'export {key_name}="$(cat /pi-config/term-search-key)"; fi; exec "$@"',
-        "task-pi",
+        *bootstrap,
         *pi_command,
     ]
     return [

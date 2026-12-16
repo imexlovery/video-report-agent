@@ -168,8 +168,8 @@ def create_run(
     if runtime_name == "next" and not transcript_only:
         from .report_runtime.config import credential, media_capable, selection, settings
 
-        if model_recovery or report_inspection:
-            raise ValueError("Next 不使用 Pi 的回退或检查器")
+        if model_recovery:
+            raise ValueError("Next 不使用 Pi 的回退")
         spec = model_selection or {}
         if not isinstance(spec, dict) or set(spec) - {"provider", "model", "thinking"}:
             raise ValueError("Next 只接受模型和档位")
@@ -186,6 +186,10 @@ def create_run(
             public=hosted,
             provider=model_selection["provider"],
         )
+        if (term_correction and model_selection["provider"] == "openai-responses"
+                and native["next_runtime"]["strategy"] == "agent"
+                and os.getenv("VREPORT_TERM_SEARCH") == "1"):
+            native["next_runtime"]["term_search"] = True
         if screen_ocr:
             from .report_runtime.media import ocr_available
 
@@ -842,16 +846,19 @@ def generate(
             ) as detail:
                 if native:
                     from .report_runtime.bridge import generate_report
+                    from .report_runtime.container import isolated, run_isolated
 
                     try:
-                        session = generate_report(run, metadata, video)
+                        generate_next = run_isolated if isolated() else generate_report
+                        session = generate_next(run, metadata, video)
                         detail.update(runtime="next", requests=len(session.calls))
                     finally:
                         store.capture(
                             run,
                             execution_id,
                             names=("next/receipt.json", "next/observations.json",
-                                   "next/before-check.txt", "next/draft.txt", "next/final.txt"),
+                                   "next/before-check.txt", "next/draft.txt", "next/final.txt",
+                                   "next/inspection.json"),
                         )
                 else:
                     asyncio.run(runner.run(run))

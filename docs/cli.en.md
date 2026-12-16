@@ -2,6 +2,8 @@
 
 [Next](report-runtime.md) supports Codex with ChatGPT sign-in, the OpenAI Responses API, OpenAI-compatible Chat Completions, DeepSeek, and Gemini. Set `VREPORT_RUNTIME=next` and explicitly choose `VREPORT_PROVIDER` or pass `--runtime next --provider …` to generate. Use `uv run video-report-next --provider openai-codex --doctor` for a local check. API adapters require their own keys and never fall back to the subscription.
 
+For URL generation, `--report-inspection` checks the delivered Next page in a browser. Standard supports `--style-edit`. Explicitly enabling `VREPORT_TERM_SEARCH=1` alongside `--term-correction` allows the Responses author to request one cited name lookup within the call budget. Without an explicit runtime the existing URL command still uses Pi.
+
 For local files, `video-report-next` runs independently of Pi. Choose `--transcript` for a Core transcript, `--native` for the windowed reader or `--mp4` for autonomous playback. The following example lets Astra request sound and frames from a single local file through the Codex subscription. Only supply media you may share with the selected model. Use a new output directory. Open `report.html` to read the result and `receipt.json` to inspect usage and playback. Add `--stills` only if you may retain selected frames in the report.
 
 ```sh
@@ -19,7 +21,7 @@ Use a single-video URL or share text containing one link from Bilibili, YouTube,
 Video URL or share text
   → detect the platform and fetch usable subtitles, or extract and transcribe audio
   → canonical transcript (text, source IDs, times)
-  → Pi RPC + video-report Skill → HTML
+  → Next author and renderer or Pi RPC + video-report Skill → HTML
   → Chromium PNG export
 ```
 

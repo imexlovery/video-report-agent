@@ -1,5 +1,6 @@
 """Stateless Responses, optionally with the server's native MP4 reader."""
 
+import hmac
 import json
 import re
 from time import monotonic
@@ -15,17 +16,28 @@ from .original import hosted_reads
 FILES = "https://api.openai.com/v1/files"
 
 
-def _delete_upload(original, headers, file_id):
+def _proof(headers, file_id):
+    # Never let an edited receipt authorize a DELETE on an unrelated account/file.
+    return hmac.digest(
+        headers["Authorization"].encode(), ("vreport-upload:" + file_id).encode(), "sha256"
+    ).hex()
+
+
+def _delete_upload(original, headers, file_id, timeout=30):
     try:
         response = httpx.delete(
-            f"{FILES}/{file_id}", headers=headers, timeout=30, follow_redirects=False
+            f"{FILES}/{file_id}", headers=headers, timeout=timeout, follow_redirects=False
         )
         if response.status_code == 404:
+            original.upload.pop("pending_file_id", None)
+            original.upload.pop("proof", None)
             original.upload["cleanup"] = "absent"
             return
         response.raise_for_status()
         result = response.json()
         if result.get("id") == file_id and result.get("deleted") is True:
+            original.upload.pop("pending_file_id", None)
+            original.upload.pop("proof", None)
             original.upload["cleanup"] = "deleted"
             return
     except (httpx.HTTPError, ValueError, AttributeError):
@@ -60,10 +72,55 @@ def _reference(original, headers):
             raise ValueError("未返回有效的视频文件编号")
         original.cleanup.callback(_delete_upload, original, headers, file_id)
         original.file_id = file_id
-        original.upload.update(cleanup="pending")
+        original.upload.update(
+            cleanup="pending", pending_file_id=file_id, proof=_proof(headers, file_id)
+        )
+        if original.checkpoint:
+            original.checkpoint()
         if uploaded.get("bytes") != path.stat().st_size:
             raise ValueError("上传回执与原片大小不符")
     return dict(type="input_video_reference", execution="server", file_id=original.file_id)
+
+
+def finish_uploads(run, metadata):
+    """Reap uploads if the author died after Files acknowledged receipt."""
+    from types import SimpleNamespace
+
+    from . import scope
+    from .config import RESPONSES
+
+    options = metadata.get("next_runtime") or {}
+    path = run / "next/receipt.json"
+    if (
+        not options.get("original")
+        or not path.is_file()
+        or path.is_symlink()
+        or (metadata.get("model_selection") or {}).get("provider") != RESPONSES
+    ):
+        return
+    try:
+        headers = auth_headers(scope.get("OPENAI_API_KEY"))
+        data = json.loads(path.read_text())
+        upload = data["playback"]["upload"]
+        changed = False
+        for entry in [upload, *(p["upload"] for p in upload.get("parts", []))]:
+            file_id = entry.get("pending_file_id")
+            if (
+                entry.get("cleanup") not in ("pending", "unconfirmed")
+                or not isinstance(file_id, str)
+                or not re.fullmatch(r"file-[a-zA-Z0-9_-]{1,200}", file_id)
+                or not hmac.compare_digest(entry.get("proof", ""), _proof(headers, file_id))
+            ):
+                continue
+            _delete_upload(SimpleNamespace(upload=entry), headers, file_id, timeout=5)
+            changed = True
+        if changed:
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2))
+            tmp.replace(path)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        # Keep the original record and the requested expiry when verification fails.
+        return
 
 
 def content_blocks(prompt, media, shared):

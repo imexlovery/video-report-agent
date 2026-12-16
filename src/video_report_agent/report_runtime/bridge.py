@@ -77,11 +77,22 @@ def validate_route(metadata):
                 *pair
             ):
                 raise ValueError("取证能力变更")
+        if options.get("term_search"):
+            from .config import RESPONSES
+
+            if (
+                chosen["provider"] != RESPONSES
+                or not options.get("terms")
+                or options.get("original")
+                or scope.get("VREPORT_TERM_SEARCH") != "1"
+            ):
+                raise ValueError("原任务的查词授权已变更")
         if options.get("standby"):
             from .config import RESPONSES, standby_route
 
             if (
-                not options.get("public") or chosen["provider"] != RESPONSES
+                not options.get("public")
+                or chosen["provider"] != RESPONSES
                 or options["standby"] != standby_route()
             ):
                 raise ValueError("备用渠道配置已变化")
@@ -131,9 +142,14 @@ def generate_report(run: Path, metadata: dict, video=None):
         if options["verify"] and options.get("native_media", True) != session.supports_native:
             raise ValueError("音画授权范围已变化")
         session.hosted = options["public"]
+        session.term_search = (
+            options.get("term_search") is True and not original and options["terms"]
+        )
         session.standby = options.get("standby")
-        stills = original and metadata["report_mode"] == "standard" and (
-            not session.hosted or options.get("stills") is True
+        stills = (
+            original
+            and metadata["report_mode"] == "standard"
+            and (not session.hosted or options.get("stills") is True)
         )
         alternate = options.get("fallback")
         if alternate:
@@ -165,7 +181,9 @@ def generate_report(run: Path, metadata: dict, video=None):
             from ..next_report.standard import render_standard
 
             html = render_standard(
-                article, public=True, origin="音画直读" if original else "精读",
+                article,
+                public=True,
+                origin="音画直读" if original else "精读",
                 allow_stills=stills,
             )
         else:
@@ -173,6 +191,10 @@ def generate_report(run: Path, metadata: dict, video=None):
         if 'id="sources"' in html or "<script" in html:
             raise ValueError("未能移除原文数据")
     (run / "report.html").write_text(html)
+    if metadata.get("report_inspection"):
+        from .inspection import inspect
+
+        inspect(run)
     return session
 
 

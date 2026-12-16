@@ -38,6 +38,9 @@ def indexed_material(transcript):
     return shared_material("\n".join(lines)) if seen else ""
 
 
+AUXILIARY = {"style", "diagram", "check", "term-search"}
+
+
 class Backend(Protocol):
     def __call__(self, model: str, effort: str, prompt: str, media: list, limit: int) -> dict: ...
 
@@ -76,6 +79,7 @@ class Session:
     strategy: str = field(default="workflow", kw_only=True)
     terms: bool = field(default=False, kw_only=True)
     verify: bool = field(default=False, kw_only=True)
+    term_search: bool = field(default=False, kw_only=True)
     screen_ocr: bool = field(default=False, kw_only=True)
     check_layout: bool = field(default=False, init=False)
     supports_native: bool = field(init=False)
@@ -157,7 +161,7 @@ class Session:
             if retry_prompt is not None:
                 prompt = retry_prompt(self.max_calls - len(self.calls))
 
-    def _attempt(self, name, prompt, media, limit, switch_reason=None):
+    def _attempt(self, name, prompt, media, limit, switch_reason=None, *, backend=None):
         if (
             media
             and not self.supports_native
@@ -166,6 +170,8 @@ class Session:
             raise ValueError("该路径不支持音视频")
         if media and not self.supports_media:
             raise ValueError("此模型未启用音画输入")
+        if self.trace_root and (self.trace_root / "cancel.requested").exists():
+            raise ValueError("任务已取消")
         start = time.monotonic()
         record = dict(
             name=name,
@@ -189,9 +195,9 @@ class Session:
             attempt=number,
             provider=self.provider,
             model=self.model,
-            thinking=self.effort,
+            thinking="low" if name == "term-search" else self.effort,
             operation=name,
-            agent_role="auxiliary" if name in ("style", "diagram", "check") else "main",
+            agent_role="auxiliary" if name in AUXILIARY else "main",
             requested_at=record["started_at"],
             recovery_action="switch_model" if switch_reason else None,
             switch_reason=switch_reason,
@@ -201,7 +207,9 @@ class Session:
             with RunTrace(self.trace_root or self.output).span(
                 "model", operation=name, redact_error=True
             ):
-                result = self.backend(self.model, self.effort, prompt, media or [], limit)
+                result = (backend or self.backend)(
+                    self.model, self.effort, prompt, media or [], limit
+                )
             with self._io:
                 record_result(record, self.provider, result)
             reading = self.original and media and media[0].get("type") == "original_mp4"
@@ -434,6 +442,8 @@ class Session:
                     if review_player:
                         source_size = self.original.movie.path.stat().st_size
                     self.original.prepare(self.output, self.max_calls, video_title)
+                    for part in self.original.parts or [self.original]:
+                        part.checkpoint = self.progress
                     source = self.original.parts[-1] if self.original.parts else self.original
                     self.media = [dict(type="original_mp4", source=source)]
                 elif self.native:
@@ -513,7 +523,7 @@ class Session:
             )
             self.snapshot(data)
             last = next(
-                (c for c in reversed(self.calls) if c["name"] not in ("style", "diagram", "check")),
+                (c for c in reversed(self.calls) if c["name"] not in AUXILIARY),
                 {},
             )
             attempts.emit(

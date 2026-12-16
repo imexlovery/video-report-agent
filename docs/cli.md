@@ -1,6 +1,8 @@
 # Video Report CLI 使用指南
 
-[Next 独立运行时](report-runtime.md)支持 Codex 订阅、OpenAI Responses、兼容 Chat Completions、DeepSeek 和 Gemini 官方接口。URL 任务选 `video-report generate --runtime next --provider …`。已有材料用 `video-report-next`，显式选择 Provider。以下介绍默认 Pi 流程及可选的 Next 入口。
+[Next 独立运行时](report-runtime.md)支持 Codex 订阅、OpenAI Responses、兼容 Chat Completions、DeepSeek 和 Gemini 官方接口。URL 任务选 `video-report generate --runtime next --provider …`。已有材料用 `video-report-next`，显式选择 Provider。以下介绍默认 Pi 流程及可选的 Next 入口。未设置运行时时沿用 Pi。独立命令 `video-report-next` 始终使用 Next。兼容命令 `video-report next --generate` 遵循 `VREPORT_RUNTIME`，不能仅凭命令名判断渠道。
+
+在 URL 生成中，`--report-inspection` 用浏览器检查 Next 最终交付页，`--style-edit` 只用于标准阅读。需要联网辨名时，在 Responses 路径同时设置 `VREPORT_TERM_SEARCH=1` 与 `--term-correction`。详见[工具与隔离](report-runtime.md#任务权限与交付检查)。
 
 简体中文 | [English](cli.en.md) · [项目首页](../README.md)
 

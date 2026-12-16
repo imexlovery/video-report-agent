@@ -23,7 +23,8 @@ def main():
         run.add_argument("url")
         if command == "generate":
             run.add_argument("--no-diagrams", action="store_true", help="关闭按需图示")
-            run.add_argument("--runtime", choices=["pi", "next"])
+            run.add_argument("--runtime", choices=["pi", "next"],
+                             help="覆盖 VREPORT_RUNTIME，未配置时沿用 Pi")
             run.add_argument("--provider")
             run.add_argument("--model", help="Next 模型")
             run.add_argument("--thinking", "--effort", dest="effort")
@@ -31,7 +32,8 @@ def main():
         login.add_argument("--browser", help="仅需要登录时读取本机所选浏览器")
         login.add_argument("--cookies", type=Path, help="仅需要登录时读取本机 Cookie 文件")
         run.add_argument("--report-mode", choices=["standard", "brief"], default="standard")
-        run.add_argument("--report-inspection", action="store_true", help="初稿后运行报告检查")
+        run.add_argument("--report-inspection", action="store_true",
+                         help="Pi 检查初稿，Next 交付前检查手机和桌面布局")
         run.add_argument("--style-edit", action=argparse.BooleanOptionalAction, default=None,
                          help="独立文风校订（Pi 默认开启，Next agent 精读默认关闭）")
         run.add_argument("--term-correction", action="store_true", help="核对并修正名称与术语")

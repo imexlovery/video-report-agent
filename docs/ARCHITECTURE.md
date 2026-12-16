@@ -30,6 +30,9 @@
 
 ## Next 离线重排与独立运行时
 
+执行入口可用 `VREPORT_TASK_ISOLATION=docker` 单独隔离 Next 作者。与 Pi 复用任务监督器、独立网络、只读镜像和资源上限。只挂载本次临时目录，按受理时的授权通过标准输入传递凭据，原片在本次目录内硬链接。控制端退出后先确认挂载释放，再恢复回执并回收临时材料。作者只访问本次提供的工具。查词、浏览器检查与上传清理见[运行时说明](report-runtime.md#任务权限与交付检查)。
+
+
 [`next_report`](../src/video_report_agent/next_report/) 是 [`video-report next`](cli.md#next) 的独立入口。直接读取 Core 的 `transcript.md`。可选音画记录按单元 ID、原文摘录和时间交集定位。原稿与观察保留各自的编号、状态和冲突指向。准备输入时只在对应原文之后插入一次局部记录。没有记录的转写整体原样使用。程序只校验定位关系，无法判定哪种说法正确。
 
 `--generate` 在默认 Pi 配置下使用 [Next 写作要求](../src/video_report_agent/next_report/writing.txt)，通过 Local Pi RPC 一次提交完整输入，不提供文件或命令工具。与原入口共用进程管理、事件消费和完成判断。只取正常结束的最终助手文本。导入旧稿直接从正文处理开始，无 Pi 会话。程序按允许的语义标签重建正文、校验引用，把文字来源与音画来源分别写进 `data-source-units` 和 `data-source-evidence`，最后套用内置阅读器。转写与核查记录留在工作目录，未绑定的导入稿不补造出处。

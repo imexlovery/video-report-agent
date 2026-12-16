@@ -3,6 +3,7 @@
 import base64
 import math
 import subprocess
+from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -124,6 +125,7 @@ class Original:
     cleanup: ExitStack = field(default_factory=ExitStack)
     file_id: str | None = field(default=None, repr=False)
 
+    checkpoint: Callable | None = field(default=None, repr=False, kw_only=True)
     offset: float = 0
     parts: list["Original"] = field(default_factory=list)
 

@@ -1,0 +1,216 @@
+"""Run only the Next author in a bounded task container, using the common supervisor."""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+from ..report_content import _read_video_description
+from ..task_container import IMAGE_PYTHON, launch_command, wait_for_cleanup
+from . import config, scope
+from .bridge import NativeFailure, generate_report, validate_route
+from .playback import InvalidMovie
+
+
+def isolated():
+    mode = os.getenv("VREPORT_TASK_ISOLATION", "local")
+    if mode not in ("local", "docker"):
+        raise ValueError("VREPORT_TASK_ISOLATION 仅支持 local 或 docker")
+    return mode == "docker"
+
+
+def task_settings(metadata):
+    # Never transfer the application environment, private profiles or a login directory.
+    provider = metadata["model_selection"]["provider"]
+    if provider == config.CODEX:
+        raise ValueError("订阅登录态仅在本地使用，不能交给任务容器")
+    options = metadata["next_runtime"]
+    names = [config.credential(provider), "VREPORT_ROUTE_REF"]
+    if provider == config.CHAT:
+        names.extend(
+            "VREPORT_CHAT_" + s
+            for s in ("BASE_URL", "TOKEN_FIELD", "RATES", "METADATA", "CATALOG", "IMAGE_MODELS")
+        )
+    if options.get("standby"):
+        names.extend(
+            "VREPORT_STANDBY_" + s for s in ("ENABLED", "BASE_URL", "API_KEY", "MODEL", "RATES")
+        )
+    if options.get("term_search"):
+        names.append("VREPORT_TERM_SEARCH")
+    return {k: scope.get(k) for k in names if scope.get(k) is not None}
+
+
+def recover_stage(run):
+    """Called after supervisor cleanup, including cancellation and worker death."""
+    stage = run / ".next-job"
+    if not stage.is_dir() or stage.is_symlink():
+        return
+    source = stage / "next"
+    target = run / "next"
+    if source.is_dir() and not source.is_symlink() and not target.is_symlink():
+        target.mkdir(exist_ok=True)
+        for name in (
+            "receipt.json",
+            "observations.json",
+            "before-check.txt",
+            "draft.txt",
+            "final.txt",
+            "inspection.json",
+        ):
+            path = source / name
+            if not path.is_symlink() and path.is_file():
+                path.replace(target / name)
+    shutil.rmtree(stage)
+    (run / ".next-controller.json").unlink(missing_ok=True)
+
+
+def reconcile_stage(run):
+    """Called only after the queue lock is held and the worker is known to have exited."""
+    from ..task_cleaner import docker
+
+    stage = run / ".next-job"
+    if run.is_symlink() or not stage.is_dir() or stage.is_symlink():
+        return False
+    marker = run / "task-supervisor.pid"
+    if marker.exists():
+        try:
+            done = run / "task-cleanup.json"
+            if not (done.is_file() and json.loads(done.read_text()).get("cleaned") is True):
+                owner = json.loads((run / ".next-controller.json").read_text())
+                name = owner["name"]
+                if owner["scope"] != os.getenv("PI_TASK_SCOPE", "video-report") or not re.fullmatch(
+                    r"video-report-task-[a-f0-9]{32}", name
+                ):
+                    return False
+                # The daemon can finish a timed-out create after the client exits.
+                # Leave all mounted data in place while the cleaner owns a live task.
+                if time.time() - owner["created"] < 60:
+                    return False
+                for kind in ("container", "network"):
+                    options = ["--all"] if kind == "container" else []
+                    rows = docker(
+                        kind,
+                        "ls",
+                        *options,
+                        "-q",
+                        "--filter",
+                        "label=video-report.task-id=" + name,
+                        "--filter",
+                        "label=video-report.scope=" + owner["scope"],
+                    )
+                    if rows.stdout.strip():
+                        return False
+            marker.unlink(missing_ok=True)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            return False
+    recover_stage(run)
+    return True
+
+
+def run_isolated(run, metadata, video):
+    validate_route(metadata)
+    deadline = float(os.getenv("VIDEO_REPORT_RUN_DEADLINE", time.monotonic() + 1800))
+    settings = task_settings(metadata)
+    stage = run / ".next-job"
+    stage.mkdir(mode=0o700)
+    marker = run / "task-supervisor.pid"
+    try:
+        # All links are to ordinary files in this run. Stream the secrets over stdin.
+        for name in ("model-attempts.jsonl", "run.trace.jsonl"):
+            (run / name).touch()
+            os.link(run / name, stage / name)
+        if not metadata["next_runtime"].get("original"):
+            shutil.copyfile(run / "transcript.md", stage / "transcript.md")
+        if video:
+            if video.is_symlink() or not video.resolve().is_relative_to(run.resolve()):
+                raise ValueError("任务视频路径无效")
+            os.link(video, stage / "source.mp4")
+        safe = {
+            k: metadata[k]
+            for k in (
+                "next_runtime",
+                "model_selection",
+                "report_mode",
+                "report_inspection",
+                "title",
+                "attribution",
+            )
+            if k in metadata
+        }
+        safe["description"] = _read_video_description(run) or ""
+        (stage / "input.json").write_text(json.dumps(safe))
+        if (run / "cancel.requested").exists():
+            raise NativeFailure("任务已取消")
+        command = launch_command(
+            stage,
+            run / ".next-control",
+            [IMAGE_PYTHON, "-m", "video_report_agent.report_runtime.container"],
+            deadline,
+            next_task=True,
+        )
+        (run / "task-cleanup.json").unlink(missing_ok=True)
+        (run / ".next-controller.json").write_text(
+            json.dumps(
+                dict(
+                    name=command[command.index("--name") + 1],
+                    scope=os.getenv("PI_TASK_SCOPE", "video-report"),
+                    created=time.time(),
+                )
+            )
+        )
+        marker.write_text("pending")
+        try:
+            process = subprocess.Popen(command, stdin=subprocess.PIPE, start_new_session=True)
+        except OSError:
+            marker.unlink(missing_ok=True)
+            raise
+        marker.write_text(str(process.pid))
+        expires = time.time() + max(0, deadline - time.monotonic())
+        process.communicate(json.dumps([settings, expires]).encode())
+        wait_for_cleanup(run)
+        if (stage / "invalid-movie").is_file():
+            from ..ingest import UrlIngestError
+
+            raise UrlIngestError("ORIGINAL_VIDEO_INVALID", "原片需要对齐的画面和原声。")
+        result = stage / "report.html"
+        if process.returncode or not result.is_file() or result.is_symlink():
+            raise NativeFailure("Next 隔离任务未正常交付")
+        receipt = json.loads((stage / "next/receipt.json").read_text())
+        if receipt.get("status") != "ok":
+            raise NativeFailure("Next 隔离任务没有完成回执")
+        result.replace(run / "report.html")
+        return SimpleNamespace(calls=receipt["calls"], stages=receipt["stages"])
+    finally:
+        if not marker.exists():
+            recover_stage(run)
+
+
+def main():
+    from ..ingest import UrlIngestError
+
+    root = Path.cwd()
+    settings, expires = json.load(sys.stdin)
+    os.environ.update(settings)
+    os.environ["VIDEO_REPORT_RUN_DEADLINE"] = str(time.monotonic() + expires - time.time())
+    Path.home().mkdir(exist_ok=True)
+    video = root / "source.mp4"
+    try:
+        generate_report(
+            root, json.loads((root / "input.json").read_text()), video if video.exists() else None
+        )
+    except (InvalidMovie, UrlIngestError):
+        (root / "invalid-movie").touch()
+        return 1
+    except Exception:
+        # The receipt and trace have sanitized failure categories.
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
