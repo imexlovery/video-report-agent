@@ -44,7 +44,9 @@ uv run python -m video_report_agent.report_runtime --provider openai-chat --disc
 
 - describe 和 list-models 离线读取目录，不需要 Key。doctor 检查本机配置。discover 是显式只读请求，携带该 Provider 的凭据访问模型列表，不发报告材料或调用生成；Codex 不提供此查询。供应商可能不提供列表接口，部分返回的模型也可能不适合写作。
 - refresh-catalog 匿名读取 [公开模型数据](https://models.dev/api.json)，成功后原子更新 ~/.cache/vreport/models-dev.json.gz。可通过 VREPORT_CATALOG_PATH 指定缓存文件。VREPORT_CATALOG_TTL_HOURS 默认 0，设成 24 后，启动 Service 或执行生成 CLI 时按过期时间检查一次；失败沿用现有版本。没有守护进程，常驻服务的进程外更新可由显式刷新命令完成。
-- 兼容接口优先按配置的 VREPORT_CHAT_CATALOG 目录名匹配，否则要求基址唯一匹配。仅按相同的模型名不能跨供应商套价。未知网关可用 VREPORT_CHAT_IMAGE_MODELS 指定逗号分隔的图片模型 ID，用 VREPORT_CHAT_RATES 指定 JSON，例如 `{"org/model":[1,0.25,4]}`，分别为每百万普通输入、缓存命中、输出的美元单价。覆盖只按实际回执模型名精确匹配。
+- 兼容接口优先按配置的 VREPORT_CHAT_CATALOG 目录名匹配，否则要求基址唯一匹配。仅按相同的模型名不能跨供应商套价。未知网关可用 VREPORT_CHAT_IMAGE_MODELS 指定逗号分隔的图片模型 ID，用 VREPORT_CHAT_RATES 指定 JSON，例如 `{"org/model":[1,0.25,4]}`，分别为每百万普通输入、缓存命中、输出的美元单价。可追加第四项缓存写入价。覆盖只按实际回执模型名精确匹配。
+- 兼容网关可用 `catalog.discover("openai-chat", details_for=model)` 读取唯一匹配项的上下文、最大输出、图像、推理能力及四项报价。只读取这些字段；基本列表仍返回模型 ID。调用方可在任务作用域内设置 `VREPORT_CHAT_METADATA`，内容为模型 ID 到 GatewayMetadata 的 JSON 映射。兼容请求的输出预算取阶段上限、已知最大输出和上下文的最小值。未指定输出参数时仍由网关决定，输入与输出合计是否可用取决于网关分词和媒体开销。
+- 手动价格优先于已识别报价。网关单价须明确为 USD/1M 或 USD 与 per_million_tokens，四项明确全零时按零报价估算，不能据此断定实际免费。非零报价单位不明、缺少所需分项或计数不完整时保留未计价。四项全零且总输入和输出有效时，缓存命中数缺失不影响零估值。
 - 回执区分 API 估算与订阅等价费用。优先按目录的输入、缓存、输出、音频和上下文分档估算。目录未提供的 12 小时写入等特殊费率仅对已知 OpenAI 型号回退到内置价表，不会更换实际调用渠道。DeepSeek 官方按 UTC 的工作日高峰时段估算，尚未扣除中国节假日，实际以[官方账单](https://api-docs.deepseek.com/quick_start/pricing)为准。用量缺项、缓存未拆清或价格无法确认时不补零，不代表免费。
 - 使用 `--transcript transcript.md --image shot.png` 可直接附图，重复指定最多 12 张 JPEG 或 PNG，总计不超过 12 MiB。图像核查只取时间窗静帧，拒绝听觉标签。Gemini 原生视频用 FFmpeg 将所选时间窗转成带原声的 MP4，先以 1 FPS、360p 预处理，再用 videoMetadata.fps 指定抽样。内联请求保守限制为 18 MiB；超限需缩短窗口，不自动上传大文件或换计费渠道。
 

@@ -159,6 +159,8 @@ def calls(run):
         usage = counts(item.get("usage"))
         if item.get("cost"):
             usage["cost"] = {"total": float(item["cost"]["total_usd"])}
+            if item["cost"].get("source") in ("operator", "gateway"):
+                usage["cost"]["source"] = item["cost"]["source"]
         results.append(
             dict(
                 stage=item["name"],

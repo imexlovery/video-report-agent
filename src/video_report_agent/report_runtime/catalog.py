@@ -11,8 +11,10 @@ import zlib
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 import httpx
+from pydantic import BaseModel, ConfigDict, Field
 
 from . import scope
 
@@ -73,6 +75,7 @@ def compact(raw):
                 inputs=modes.get("input", []),
                 cost=m.get("cost", {}),
                 context=m.get("limit", {}).get("context"),
+                max_output=m.get("limit", {}).get("output"),
                 reasoning=m.get("reasoning"),
                 efforts=next(
                     (
@@ -173,6 +176,51 @@ def entries(provider):
     return database()["providers"].get(namespace(provider), {}).get("models", {})
 
 
+RATE_KEYS = ("input", "cache_read", "output", "cache_write")
+
+
+class GatewayMetadata(BaseModel):
+    """Only data fields, never transport settings from a remote model list."""
+
+    model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
+    context: int | None = Field(default=None, gt=0, le=2**53 - 1)
+    max_output: int | None = Field(default=None, gt=0, le=2**53 - 1)
+    reasoning: bool | None = None
+    image: bool | None = None
+    cost: dict[Literal["input", "cache_read", "output", "cache_write"], float] = Field(
+        default_factory=dict
+    )
+    usd_per_million: bool = False
+
+    @classmethod
+    def from_row(cls, row):
+        limits = row.get("limit") or {}
+        modes = (row.get("modalities") or {}).get("input")
+        cost = row.get("cost") or {}
+        rates = {k: cost[k] for k in RATE_KEYS if cost.get(k) is not None}
+        if any(not valid_rate(v) for v in rates.values()):
+            raise ValueError("无效网关价格")
+        return cls(
+            context=limits.get("context"),
+            max_output=limits.get("output"),
+            reasoning=row.get("reasoning"),
+            image="image" in modes if isinstance(modes, list) else None,
+            cost=rates,
+            usd_per_million=(cost.get("unit") == "USD/1M" and cost.get("currency") in (None, "USD"))
+            or (cost.get("currency") == "USD" and cost.get("unit") == "per_million_tokens"),
+        )
+
+    def priced(self):
+        # Four explicit zeros have the same value in every currency and scale.
+        if not all(valid_rate(v) for v in self.cost.values()):
+            raise ValueError("无效网关价格")
+        return (
+            "input" in self.cost
+            and "output" in self.cost
+            and (self.usd_per_million or (len(self.cost) == 4 and not any(self.cost.values())))
+        )
+
+
 def info(provider, model):
     ns = namespace(provider)
     db = database()
@@ -184,6 +232,24 @@ def info(provider, model):
         modes = sorted(set(modes) | {"image"})
     rates = item.get("cost", {})
     source = "models.dev"
+    if provider == "openai-chat" and scope.get("VREPORT_CHAT_METADATA"):
+        raw = json.loads(scope.get("VREPORT_CHAT_METADATA")).get(model)
+        if raw is not None:
+            meta = GatewayMetadata.model_validate(raw)
+            item = {
+                **item,
+                **meta.model_dump(
+                    exclude_none=True, include={"context", "max_output", "reasoning"}
+                ),
+            }
+            if meta.reasoning is False:
+                item["efforts"] = []
+            if meta.image is not None:
+                modes = sorted((set(modes) - {"image"}) | ({"image"} if meta.image else set()))
+            if meta.cost:
+                rates = meta.cost if meta.priced() else {}
+                source = "gateway" if rates else "unverified"
+
     if provider == "openai-chat" and scope.get("VREPORT_CHAT_RATES"):
         try:
             overrides = json.loads(scope.get("VREPORT_CHAT_RATES"))
@@ -193,14 +259,14 @@ def info(provider, model):
                 row = overrides[model]
                 if (
                     not isinstance(row, list)
-                    or len(row) != 3
+                    or len(row) not in (3, 4)
                     or not all(valid_rate(v) for v in row)
                 ):
                     raise ValueError
-                rates = dict(zip(("input", "cache_read", "output"), row, strict=True))
+                rates = dict(zip(RATE_KEYS[: len(row)], row, strict=True))
                 source = "operator"
         except (TypeError, ValueError, OverflowError):
-            raise ValueError("VREPORT_CHAT_RATES 应为模型 ID 到三项美元单价的映射") from None
+            raise ValueError("VREPORT_CHAT_RATES 应为模型 ID 到三或四项美元单价的映射") from None
     return dict(
         rate_source=source,
         catalog=ns,
@@ -209,6 +275,7 @@ def info(provider, model):
         updated=db["updated"],
         inputs=modes,
         context=item.get("context"),
+        max_output=item.get("max_output"),
         reasoning=item.get("reasoning"),
         efforts=item.get("efforts", []),
         deprecated=item.get("deprecated", False),
@@ -220,7 +287,7 @@ def valid_rate(v):
     return type(v) in (int, float) and math.isfinite(v) and v >= 0
 
 
-def discover(provider):
+def discover(provider, *, details_for=None):
     """Explicit list-only lookup; do not treat catalog presence as authorization."""
     from ..report_eval.direct import auth_headers
     from . import config
@@ -246,6 +313,11 @@ def discover(provider):
         result.raise_for_status()
         data = result.json()
         if provider != config.GEMINI:
+            if details_for is not None and provider == config.CHAT:
+                rows = [m for m in data["data"] if m.get("id") == details_for]
+                if len(rows) != 1:
+                    raise LookupError("接口未返回唯一匹配模型")
+                return GatewayMetadata.from_row(rows[0])
             names.update(m["id"] for m in data["data"])
             break
         names.update(

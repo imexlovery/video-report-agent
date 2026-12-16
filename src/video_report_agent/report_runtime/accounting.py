@@ -31,7 +31,7 @@ def record_result(record, provider, result):
     try:
         quote = info(provider, model)
         cost = None
-        if quote["matched"] or quote["rate_source"] == "operator":
+        if quote["matched"] or quote["rate_source"] in ("operator", "gateway"):
             cost = price(quote, raw, record.get("started_at", time.time()))
         if cost is None and model in RATES:
             if (

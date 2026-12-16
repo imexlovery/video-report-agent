@@ -311,3 +311,110 @@ def test_catalog_response_cache_writes():
     record_result(record, config.RESPONSES, dict(model=config.ASTRA, usage=usage))
     assert record["cost"]["total_usd"] == Decimal("0.001192")
     assert record["cost"]["source"] == "built-in"
+
+
+def test_gateway_metadata_and_output_limit(monkeypatch):
+    from video_report_agent.report_runtime import chat
+
+    monkeypatch.setenv("VREPORT_CHAT_BASE_URL", "https://example.invalid/v1")
+    row = dict(
+        id="fixture",
+        limit=dict(context=1000000, output=512),
+        modalities=dict(input=["text", "image"]),
+        reasoning=True,
+        api_key="ignored",
+        base_url="ignored",
+        cost=dict(input=1, cache_read=0.5, output=3, cache_write=2, unit="USD/1M"),
+    )
+
+    def get(url, **kw):
+        assert url == "https://example.invalid/v1/models"
+        return httpx.Response(
+            200, request=httpx.Request("GET", url), json={"data": [row, dict(id="other")]}
+        )
+
+    monkeypatch.setattr(httpx, "get", get)
+    metadata = catalog.discover(config.CHAT, details_for="fixture")
+    with pytest.raises(LookupError):
+        catalog.discover(config.CHAT, details_for="missing")
+    assert "ignored" not in metadata.model_dump_json()
+    monkeypatch.setenv("VREPORT_CHAT_METADATA", json.dumps({"fixture": metadata.model_dump()}))
+    entry = catalog.info(config.CHAT, "fixture")
+    assert entry["context"] == 1000000 and entry["max_output"] == 512
+    assert entry["reasoning"] and "image" in entry["inputs"]
+    assert not catalog.info(config.CHAT, "other")["usd_per_million"]
+
+    def post(url, **kw):
+        assert kw["json"]["max_tokens"] == 512
+        return httpx.Response(200, request=httpx.Request("POST", url), json={"choices": []})
+
+    monkeypatch.setattr(httpx, "post", post)
+    chat.chat("fake", config.chat_url())("fixture", "default", "test", [], 1200)
+    usage = chat.usage(
+        dict(
+            prompt_tokens=100,
+            completion_tokens=20,
+            prompt_tokens_details=dict(cached_tokens=10, cache_write_tokens=5),
+        )
+    )
+    result = price.price(entry, usage, 0)
+    assert result["total_usd"] == Decimal("0.000160") and result["source"] == "gateway"
+    assert result["cache_write"] == 5
+    monkeypatch.setenv("VREPORT_CHAT_RATES", '{"fixture":[1,0,2,3]}')
+    result = price.price(catalog.info(config.CHAT, "fixture"), usage, 0)
+    assert result["total_usd"] == Decimal("0.00014") and result["source"] == "operator"
+
+
+@pytest.mark.parametrize(
+    "cost,expected",
+    [
+        (dict(input=0, output=0, cache_read=0, cache_write=0), 0),
+        (dict(input=0, output=0), None),
+        (dict(input=1, output=2, cache_read=1, cache_write=1), None),
+        (dict(input=1, output=2, currency="CNY", unit="per_million_tokens"), None),
+    ],
+)
+def test_gateway_units_and_unknown_usage(monkeypatch, cost, expected):
+    from video_report_agent.report_runtime.accounting import record_result
+
+    meta = catalog.GatewayMetadata.from_row(dict(cost=cost))
+    monkeypatch.setenv("VREPORT_CHAT_METADATA", json.dumps({"fixture": meta.model_dump()}))
+    for raw in [
+        dict(input_tokens=1, output_tokens=2),
+        dict(input_tokens=1, output_tokens=2, cached_input_tokens=0),
+    ]:
+        record = {}
+        record_result(record, config.CHAT, dict(model="fixture", usage=raw))
+        assert record.get("cost", {}).get("total_usd") == expected
+    record = {}
+    record_result(record, config.CHAT, dict(model="fixture", usage=None))
+    assert "cost" not in record
+
+
+def test_gateway_precedence_and_partial_cache(monkeypatch):
+    from video_report_agent.report_runtime import chat
+
+    meta = catalog.GatewayMetadata.from_row(
+        dict(cost=dict(input=1, output=1, currency="CNY", unit="USD/1M"))
+    )
+    assert not meta.priced()
+    monkeypatch.setattr(catalog, "namespace", lambda _: "example")
+    monkeypatch.setattr(
+        catalog,
+        "database",
+        lambda: dict(
+            updated="fixture",
+            providers={"example": {"models": {"fixture": {"efforts": ["low", "high"]}}}},
+        ),
+    )
+    meta = catalog.GatewayMetadata(reasoning=False, cost=dict.fromkeys(catalog.RATE_KEYS, 0))
+    monkeypatch.setenv("VREPORT_CHAT_METADATA", json.dumps({"fixture": meta.model_dump()}))
+    assert config.levels(config.CHAT, "fixture") == ("default",)
+    entry = catalog.info(config.CHAT, "fixture")
+    usage = dict(
+        prompt_tokens=20, completion_tokens=10, prompt_tokens_details=dict(cache_write_tokens=4)
+    )
+    assert price.price(entry, chat.usage(usage), 0)["total_usd"] == 0
+    assert price.price(entry, chat.usage(dict(usage, prompt_cache_hit_tokens=21)), 0) is None
+    usage["prompt_tokens_details"]["cache_write_tokens"] = 21
+    assert price.price(entry, chat.usage(usage), 0) is None

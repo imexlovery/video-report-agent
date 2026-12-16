@@ -24,10 +24,12 @@ def usage(raw):
     ):
         hit = None
     result = dict(input_tokens=inputs, output_tokens=output, total_tokens=inputs + output)
+    if hit is None and (miss is not None or raw.get("prompt_cache_hit_tokens") is not None):
+        result["inconsistent"] = True
     if raw.get("total_tokens", inputs + output) != inputs + output:
         result["inconsistent"] = True
     if isinstance(details, dict):
-        if details.get("cache_write_tokens"):
+        if "cache_write_tokens" in details:
             result["cache_write_input_tokens"] = details["cache_write_tokens"]
         if details.get("cached_tokens", hit) != hit:
             result["inconsistent"] = True
@@ -56,6 +58,14 @@ def chat(key, url, *, deepseek=False, token_field="max_tokens"):
             model=model, messages=[dict(role="user", content=content if media else prompt)]
         )
         if token_field != "omit":
+            if not deepseek:
+                from .catalog import info
+
+                profile = info("openai-chat", model)
+                for key in ("max_output", "context"):
+                    cap = profile.get(key)
+                    if type(cap) is int and cap > 0:
+                        limit = min(limit, cap)
             payload[token_field] = limit
         if effort != "default":
             if deepseek:

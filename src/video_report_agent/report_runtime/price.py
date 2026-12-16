@@ -11,18 +11,29 @@ def price(entry, usage, at):
     details = usage.get("input_tokens_details") or {}
     n, out = usage.get("input_tokens"), usage.get("output_tokens")
     c = usage.get("cached_input_tokens", details.get("cached_tokens"))
+    flat_gateway = entry["rate_source"] in ("gateway", "operator")
+    write = details.get("cache_write_tokens", usage.get("cache_write_input_tokens", 0))
     if (
         not rates
         or usage.get("inconsistent")
-        or any(type(v) is not int or v < 0 for v in (n, c, out))
+        or any(type(v) is not int or v < 0 for v in (n, out, write))
         or usage.get("total_tokens", n + out) != n + out
-        or c > n
+        or write > n
     ):
         return None
-    write = details.get("cache_write_tokens", usage.get("cache_write_input_tokens", 0))
-    if type(write) is not int or write < 0 or write + c > n:
+    # Missing cache hits cannot change an explicit zero quote. Do not invent a split.
+    if (
+        c is None
+        and flat_gateway
+        and not usage.get("audio_tokens")
+        and all(rates.get(k) == 0 for k in ("input", "output", "cache_read", "cache_write"))
+    ):
+        return dict(
+            source=entry["rate_source"], model=entry["model"], rates=rates, total_usd=Decimal(0)
+        )
+    if type(c) is not int or c < 0 or write + c > n:
         return None
-    if write:
+    if write and not flat_gateway:
         ttl = details.get("cache_write_tokens_details") or {}
         if (
             entry["catalog"] != "openai"
@@ -75,6 +86,9 @@ def price(entry, usage, at):
         "output": rates["output"],
         "reasoning": rates.get("reasoning", rates["output"]),
     }
+    if flat_gateway:
+        amounts["cache_write"] = amounts.pop("write_30m")
+        rates_used["cache_write"] = rates_used.pop("write_30m")
     result = dict(
         source=entry["rate_source"],
         catalog=entry["catalog"],
