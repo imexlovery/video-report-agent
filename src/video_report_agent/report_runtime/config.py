@@ -1,7 +1,10 @@
 """Resolve a logical route without inspecting unrelated credentials or loading Pi."""
 
+import json
 import os
+import re
 from hashlib import blake2s
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..report_eval.direct import auth_headers
@@ -33,17 +36,44 @@ def provider_name(value=None):
     return name
 
 
+def _codex_levels(model):
+    home = Path(os.getenv("CODEX_HOME") or Path.home() / ".codex")
+    try:
+        models = json.loads((home / "models_cache.json").read_text())["models"]
+        for item in models:
+            if item["slug"] == model:
+                return [row["effort"] for row in item["supported_reasoning_levels"]]
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    return []
+
+
 def levels(provider, model=None):
+    """Use the selected transport's model metadata before protocol fallbacks."""
+    profile = info(provider, model) if model else {}
+    options = profile.get("efforts", [])
+    if provider == CODEX:
+        options = _codex_levels(model) or options
+    choices = tuple(
+        dict.fromkeys(
+            v
+            for v in options
+            if isinstance(v, str) and v != "default" and re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", v)
+        )
+    )
+    if provider == CODEX:
+        return tuple(v for v in choices if v != "none") or LEVELS
+    if profile.get("reasoning") is False and not choices:
+        return ("default",)
+    if provider == DEEPSEEK:
+        return ("default", "none", *(v for v in (choices or ("low", "high", "max")) if v != "none"))
+    if choices:
+        return ("default", *choices)
     if provider == GEMINI:
-        options = info(provider, model)["efforts"] if model else []
-        return ("default", *(v for v in options if v in ("minimal", "low", "medium", "high")))
+        return ("default",)
     if provider == CHAT:
         return ("default", "none", "minimal", *LEVELS, "xhigh")
-    if provider == DEEPSEEK:
-        return ("default", "none", "low", "high", "max")
-    if provider == RESPONSES:
-        return ("default", "none", *LEVELS, "xhigh")
-    return LEVELS
+    return ("default", "none", *LEVELS, "xhigh")
 
 
 def media_capable(provider, model):
@@ -83,18 +113,19 @@ def selection(model=None, thinking=None, *, provider=None, defaults=True):
     if provider == CHAT:
         info(provider, model)
     if provider == GEMINI:
-        import re
-
         if not re.fullmatch(r"[a-zA-Z0-9._-]+", model):
             raise ValueError("请使用 Gemini 模型 ID")
     if provider == CODEX and model not in MODELS:
         raise ValueError("Codex 未配置该模型")
+    available = levels(provider, model)
     if thinking is None:
         if provider in (CHAT, DEEPSEEK) or model not in MODELS:
             thinking = "default"
         else:
             thinking = "high" if model == "gpt-6.2-sol" else "low"
-    if thinking not in levels(provider, model):
+        if thinking not in available:
+            thinking = available[0]
+    if thinking not in available:
         raise ValueError("所选 Provider 不支持该思考档位")
     return dict(provider=provider, model=model, thinking=thinking)
 

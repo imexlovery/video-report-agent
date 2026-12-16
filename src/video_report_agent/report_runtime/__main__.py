@@ -14,6 +14,7 @@ from .config import (
     PROVIDERS,
     RESPONSES,
     credential,
+    levels,
     max_calls,
     media_capable,
     native_capable,
@@ -88,15 +89,21 @@ def main(argv=None):
                 if provider == CODEX
                 else sorted(catalog.entries(provider))
             )
-            print(json.dumps([catalog.info(provider, m) for m in names], ensure_ascii=False))
+            print(
+                json.dumps(
+                    [dict(catalog.info(provider, m), efforts=levels(provider, m)) for m in names],
+                    ensure_ascii=False,
+                )
+            )
             return
         config = selection(a.model, a.effort, provider=provider)
         profile = catalog.info(provider, config["model"])
+        profile["efforts"] = levels(provider, config["model"])
         direct = native_capable(provider, config["model"])
         if a.describe:
             print(
                 json.dumps(
-                    dict(**profile, provider=provider, native_video=direct), ensure_ascii=False
+                    dict(profile, provider=provider, native_video=direct), ensure_ascii=False
                 )
             )
             return
