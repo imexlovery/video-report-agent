@@ -42,8 +42,16 @@ def _boundary_span(report_html: str) -> tuple[int, int] | None:
     return start, end + len(VIDEO_DESCRIPTION_END)
 
 
-def _render_video_description(description: str) -> str:
+_DESCRIPTION_ROW = '<dt>视频简介</dt><dd class="video-description-text">'
+
+
+def _render_video_description(description: str, *, as_row: bool = False) -> str:
     escaped = html.escape(description)
+    if as_row:
+        return (
+            f"{VIDEO_DESCRIPTION_START}\n{_DESCRIPTION_ROW}{escaped}</dd>\n"
+            f"{VIDEO_DESCRIPTION_END}"
+        )
     return (
         f"{VIDEO_DESCRIPTION_START}\n"
         "<details><summary>视频简介（展开）</summary>"
@@ -85,9 +93,11 @@ def fill_video_description(report_path: Path, run_dir: Path) -> None:
         else:
             return
     elif boundary is not None:
+        # A brief report owns a row inside its single disclosure, not another details block.
+        row = report_html[boundary[0] + len(VIDEO_DESCRIPTION_START):boundary[1]].lstrip()
         report_html = (
             report_html[: boundary[0]]
-            + _render_video_description(description)
+            + _render_video_description(description, as_row=row.startswith(_DESCRIPTION_ROW))
             + report_html[boundary[1] :]
         )
     elif placeholder_count == 1:

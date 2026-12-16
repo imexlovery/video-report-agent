@@ -492,6 +492,8 @@ def render_standard(article, *, origin="精读", public=False):
     _place_diagram(body, article)
     if _place_stills(body, article, public):
         viewer = Path(__file__).with_name("stills.html").read_text()
+        controls = Path(__file__).with_name("stills.js").read_text()
+        viewer += f"<script>\n{controls}\nbindStillGallery(document);\n</script>"
         after = after.replace("</body>", viewer + "</body>")
     title = body[0]
     body.remove(title)

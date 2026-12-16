@@ -641,25 +641,40 @@ def test_next_source_labels_and_description(tmp_path, brief):
     transcript = T.replace("；测试；", "；Fixture；").replace(
         "\n\n", "\n文字稿主来源：subtitle_track\nFixture\n\n"
     )
-    s, _ = session(tmp_path, [START + f'<p data-source-units="{V}">说明</p>'],
-                   brief=brief, description="简介 <script>测试</script>")
+    s, _ = session(
+        tmp_path,
+        [START + f'<p data-source-units="{V}">说明</p>'],
+        brief=brief,
+        description="简介 <script>测试</script>",
+    )
     s.run(transcript)
     html = (s.output / "report.html").read_text()
     assert "Fixture" not in html and "subtitle_track" not in html
-    assert "简介 &lt;script&gt;" in html and html.count("视频简介（展开）") == 1
-    assert html.index("来源说明</summary>") < html.index("文字稿来源：平台字幕")
-    assert html.index("说明</p>") < html.index("来源说明</summary>")
+    assert html.count("简介 &lt;script&gt;") == 1
     if brief:
-        assert html.index("</main>") < html.index("视频简介（展开）") < html.index("Bilibili")
+        assert html.count("<details") == 1 and "<summary>更多详情</summary>" in html
+        assert html.index("</main>") < html.index("<dt>视频简介") < html.index("<dt>视频来源")
+        assert (
+            html.index("Bilibili") < html.index("<dt>取材说明") < html.index("文字稿来源：平台字幕")
+        )
     else:
+        assert html.count("视频简介（展开）") == 1
+        assert (
+            html.index("说明</p>")
+            < html.index("来源说明</summary>")
+            < html.index("文字稿来源：平台字幕")
+        )
         assert html.index("Bilibili") < html.index("视频简介（展开）") < html.index("说明</p>")
 
 
 def test_unknown_source_marker_is_not_exposed():
     source = Evidence(T.replace("\n\n", "\n主文字稿来源: internal_fixture_id\n\n"))
     html = render(Article(HEAD, source, imported=False), origin="速览")
-    assert "internal_fixture_id" not in html and "视频简介（展开）" not in html
-
+    assert "internal_fixture_id" not in html and "<dt>视频简介" not in html
+    assert html.count("<summary>更多详情</summary>") == 1 and "<dt>视频来源" in html
+    plain = Evidence("[unit-000001 | 1.000–8.000s] 测试")
+    minimal = render(Article(HEAD, plain, imported=False), origin="速览")
+    assert "<dt>视频来源" not in minimal and "<dt>取材说明" in minimal
 
 
 def test_first_section_without_description_with_and_without_navigation():
@@ -675,3 +690,24 @@ def test_first_section_without_description_with_and_without_navigation():
                     "s=>getComputedStyle(s).marginTop"
                 ) == "26px"
             page.close()
+
+
+
+def test_brief_description_refresh_preserves_single_disclosure(tmp_path):
+    from video_report_agent.report_content import fill_video_description
+
+    article = Article(HEAD, Evidence(T), imported=False)
+    article.description = "原简介"
+    report = tmp_path / "report.html"
+    report.write_text(render(article, origin="速览"))
+    metadata = tmp_path / "input.json"
+    metadata.write_text(json.dumps({"description": "新简介 <原文>"}))
+    fill_video_description(report, tmp_path)
+    updated = report.read_text()
+    fill_video_description(report, tmp_path)
+    assert report.read_text() == updated
+    assert updated.count("<details") == 1
+    assert "原简介" not in updated and "新简介 &lt;原文&gt;" in updated
+    metadata.write_text("{}")
+    fill_video_description(report, tmp_path)
+    assert "<dt>视频简介" not in report.read_text() and "<dt>视频来源" in report.read_text()

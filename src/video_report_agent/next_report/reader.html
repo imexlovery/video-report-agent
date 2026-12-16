@@ -59,9 +59,12 @@ thead,table>tbody>tr:first-child:has(>th:only-child){background:#f5f5f5}
 .end{border-top:1px solid var(--line);padding:22px 0 60px;font-size:14px;align-items:start}
 .end a:last-child{margin-left:auto;white-space:nowrap}
 .sources{padding:8px 0 20px;overflow-wrap:anywhere;color:var(--muted);font-size:14px;line-height:1.65}
-.sources details+details{margin-top:10px}
-.sources summary{cursor:pointer;width:fit-content;max-width:100%}
-.sources div{padding-top:8px;white-space:pre-line}
+.sources summary{cursor:pointer;width:fit-content;max-width:100%;padding:6px 0;font-weight:550}
+.sources summary:hover{color:#202020}
+.sources dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:16px 20px;margin:10px 0 0;padding:18px 20px;background:#f7f7f7;border-radius:10px}
+.sources dt{font-weight:600;color:#424242}
+.sources dd{margin:0;white-space:pre-line;color:#565656}
+.sources a{overflow-wrap:anywhere}
 @media(max-width:1219px){
  nav{display:none;z-index:3;background:white;top:60px;right:0;left:0;width:auto;padding:16px max(5vw,50% - 350px) 22px;border-bottom:1px solid #ccc;max-height:75dvh}
  #menu:not([hidden]),nav.shown{display:block}
@@ -71,6 +74,8 @@ thead,table>tbody>tr:first-child:has(>th:only-child){background:#f5f5f5}
  main{font-size:17px;padding:26px 0 0;line-height:1.78}
  .bar>div,.tools{gap:12px}
  .type{font-size:11px}
+ .sources dl{grid-template-columns:1fr;gap:4px;padding:16px}
+ .sources dd+dt{margin-top:10px}
  h2{font-size:23px;margin-top:1.45em}
  h3{font-size:19px}
  th,td{padding:10px;min-width:6.7em}
@@ -92,43 +97,14 @@ thead,table>tbody>tr:first-child:has(>th:only-child){background:#f5f5f5}
 </div></header>
 {{nav}}
 <main>{{article}}</main>
-<div class="sources">
-{{description}}
-<details class="byline"><summary>来源说明</summary>{{attribution}}<div>{{notes}}</div></details>
-</div>
+<details class="sources byline">
+  <summary>更多详情</summary>
+  <dl>{{details}}</dl>
+</details>
 <footer class="end"><span>VReport Next · {{origin}}</span><a href="#top">回到开头 ↑</a></footer>
 <script>
-const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
-for(const box of $$('.scroll')){
-  function indicate(){
-    box.classList.toggle('wide',box.scrollWidth>box.clientWidth+1);
-    box.classList.toggle('more',box.scrollLeft+box.clientWidth<box.scrollWidth-1);
-  }
-  // The overflow hint changes the observed box's height. Update outside resize delivery.
-  indicate();
-  new ResizeObserver(()=>requestAnimationFrame(indicate)).observe(box);
-  box.addEventListener('scroll',indicate,{passive:true});
-}
-const nav = $('nav'), menu = $('#menu'), chapters = $$('main h2');
-function showMenu(show){
-  nav?.classList.toggle('shown',show);
-  menu.setAttribute('aria-expanded',String(show));
-}
-if(nav){
-  menu.hidden=false;
-  menu.onclick=()=>showMenu(!nav.classList.contains('shown'));
-  document.addEventListener('click',e=>{if(e.target!==menu)showMenu(false)});
-  document.addEventListener('keydown',e=>{if(e.key==='Escape')showMenu(false)});
-  const links = $$('nav a');
-  function sync(){
-    const index=chapters.findLastIndex(h=>h.getBoundingClientRect().top<=135);
-    links.forEach((link,i)=>{
-      if(index===i)link.setAttribute('aria-current','location');
-      else link.removeAttribute('aria-current');
-    });
-  }
-  addEventListener('scroll',sync,{passive:true});sync();
-}
+{{controls}}
+bindBriefReader(document);
 </script>
 </body>
 </html>

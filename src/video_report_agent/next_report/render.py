@@ -276,16 +276,18 @@ def render(article: Article, *, origin: str) -> str:
         f'<a href="#chapter-{index}">{escape(title)}</a>'
         for index, title in enumerate(article.titles[1:], 1)
     )
-    credit = _attribution(source)
+    details = []
+    if article.description.strip():
+        details.append(_render_video_description(article.description, as_row=True))
+    if credit := _attribution(source):
+        details.append(f"<dt>视频来源</dt><dd>{credit}</dd>")
+    details.append(f"<dt>取材说明</dt><dd>{_source_notes(source, origin)}</dd>")
     fields = {
-        "description": (
-            _render_video_description(article.description) if article.description.strip() else ""
-        ),
-        "notes": _source_notes(source, origin),
+        "details": "".join(details),
+        "controls": Path(__file__).with_name("reader.js").read_text(),
         "title": escape(article.titles[0]),
         "article": article.html,
         "nav": f'<nav aria-label="章节"><b>目录</b>{anchors}</nav>' if anchors else "",
         "origin": escape(origin),
-        "attribution": f"<div>{credit}</div>" if credit else "",
     }
     return re.sub(r"\{\{(\w+)\}\}", lambda match: fields[match[1]], template)
