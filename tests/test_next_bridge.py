@@ -431,3 +431,21 @@ def test_auxiliary_failure_never_spends_the_writing_reserve(tmp_path, name):
     with pytest.raises(httpx.ConnectError):
         s.ask(name, "synthetic")
     assert len(s.calls) == 1 and s.fallback and s.standby
+
+
+@pytest.mark.parametrize("mode", ["standard", "brief"])
+def test_authenticated_captions_keep_prepared_description(tmp_path, monkeypatch, mode):
+    monkeypatch.setenv("BILIBILI_SESSDATA", "fixture")
+    monkeypatch.setenv("VREPORT_PROVIDER", "openai-codex")
+    monkeypatch.setattr(config, "login", lambda: "test")
+    monkeypatch.setattr(providers, "codex", fake(None))
+    prepared = source()
+    prepared["snapshot"]["sources"] = {"subtitle_track": {"status": "ABSENT", "count": 0}}
+    monkeypatch.setattr(pipeline, "fetch_subtitles",
+                        lambda *a, **kw: dict(source()["snapshot"], description=""))
+    run = pipeline.create_run(tmp_path, URL, runtime_name="next", report_mode=mode,
+                              hosted=True, transcript_mode="auto", prepared_source=prepared)
+    assert pipeline.generate(run, render_image=False)["state"] == "RENDERED"
+    store = Store(tmp_path / "state.sqlite3", initialize=False)
+    assert store.run(run.name)["input"]["description"] == "<测试简介>"
+    assert "&lt;测试简介&gt;" in store.html(run.name)

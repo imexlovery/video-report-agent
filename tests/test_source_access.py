@@ -155,3 +155,33 @@ def test_platform_pipeline_stops_at_transcript_without_report(tmp_path, monkeypa
     assert result["state"] == "TRANSCRIPT_READY"
     assert json.loads((run / "input.json").read_text())["description"] == "来源简介"
     assert "原语言材料" in (run / "transcript.md").read_text()
+
+
+@pytest.mark.parametrize('duration,tracks,ready', [
+    (6000, ['audio', 'video'], True), (6001, ['audio', 'video'], False),
+    (40, ['audio'], False), (40, ['video'], False), (40, ['muxed'], True),
+    (40, ['muxed-broken'], False), (40, [], False),
+])
+def test_original_requires_live_audio_and_video(monkeypatch, duration, tracks, ready):
+    from io import BytesIO
+
+    monkeypatch.setattr(source_access, "_subtitle_snapshot",
+                        lambda *args: pytest.fail("Do not use captions for original"))
+    formats = [dict(format_id=k, url="https://test.invalid/" + k,
+                    acodec="none" if k == "video" else "aac",
+                    vcodec="none" if k == "audio" else "avc1") for k in tracks]
+    monkeypatch.setattr(source_access.YoutubeDL, "extract_info",
+                        lambda *a, **kw: dict(duration=duration, formats=formats))
+
+    def probe(self, request):
+        assert duration <= 6000
+        stream = BytesIO(b"sample")
+        stream.headers = {"Content-Type": "text/html" if "broken" in request.url else "video/mp4"}
+        return stream
+
+    monkeypatch.setattr(source_access.YoutubeDL, "urlopen", probe)
+    data = source_access.prepare_source_result("BV1aTtb6uE7d", original=True)
+    assert data["public"]["available"] is ready
+    assert bool(data["material"]) is ready
+    if ready:
+        assert "download_info" not in data["material"]

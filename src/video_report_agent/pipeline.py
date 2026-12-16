@@ -427,9 +427,16 @@ def generate(
                         # Public material is already accessible. Use the service login
                         # only for subtitles, keeping the original media access path.
                         try:
-                            subtitle_snapshot = fetch_subtitles(
+                            supplement = fetch_subtitles(
                                 source, requested, first_available=True,
                             )
+                            # A login retry may have better captions but poorer metadata.
+                            if not (supplement.get("description") or "").strip():
+                                supplement["description"] = (
+                                    subtitle_snapshot.get("description")
+                                    or metadata.get("description") or ""
+                                )
+                            subtitle_snapshot = supplement
                         except SubtitleError as exc:
                             detail["authenticated_retry_error"] = exc.category
                 name = subtitle_snapshot_name(metadata["video_id"])
