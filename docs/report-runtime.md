@@ -77,7 +77,7 @@ uv run python -m video_report_agent.report_runtime --provider gemini --model gem
 
 ## 纯文字模型核对画面文字
 
-启用可选依赖后，转写 agent 可以调用 `ocr`。它只在有疑问的原句范围内按需抽帧，最多四个位置，每处一到三帧。RapidOCR 在本机识别，丢弃低置信结果，合并同一位置重复读数，并限制返回长度。模型只收到文字和对应的时间、原句编号。它仍可能读错，不能证明动作或声音。识别失败会向作者说明并保留转写。获取视频仍是使用此模式的前提。
+启用可选依赖后，转写 agent 可以调用 `ocr`。它只在有疑问的原句范围内按需抽帧，最多四个位置，每处一到三帧。RapidOCR 在本机识别，丢弃低置信结果，合并同一位置重复读数，画面文字密集时优先保留大字，再按识别顺序返回完整片段，每帧最多 360 字符。模型只收到文字和对应的时间、原句编号。它仍可能读错，不能证明动作或声音。识别失败会向作者说明并保留转写。获取视频仍是使用此模式的前提。
 
 ```sh
 uv run --extra enhancement video-report-next --provider openai-codex --model gpt-6.2-sol --thinking low --transcript transcript.md --screen-ocr --video source.mp4 --output .local/evals/ocr-example

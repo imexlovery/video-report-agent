@@ -164,11 +164,34 @@ def ocr_available():
     return all(find_spec(name) is not None for name in ("rapidocr", "onnxruntime"))
 
 
+def _screen_excerpt(detections, seen, limit=360):
+    """Prioritize large type on crowded slides, then restore reading order."""
+    from ..transcript_foundation import OCR_MIN_CONFIDENCE
+
+    def size(hit):
+        if not hit.points:
+            return 0
+        x, y = zip(*hit.points)
+        return min(max(x) - min(x), max(y) - min(y))
+
+    picked = []
+    for index, hit in sorted(enumerate(detections), key=lambda pair: -size(pair[1])):
+        word = " ".join(hit.text.split())
+        if not word or word in seen or (hit.confidence or 0) < OCR_MIN_CONFIDENCE:
+            continue
+        length = len(word) + (3 if picked else 0)
+        if length <= limit:
+            picked.append((index, word))
+            seen.add(word)
+            limit -= length
+    return " · ".join(word for _, word in sorted(picked))
+
+
 def screen_text(video, windows):
     """Sample at most three instants per selected utterance. Pixels stay on this host."""
     from tempfile import TemporaryDirectory
 
-    from ..transcript_foundation import OCR_MIN_CONFIDENCE, OcrError, RapidOcrBackend, _recognize
+    from ..transcript_foundation import OcrError, RapidOcrBackend, _recognize
 
     try:
         engine = RapidOcrBackend()
@@ -203,12 +226,7 @@ def screen_text(video, windows):
                 )
                 detections = _recognize(engine, frame)
                 frame.unlink()
-                words = []
-                for hit in detections:
-                    word = " ".join(hit.text.split())
-                    if word and word not in seen and (hit.confidence or 0) >= OCR_MIN_CONFIDENCE:
-                        words.append(word)
-                        seen.add(word)
-                if words:
-                    lines.append((window["id"], second, " · ".join(words)[:360]))
+                excerpt = _screen_excerpt(detections, seen)
+                if excerpt:
+                    lines.append((window["id"], second, excerpt))
     return lines

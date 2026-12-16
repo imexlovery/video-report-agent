@@ -439,3 +439,17 @@ def test_ocr_keeps_earlier_evidence_until_submit(tmp_path, movie, monkeypatch):
     assert "原片甲" in calls[-1][0] and "原片乙" in calls[-1][0]
     assert "原片甲" not in (s.output / "receipt.json").read_text()
     assert "原片乙" not in (s.output / "run.trace.jsonl").read_text()
+
+
+
+def test_crowded_slide_keeps_large_type_and_units_without_cutting_them():
+    from video_report_agent.transcript_foundation import OcrDetection
+
+    def box(text, height, confidence=1):
+        return OcrDetection(text, confidence, ((0, 0), (200, height)))
+
+    hits = [box("小字背景" * 3, 8), box("每次", 21), box("42", 90), box("不确定", 100, 0.1)]
+    seen = set()
+    assert media._screen_excerpt(hits, seen, limit=12) == "每次 · 42"
+    assert media._screen_excerpt(hits, seen, limit=12) == "小字背景" * 3
+    assert media._screen_excerpt(hits, seen) == ""
