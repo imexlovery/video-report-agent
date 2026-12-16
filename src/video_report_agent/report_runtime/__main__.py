@@ -138,11 +138,11 @@ def main(argv=None):
             config["model"] != ASTRA
             or provider not in (CODEX, RESPONSES)
             or strategy != "agent"
-            or a.brief
+            or (a.brief and (a.stills or a.review_player))
             or a.sample_seconds is not None
             or a.seconds_per_frame != 40
         ):
-            p.error("--mp4 仅限 Astra agent 精读，采样由作者决定")
+            p.error("--mp4 需要 Astra agent 自主采样，速览不支持插帧和核对页")
         a.native = a.mp4
     elif a.attribution or a.stills or a.review_player:
         p.error("--attribution、--stills 和 --review-player 仅用于 --mp4")

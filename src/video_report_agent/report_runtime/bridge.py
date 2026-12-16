@@ -9,11 +9,27 @@ from ..usage import read_object
 from . import build_session
 from .accounting import counts
 from .config import CHAT, chat_limit, endpoint_id
+from .playback import InvalidMovie
 from .plugins import select, verify
 
 
 class NativeFailure(RuntimeError):
     pass
+
+
+def require_original(chosen, options):
+    from .config import ASTRA, CODEX, RESPONSES
+
+    if (
+        chosen["model"] != ASTRA
+        or chosen["provider"] not in (CODEX, RESPONSES)
+        or options.get("strategy") != "agent"
+        or options.get("public") is not False
+        or options.get("terms")
+        or options.get("verify")
+        or options.get("indexed")
+    ):
+        raise ValueError("原片理解需要本地 Astra agent，不能同时使用转写插件")
 
 
 def validate_route(metadata):
@@ -40,6 +56,10 @@ def validate_route(metadata):
                 *pair
             ):
                 raise ValueError("取证能力变更")
+        if options.get("original"):
+            require_original(chosen, options)
+            if metadata.get("visual_enhancement") or metadata.get("transcript_sources"):
+                raise ValueError("原片任务不可混用辅助输入")
         credential(chosen["provider"])
     except (KeyError, ValueError, TypeError):
         raise NativeFailure("Next Provider 配置不可用或与提交时不同") from None
@@ -48,7 +68,8 @@ def validate_route(metadata):
 def generate_report(run: Path, metadata: dict, video=None):
     chosen = metadata["model_selection"]
     options = metadata["next_runtime"]
-    text = (run / "transcript.md").read_text()
+    original = options.get("original") is True
+    text = None if original else (run / "transcript.md").read_text()
     stages = []
     strategy = options.get("strategy", "workflow")
     if strategy == "workflow" and options["terms"]:
@@ -65,6 +86,7 @@ def generate_report(run: Path, metadata: dict, video=None):
             dest,
             chosen,
             transcript=text,
+            native=original,
             terms=options["terms"],
             verify=options["verify"],
             max_calls=options["max_calls"],
@@ -83,7 +105,14 @@ def generate_report(run: Path, metadata: dict, video=None):
             plugins=stages,
             repair=True,
             check_layout=options.get("check_layout") is True,
+            original=original,
+            stills=original and metadata["report_mode"] == "standard",
+            attribution=" ".join(metadata.get("attribution", "").split()) if original else "",
         )
+    except InvalidMovie as exc:
+        from ..ingest import UrlIngestError
+
+        raise UrlIngestError("ORIGINAL_VIDEO_INVALID", str(exc)) from None
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         raise NativeFailure(f"Next 生成失败（{type(exc).__name__}）") from None
     html = (dest / "report.html").read_text()

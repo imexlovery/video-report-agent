@@ -277,7 +277,9 @@ class Session:
         state = "failed"
         try:
             self.check_layout = (
-                (original or bool(self.indexed)) if check_layout is None else check_layout
+                ((original and not self.brief) or bool(self.indexed))
+                if check_layout is None
+                else check_layout
             )
             if self.style_edit and (self.strategy != "agent" or self.brief):
                 raise ValueError("Next 独立文风校订仅适用于 agent 精读")
@@ -290,11 +292,11 @@ class Session:
                 or self.strategy != "agent"
                 or sample_seconds is not None
                 or seconds_per_frame != 40
-                or self.brief
+                or (self.brief and (stills or review_player))
                 or self.verify
                 or self.terms
             ):
-                raise ValueError("原片阅读只支持 Astra agent 精读，不能附带预设采样参数")
+                raise ValueError("原片阅读需要 Astra agent，不能预设采样，速览不支持插帧和核对页")
             if attribution and (not original or not attribution.isprintable()):
                 raise ValueError("原片题头仅接受单行归属信息")
             if stills and not original:

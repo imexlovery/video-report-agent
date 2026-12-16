@@ -29,6 +29,10 @@ Second = Annotated[float, Field(ge=0, le=MAX_SECONDS, allow_inf_nan=False)]
 Span = Annotated[list[Second], Field(min_length=2, max_length=2)]
 
 
+class InvalidMovie(ValueError):
+    """The downloaded media cannot be processed as a whole movie."""
+
+
 @dataclass(frozen=True)
 class Movie:
     path: Path
@@ -40,7 +44,7 @@ class Movie:
     def open(cls, path):
         path = Path(path).resolve(strict=True)
         if not path.is_file() or path.suffix.lower() != ".mp4":
-            raise ValueError("需要本地 MP4 文件")
+            raise InvalidMovie("需要本地 MP4 文件")
         args = [
             "ffprobe",
             "-v",
@@ -69,7 +73,7 @@ class Movie:
             ):
                 raise ValueError
         except (KeyError, StopIteration, ValueError, TypeError, subprocess.SubprocessError):
-            raise ValueError("需要起止对齐、含原声与画面的 MP4，最长 100 分钟") from None
+            raise InvalidMovie("需要起止对齐、含原声与画面的 MP4，最长 100 分钟") from None
         return cls(path, lengths[0], w, h)
 
 

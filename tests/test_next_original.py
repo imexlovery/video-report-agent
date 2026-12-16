@@ -332,7 +332,6 @@ def test_missing_real_modalities_never_publishes(tmp_path, movie, reads):
         {"model": "gpt-6.2-sol"},
         {"provider": config.GEMINI},
         {"native": False},
-        {"brief": True},
         {"terms": True},
         {"verify": True},
     ],
@@ -1026,3 +1025,87 @@ def test_cli_ctrl_c_saves_real_completed_reads_then_propagates(tmp_path, movie, 
     assert r["status"] == "failed" and r["calls"][0]["failure"] == "cli_cancelled"
     assert r["playback"]["audio_seconds"] == 5
     assert not (s.output / "report.html").exists()
+
+
+def test_original_brief_uses_audio_and_picture_without_stills(tmp_path, movie):
+    s = session(tmp_path, [(DRAFT, [READ])])
+    s.brief = True
+    result = s.run(None, video=movie.path, original=True)
+    assert not result.standard and not s.check_layout
+    assert "速览" in (s.output / "request-1.txt").read_text()
+    assert "绿灯亮起" in (s.output / "report.html").read_text()
+
+
+@pytest.mark.parametrize("mode", ["standard", "brief"])
+def test_original_url_does_not_transcribe(tmp_path, movie, mode, monkeypatch):
+    from types import SimpleNamespace
+
+    from video_report_agent import pipeline
+    from video_report_agent.report_runtime import providers
+    from video_report_agent.storage import Store
+
+    monkeypatch.setattr(config, "login", lambda: "test")
+    monkeypatch.setattr(providers, "codex", session(tmp_path, [(DRAFT, [READ])]).backend)
+    monkeypatch.setattr(pipeline, "prepare_source", lambda *a, **kw: pytest.fail("subtitle"))
+
+    def download(source, run):
+        path = run / "download/source.mp4"
+        path.parent.mkdir()
+        path.write_bytes(b"fixture")
+        return SimpleNamespace(media_path=path, title="试车", uploader="甲", attribution=ORIGIN)
+
+    monkeypatch.setattr(pipeline, "download_original_video", download)
+    run = pipeline.create_run(
+        tmp_path,
+        "BV1qxn16yEvP",
+        runtime_name="next",
+        original_video=True,
+        report_mode=mode,
+        transcript_mode="auto",
+        model_selection=dict(provider=config.CODEX, model=config.ASTRA, thinking="low"),
+    )
+    status = pipeline.generate(run, render_image=False)
+    assert status["state"] == "RENDERED", status
+    assert not (run / "transcript.md").exists()
+    store = Store(tmp_path / "state.sqlite3", initialize=False)
+    assert "绿灯亮起" in store.html(run.name)
+    assert not status["asr_performed"]
+
+
+def test_download_limits_original_before_read(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from video_report_agent import ingest
+
+    def reject(command, run, runner):
+        assert command[command.index("--match-filter") + 1] == "duration <= 6000"
+        assert command[command.index("--remux-video") + 1] == "mp4"
+        assert "bestaudio" not in command
+        return SimpleNamespace(returncode=101)
+
+    monkeypatch.setattr(ingest, "_run_download", reject)
+    src = ingest.validate_bilibili_url("BV1qxn16yEvP")
+    with pytest.raises(ingest.UrlIngestError, match="100") as exc:
+        ingest.download_original_video(src, tmp_path)
+    assert exc.value.category == "ORIGINAL_VIDEO_INVALID"
+
+
+def test_original_rejects_public_and_transcript_settings(tmp_path, monkeypatch):
+    from video_report_agent import pipeline
+
+    monkeypatch.setattr(config, "login", lambda: "test")
+    params = dict(
+        runtime_name="next",
+        original_video=True,
+        transcript_mode="auto",
+        model_selection=dict(provider=config.CODEX, model=config.ASTRA, thinking="low"),
+    )
+    for option in [
+        dict(hosted=True),
+        dict(term_correction=True),
+        dict(visual_enhancement=True),
+        dict(transcript_sources=["asr"]),
+        dict(runtime_name="pi"),
+    ]:
+        with pytest.raises(ValueError, match="原片"):
+            pipeline.create_run(tmp_path, "BV1qxn16yEvP", **(params | option))

@@ -24,6 +24,7 @@ from .ingest import (
     YouTubeSource,
     download_bilibili_video,
     download_youtube_audio,
+    download_original_video,
     subtitle_snapshot_name,
 )
 from .media_config import is_mlx_model, resolve_media_config
@@ -69,6 +70,7 @@ def create_run(
     report_inspection: bool = False,
     style_edit: bool = True,
     next_style_edit: bool = False,
+    original_video: bool = False,
     search_provider=None,
     search_model=None,
     visual_enhancement: bool = False,
@@ -95,6 +97,12 @@ def create_run(
     runtime_name="pi",
     hosted=False,
 ) -> Path:
+    if original_video and (
+        runtime_name != "next" or hosted or transcript_only or transcript_mode != "auto"
+        or transcript_sources is not None or subtitle_file or subtitle_content is not None
+        or ocr_mode != "off" or visual_enhancement or term_correction or source_login
+    ):
+        raise ValueError("原片理解仅用于本地 Next，不能同时使用转写或辅助取证")
     if report_mode not in ("standard", "brief"):
         raise ValueError("report_mode must be standard or brief")
     if transcript_mode not in {"auto", "asr-only", "fused"}:
@@ -141,7 +149,7 @@ def create_run(
             ocr_backend,
             require_credentials=transcript_mode != "auto",
         )
-        if transcript_sources is None or "asr" in transcript_sources
+        if not original_video and (transcript_sources is None or "asr" in transcript_sources)
         else {}
     )
     native = {}
@@ -168,6 +176,11 @@ def create_run(
             public=hosted,
             provider=model_selection["provider"],
         )
+        if original_video:
+            from .report_runtime.bridge import require_original
+
+            require_original(model_selection, native["next_runtime"])
+            native["next_runtime"]["original"] = True
         if visual_enhancement:
             from .report_runtime.config import native_capable
 
@@ -179,13 +192,16 @@ def create_run(
             native["next_runtime"]["native_media"] = audio
         # The top-level diagrams flag is for Pi. Next never inherits Pi drawing credentials.
         native["next_runtime"]["diagrams"] = bool(
-            diagrams and report_mode == "standard" and native["next_runtime"]["strategy"] == "agent"
+            diagrams and not original_video and report_mode == "standard"
+            and native["next_runtime"]["strategy"] == "agent"
         )
         native["next_runtime"]["indexed"] = bool(
             report_mode == "standard" and native["next_runtime"]["strategy"] == "agent"
-            and not visual_enhancement
+            and not visual_enhancement and not original_video
         )
-        native["next_runtime"]["check_layout"] = native["next_runtime"]["indexed"]
+        native["next_runtime"]["check_layout"] = native["next_runtime"]["indexed"] or (
+            original_video and report_mode == "standard"
+        )
         if next_style_edit:
             if report_mode != "standard" or native["next_runtime"]["strategy"] != "agent":
                 raise ValueError("Next 独立文风校订仅适用于 agent 精读")
@@ -275,9 +291,8 @@ def generate(
         write_json(run / "status.json", status)
 
     trace = RunTrace(run)
-    try:
-        if metadata.get("next_runtime"):
-            validate_route(metadata)
+
+    def prepare_transcript():
         documents = store.documents(run.name)
         prepared = json.loads(documents["source-preparation.json"]) if (
             documents.get("source-preparation.json")
@@ -685,17 +700,37 @@ def generate(
                 status["transcript_primary_source"] = manifest.get("primary_source")
                 status["transcript_source_status"] = manifest["source_status"]
                 status["asr_performed"] = False
+        return source
+
+    try:
+        native = metadata.get("next_runtime") or {}
+        if native:
+            validate_route(metadata)
+        video = None
+        if native.get("original"):
+            source = resolve_source(metadata["url"])
+            update("DOWNLOADING")
+            with trace.span("download", input={"video_id": metadata["video_id"]}) as detail:
+                downloaded = download_original_video(source, run)
+                video = downloaded.media_path
+                store.artifact(run.name, "download/" + video.name, video, "media")
+                metadata.update(title=downloaded.title, uploader=downloaded.uploader,
+                                attribution=downloaded.attribution, download_audio_only=False)
+                store.metadata(run.name, metadata, execution_id=execution_id)
+                write_json(run / "input.json", metadata)
+                status.update(title=downloaded.title, asr_performed=False)
+                detail.update(output={"media": str(video)})
+        else:
+            source = prepare_transcript()
         if metadata.get("transcript_only"):
             update("TRANSCRIPT_READY")
         else:
             runner_options = dict(metadata.get("model_selection", {}))
             if metadata.get("model_recovery"):
                 runner_options["model_recovery"] = metadata["model_recovery"]
-            native=metadata.get("next_runtime")
             runner = None if native else PiRunner(
                 review=metadata.get("report_inspection", False), **runner_options
             )
-            video=None
             if metadata.get("visual_enhancement", False):
                 update("VISUAL_ANALYSIS")
                 if not native:
@@ -759,7 +794,7 @@ def generate(
                 "agent",
                 backend="next" if native else runner.provider,
                 model=runner_options["model"] if native else runner.model,
-                input={"artifact": "transcript.md"},
+                input={"artifact": "download/" + video.name if native.get("original") else "transcript.md"},
             ) as detail:
                 if native:
                     from .report_runtime.bridge import generate_report
@@ -847,7 +882,7 @@ def generate(
             }
         elif isinstance(exc, UrlIngestError):
             code = exc.category
-            if code in {"VIDEO_DURATION_INVALID", "URL_INVALID"}:
+            if code in {"VIDEO_DURATION_INVALID", "URL_INVALID", "ORIGINAL_VIDEO_INVALID"}:
                 category = "INPUT_REJECTED"
             elif code == "DOWNLOAD_ERROR" and str(exc) == "yt-dlp failed":
                 message = "视频下载失败，可能是视频不可访问或下载服务异常，请稍后重试。"

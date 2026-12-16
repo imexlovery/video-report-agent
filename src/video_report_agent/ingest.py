@@ -467,6 +467,11 @@ def download_bilibili_video(
     )
 
 
+def download_original_video(source, run_dir: Path) -> DownloadResult:
+    """Fetch both tracks without consulting audio-only transcript caches."""
+    return _download_video(source, run_dir, original=True)
+
+
 def download_youtube_audio(source: YouTubeSource, run_dir: Path, metadata: dict) -> DownloadResult:
     return _download_video(source, run_dir, audio_only=True, media_metadata=metadata)
 
@@ -483,6 +488,7 @@ def _download_video(
     request_subtitles: bool = False, audio_only: bool = False, media_metadata: dict | None = None,
     cookie_file: Path | None = None,
     allow_muxed_audio: bool = False,
+    original: bool = False,
     resolved_info: dict | None = None,
 ) -> DownloadResult:
     """Run the yt-dlp command and verify its run-local output."""
@@ -495,12 +501,16 @@ def _download_video(
     executable = shutil.which("yt-dlp")
     if executable is None:
         raise UrlIngestError("DOWNLOAD_ERROR", "yt-dlp is unavailable")
+    max_duration = MAX_VIDEO_SECONDS
+    if original:
+        from .report_runtime.playback import MAX_SECONDS
+        max_duration = MAX_SECONDS
     command = [
         executable,
         "--ignore-config",
         "--no-playlist",
         "--match-filter",
-        f"duration <= {MAX_VIDEO_SECONDS}",
+        f"duration <= {max_duration}",
         "--break-on-reject",
         "-P",
         str(download_dir),
@@ -528,6 +538,8 @@ def _download_video(
         command.extend(["-f", "bestaudio/best" if allow_muxed_audio else "bestaudio"])
     else:
         command.extend(["-S", "res:1080,vcodec:h264,acodec:aac", "--merge-output-format", "mp4"])
+    if original:
+        command.extend(["--remux-video", "mp4"])
     if request_subtitles:
         command.extend(["--write-subs", "--sub-langs", "all", "--sub-format", "srt/vtt/ass/best"])
     if resolved_info is not None:
@@ -543,6 +555,8 @@ def _download_video(
         not str(getattr(completed, "stdout", "")).strip()
         and "does not pass filter" in str(getattr(completed, "stderr", ""))
     ):
+        if original:
+            raise UrlIngestError("ORIGINAL_VIDEO_INVALID", "原片理解仅支持 100 分钟以内的视频。")
         raise UrlIngestError(
             "VIDEO_DURATION_INVALID",
             "当前支持的视频最长为 5 小时，请选择不超过 5 小时的视频。",
