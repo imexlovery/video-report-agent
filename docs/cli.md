@@ -192,8 +192,9 @@ uv run video-report fetch-xiaohongshu '完整分享链接' --output .local/media
 | 术语纠错 `term_correction` | 关闭 | CLI 添加 `--term-correction` 开启，省略即关闭；Python 用 `create_run(..., term_correction=True/False)` |
 | 画面辅助理解 | 关闭 | CLI 添加 `--visual-enhancement` 开启，省略即关闭；Python 用 `visual_enhancement=True/False` |
 | 报告检查 `report_inspection` | 关闭 | CLI `--report-inspection` 开启；Python `create_run(..., report_inspection=True/False)` |
-| 独立文风校订 `style_edit` | 开启 | CLI `--no-style-edit` 关闭、`--style-edit` 开启；Python `create_run(..., style_edit=True/False)` |
-| 独立图示 `generate_diagram` | Standard 开启，Agent 按需调用。Brief 关闭 | Standard 可用 `--no-diagrams` 或 Python `create_run(..., diagrams=False)` 关闭 |
+| Pi 独立文风校订 `style_edit` | 开启 | CLI `--no-style-edit` 关闭、`--style-edit` 开启；Python `create_run(..., style_edit=True/False)` |
+| [Next agent 精读文风校订](report-runtime.md#独立文风校订) | 关闭 | CLI `--style-edit` 开启，Python `create_run(..., next_style_edit=True)` |
+| Pi 独立图示 `generate_diagram` | Standard 开启，Agent 按需调用。Brief 关闭 | Standard 可用 `--no-diagrams` 或 Python `create_run(..., diagrams=False)` 关闭 |
 | OCR 画面文字识别（旧融合流程） | 关闭 | CLI 用 `--transcript-mode fused --ocr-mode auto` 开启，`--ocr-mode off` 关闭；需安装 `enhancement` 扩展 |
 
 画面辅助会额外取得视频轨、抽取 9 帧，使用本次任务选定的主报告模型生成画面描述，再交给报告 Agent。它沿用主模型的 provider、model、思考档位与 Pi 认证（API Key 或 OAuth），无需单独的视觉模型或 Key。主模型须实际支持图片，并在 `config/pi/models.json` 对应模型中声明 `"input": ["text", "image"]`；未声明图片输入时会明确报错。开启后会增加一次图文模型请求的耗时与用量。

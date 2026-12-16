@@ -62,6 +62,7 @@ class Session:
     brief: bool = False
     trace_root: Path | None = None
 
+    style_edit: bool = field(default=False, kw_only=True)
     diagrams: bool = field(default=True, kw_only=True)
     description: str = field(default="", kw_only=True)
     strategy: str = field(default="workflow", kw_only=True)
@@ -232,7 +233,11 @@ class Session:
         self.output.mkdir(parents=True, exist_ok=False)
         state = "failed"
         try:
-            self.check_layout = original if check_layout is None else check_layout
+            self.check_layout = (
+                (original or bool(self.indexed)) if check_layout is None else check_layout
+            )
+            if self.style_edit and (self.strategy != "agent" or self.brief):
+                raise ValueError("Next 独立文风校订仅适用于 agent 精读")
             if self.check_layout and (self.strategy != "agent" or self.brief):
                 raise ValueError("版面复核仅适用于 agent 精读")
             if original and (
@@ -324,11 +329,21 @@ class Session:
             if article.standard:
                 from .drawing import draw
 
+                if article.body.find("p[@class='diagram']") is not None:
+                    self.stage("diagram", lambda session: draw(session, article))
+                if self.style_edit:
+                    from .polish import polish
+
+                    def copy_edit(session):
+                        nonlocal draft, article
+                        status, draft, article = polish(session, draft, article)
+                        return status
+
+                    self.stage("style", copy_edit)
+                    (self.output / "final.txt").write_text(draft)
                 article.description = self.description
                 if self.original and self.original.stills:
                     self.original.illustrate(article)
-                if article.body.find("p[@class='diagram']") is not None:
-                    self.stage("diagram", lambda session: draw(session, article))
             with RunTrace(self.trace_root or self.output).span("render"):
                 report = render(
                     article,
@@ -362,6 +377,7 @@ class Session:
                 image_capable=self.supports_images,
                 max_calls=self.max_calls,
                 review_player=review_player,
+                style_edit=self.style_edit,
             )
             self.snapshot(data)
 
@@ -379,6 +395,7 @@ def build_session(
     trace_root=None,
     strategy="workflow",
     diagrams=True,
+    style_edit=False,
     description="",
     indexed=False,
 ):
@@ -416,6 +433,7 @@ def build_session(
         trace_root=trace_root,
         strategy=strategy,
         diagrams=diagrams,
+        style_edit=style_edit,
         description=description,
         terms=terms,
         verify=verify,

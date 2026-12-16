@@ -123,3 +123,43 @@ def test_request_error(tmp_path, monkeypatch):
     assert result["error_category"] == "EXTERNAL_MODEL_FAILURE"
     assert usage.call_costs(run, result, None)["llm_unpriced_calls"] == 1
     assert not (run / "report.html").exists()
+
+
+def test_url_copy_edit_persists_both_versions(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.setenv("VREPORT_PROVIDER", config.CODEX)
+    monkeypatch.setenv("VREPORT_MODEL", "gpt-6.2-sol")
+    monkeypatch.setenv("VREPORT_THINKING", "high")
+    monkeypatch.setattr(config, "login", lambda: "test")
+
+    def respond(model, effort, prompt, media, limit):
+        if "你是独立中文校订" not in prompt:
+            return fake(None)(model, effort, prompt, media, limit)
+        assert "只在转写里出现的文字" not in prompt
+        key = next(iter(json.loads(prompt.splitlines()[-1])))
+        return dict(
+            model=model,
+            text=json.dumps([[key, "正文", "修订稿"]]),
+            status="completed",
+            subscription=True,
+            usage=dict(input_tokens=50, output_tokens=12),
+        )
+
+    monkeypatch.setattr(providers, "codex", respond)
+    run = pipeline.create_run(
+        tmp_path,
+        URL,
+        runtime_name="next",
+        transcript_mode="auto",
+        next_style_edit=True,
+        prepared_source=source(),
+    )
+    status = pipeline.generate(run, render_image=False)
+    assert status["state"] == "RENDERED", status
+    assert status["style_edit"]["status"] == "applied"
+    store = Store(tmp_path / "state.sqlite3", initialize=False)
+    docs = store.documents(run.name)
+    assert "正文" in docs["next/draft.txt"]
+    assert "修订稿" in docs["next/final.txt"] and "修订稿" in store.html(run.name)
+    assert usage.execution_statistics(run, status)["llm_calls"] == 2

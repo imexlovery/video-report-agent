@@ -109,11 +109,13 @@ def test_next_switch_frozen_separately_from_pi(tmp_path, monkeypatch, flag):
         URL,
         runtime_name="next",
         diagrams=flag,
+        next_style_edit=flag,
         transcript_mode="auto",
         prepared_source=source(),
     )
     saved = json.loads((run / "input.json").read_text())
     assert saved["next_runtime"]["diagrams"] is flag
+    assert saved["next_runtime"].get("style_edit", False) is flag and not saved["style_edit"]
     assert not saved["diagrams"] and "diagram_model_selection" not in saved
 
 
@@ -241,3 +243,79 @@ def test_report_keeps_identifiers_not_transcript(tmp_path):
     html = (s.output / "report.html").read_text()
     assert refs in html
     assert not any(x in html for x in ("样本第", "对照原文", "本段出处", "openSources", "<dialog"))
+
+
+def test_independent_style_after_drawing(tmp_path):
+    def edit(prompt, media):
+        assert not media and "流程说明。" not in prompt and "unit-000001" not in prompt
+        slots = json.loads(prompt.splitlines()[-1])
+        key = next(i for i, text in slots.items() if "视频里提到" in text)
+        return json.dumps([[key, "视频里提到，天空很蓝", "天空很蓝"]])
+
+    draft = HEAD + FIG + f'<p data-source-units="{U}">视频里提到，天空很蓝。</p>'
+    s, _ = session(tmp_path, [draft, SVG, edit], style_edit=True)
+    s.run(T)
+    assert [c["name"] for c in s.calls] == ["turn-1", "diagram", "style"]
+    assert s.stages[-1]["status"] == "applied"
+    assert (s.output / "draft.txt").read_text() == draft
+    assert (s.output / "final.txt").read_text() == draft.replace("视频里提到，", "")
+    html = (s.output / "report.html").read_text()
+    assert "data:image/svg+xml" in html and "视频里提到" not in html
+
+
+@pytest.mark.parametrize(
+    "answer,status", [("[]", "unchanged"), ("bad", "fallback:original"), (None, "skip:budget")]
+)
+def test_style_fallback(tmp_path, answer, status):
+    s, _ = session(tmp_path, [HEAD, answer], style_edit=True, budget=2 if answer else 1)
+    s.run(T)
+    assert s.stages[-1]["status"] == status
+    assert (s.output / "final.txt").read_text() == HEAD
+
+
+def test_style_patch_guards():
+    from video_report_agent.report_runtime.polish import editable, patch
+
+    draft = "<h1>标题</h1><p>我们可能只需要10分钟。</p><p>天空很蓝。</p>"
+    slots = editable(draft)
+    a, b = slots
+    for new in ["20分钟", "我可能只需要10分钟", "<b>10分钟</b>", "我们可能只需要20分钟"]:
+        answer = json.dumps([[a, "我们可能只需要10分钟", new], [b, "天空很蓝", "天很蓝"]])
+        assert patch(draft, slots, answer) == draft.replace("天空", "天")
+
+
+@pytest.mark.parametrize(
+    "old,new",
+    [("们认为", "认为"), ("能做到", "以做到"), ("三万元", "五万元"), ("成本", "BBC报道成本")],
+)
+def test_style_checks_complete_slot(old, new):
+    from video_report_agent.report_runtime.polish import editable, patch
+
+    draft = "<p>我们认为他可能做到，成本至少三万元。</p>"
+    slots = editable(draft)
+    assert patch(draft, slots, json.dumps([[next(iter(slots)), old, new]])) == draft
+
+
+def test_style_transport_error_keeps_drawing(tmp_path):
+    def malformed(*args):
+        raise AttributeError("invalid provider response")
+
+    session_, _ = session(tmp_path, [HEAD + FIG, SVG, malformed], style_edit=True)
+    session_.run(T)
+    assert session_.stages[-1]["status"] == "fallback:original"
+    assert session_.calls[-1]["status"] == "failed"
+    assert "data:image/svg+xml" in (session_.output / "report.html").read_text()
+    assert (session_.output / "final.txt").read_text() == HEAD + FIG
+
+
+def test_style_keeps_hypothetical_scope(tmp_path):
+    draft = HEAD + f'<p data-source-units="{U}">这是一个假设情境。</p>'
+
+    def suggest(prompt, parts):
+        slots = json.loads(prompt.splitlines()[-1])
+        key = next(i for i, text in slots.items() if "假设" in text)
+        return json.dumps([[key, "假设情境", "实际情境"]])
+
+    s, _ = session(tmp_path, [draft, suggest], style_edit=True)
+    s.run(T)
+    assert (s.output / "final.txt").read_text() == draft

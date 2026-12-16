@@ -615,3 +615,21 @@ def test_public_term_search_uses_the_same_numbering_as_the_article(tmp_path, mon
     feedback = (s.output / "request-2.txt").read_text().split("匹配及邻文（最多十二条）")[-1]
     assert "[2] 原声二" in feedback and "unit-000002" not in feedback
     assert 'data-source-units="unit-000002"' in (s.output / "report.html").read_text()
+
+
+def test_indexed_layout_only_inserts_headings(tmp_path):
+    from video_report_agent.next_report.standard import dense_passages, validate_layout_edit
+    from video_report_agent.report_runtime import indexed_material, shared_material
+
+    draft = START + "\n" + long_blocks()
+    lines = draft.splitlines()
+    line = len(lines) - 1
+    reply = act("revise", f"@@ {line}-{line}\n<h3>为什么？</h3>\n{lines[line - 1]}", submit=True)
+    s, calls = session(
+        tmp_path, [draft, reply], indexed=indexed_material(T), shared=shared_material(T)
+    )
+    article = s.run(T)
+    assert len(calls) == 2 and not dense_passages(article)
+    assert article.body.find("h3").text == "为什么？"
+    with pytest.raises(ValueError, match="小标题"):
+        validate_layout_edit(parse(draft), parse(draft.replace("细节", "变化")), headings_only=True)

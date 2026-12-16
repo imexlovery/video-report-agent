@@ -71,12 +71,19 @@ def generate_report(run: Path, metadata: dict, video=None):
             brief=metadata["report_mode"] == "brief",
             trace_root=run,
             strategy=strategy,
+            style_edit=options.get("style_edit") is True,
             diagrams=options.get("diagrams") is True,
             indexed=options.get("indexed") is True,
         )
         if options["verify"] and options.get("native_media", True) != session.supports_native:
             raise ValueError("音画授权范围已变化")
-        article = session.run(text, video=video, plugins=stages, repair=True)
+        article = session.run(
+            text,
+            video=video,
+            plugins=stages,
+            repair=True,
+            check_layout=options.get("check_layout") is True,
+        )
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         raise NativeFailure(f"Next 生成失败（{type(exc).__name__}）") from None
     html = (dest / "report.html").read_text()

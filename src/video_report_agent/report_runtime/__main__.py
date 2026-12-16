@@ -46,6 +46,12 @@ def main(argv=None):
     p.add_argument("--video", type=Path)
     p.add_argument("--output", type=Path)
     p.add_argument("--brief", action="store_true")
+    p.add_argument(
+        "--style-edit",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="独立校订 Next agent 精读文风，默认关闭",
+    )
     p.add_argument("--no-diagrams", action="store_true", help="关闭 Next 精读按需绘图")
     p.add_argument("--description-file", type=Path, help="视频简介纯文本，仅用于精读排版")
     p.add_argument("--strategy", choices=("agent", "workflow"))
@@ -61,7 +67,7 @@ def main(argv=None):
     p.add_argument(
         "--check-layout",
         action=argparse.BooleanOptionalAction,
-        help="精读出现连续长段时，在原预算内给作者一次局部调整机会。--mp4 默认开启",
+        help="精读出现连续长段时，在原预算内给作者一次局部调整机会。简写编号转写和 --mp4 默认开启",
     )
     p.add_argument("--keep-timecodes", action="store_true", help="向纯文字作者保留逐句起止秒数")
     a = p.parse_args(argv)
@@ -170,6 +176,7 @@ def main(argv=None):
         max_calls=a.max_calls,
         brief=a.brief,
         diagrams=not a.no_diagrams,
+        style_edit=a.style_edit,
         indexed=bool(
             a.transcript
             and strategy == "agent"

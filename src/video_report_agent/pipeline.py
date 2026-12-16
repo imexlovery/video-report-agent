@@ -68,6 +68,7 @@ def create_run(
     term_correction: bool = False,
     report_inspection: bool = False,
     style_edit: bool = True,
+    next_style_edit: bool = False,
     search_provider=None,
     search_model=None,
     visual_enhancement: bool = False,
@@ -184,6 +185,11 @@ def create_run(
             report_mode == "standard" and native["next_runtime"]["strategy"] == "agent"
             and not visual_enhancement
         )
+        native["next_runtime"]["check_layout"] = native["next_runtime"]["indexed"]
+        if next_style_edit:
+            if report_mode != "standard" or native["next_runtime"]["strategy"] != "agent":
+                raise ValueError("Next 独立文风校订仅适用于 agent 精读")
+            native["next_runtime"]["style_edit"] = True
         diagrams = style_edit = False
     diagrams = diagrams and report_mode != "brief"
     drawing = diagram_model_config(diagram_model_selection) if diagrams else None
@@ -765,24 +771,28 @@ def generate(
                         store.capture(
                             run,
                             execution_id,
-                            names=("next/receipt.json", "next/observations.json", "next/draft.txt"),
+                            names=("next/receipt.json", "next/observations.json",
+                                   "next/draft.txt", "next/final.txt"),
                         )
                 else:
                     asyncio.run(runner.run(run))
                 style_started = time.monotonic()
-                try:
-                    style = (
-                        edit_report(run, runner)
-                        if not native and metadata.get("style_edit", True)
-                        else {"status": "skipped"}
-                    )
-                except Exception as exc:
-                    recover_interrupted_style(run)
-                    style = {
-                        "status": "fallback",
-                        "reason": "style_runtime_error",
-                        "error_type": type(exc).__name__,
-                    }
+                style = {"status": "skipped"}
+                if native:
+                    for stage in session.stages:
+                        if stage["name"] == "style":
+                            style = {**stage, **runner_options}
+                elif metadata.get("style_edit", True):
+                    try:
+                        style = edit_report(run, runner)
+                    except Exception as exc:
+                        recover_interrupted_style(run)
+                        style = {
+                            "status": "fallback",
+                            "reason": "style_runtime_error",
+                            "error_type": type(exc).__name__,
+                        }
+                elapsed = style.get("seconds", 0) if native else time.monotonic() - style_started
                 status["style_edit"] = {
                     key: style[key] for key in ("status", "reason") if key in style
                 }
@@ -791,8 +801,7 @@ def generate(
                               style_edit=status["style_edit"],
                               style_model={key: style[key] for key in
                                            ("provider", "model", "thinking") if key in style},
-                              style_elapsed_ms=round(
-                                  (time.monotonic() - style_started) * 1000, 3))
+                              style_elapsed_ms=round(elapsed * 1000, 3))
             store.save_report(run, execution_id, (run / "report.html").read_text())
             for asset in (run / "assets").rglob("*"):
                 if asset.is_file() and not asset.is_symlink():

@@ -32,8 +32,8 @@ def main():
         login.add_argument("--cookies", type=Path, help="仅需要登录时读取本机 Cookie 文件")
         run.add_argument("--report-mode", choices=["standard", "brief"], default="standard")
         run.add_argument("--report-inspection", action="store_true", help="初稿后运行报告检查")
-        run.add_argument("--style-edit", action=argparse.BooleanOptionalAction, default=True,
-                         help="独立文风校订（默认开启；--no-style-edit 跳过）")
+        run.add_argument("--style-edit", action=argparse.BooleanOptionalAction, default=None,
+                         help="独立文风校订（Pi 默认开启，Next agent 精读默认关闭）")
         run.add_argument("--term-correction", action="store_true", help="核对并修正名称与术语")
         run.add_argument(
             "--visual-enhancement", action="store_true", help="发送局部截图或带原声的视频片段"
@@ -165,6 +165,7 @@ def main():
                 refresh_if_due()
                 extra = dict(
                     runtime_name="next",
+                    next_style_edit=args.style_edit is True,
                     model_selection=selection(args.model, args.effort, provider=args.provider),
                 )
             elif args.provider or args.model or args.effort:
@@ -178,7 +179,7 @@ def main():
                 report_mode=args.report_mode,
                 term_correction=args.term_correction,
                 report_inspection=args.report_inspection,
-                style_edit=args.style_edit,
+                style_edit=args.style_edit is not False,
                 visual_enhancement=args.visual_enhancement,
                 transcript_mode=args.transcript_mode,
                 transcript_sources=args.sources,

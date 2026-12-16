@@ -138,7 +138,7 @@ def dense_passages(article):
     return [label for _, _, label in _dense_regions(article)]
 
 
-def validate_layout_edit(original, revised):
+def validate_layout_edit(original, revised, *, headings_only=False):
     """Compare parsed blocks, so a line edit cannot replace neighboring content."""
     regions = _dense_regions(original)
 
@@ -151,6 +151,12 @@ def validate_layout_edit(original, revised):
             continue
         if not any(left <= start <= end <= right for left, right, _ in regions):
             raise ValueError("排版复核改动了提示范围以外的正文")
+        if headings_only and (
+            action != "insert" or b != a + 1 or revised.body[a].tag != "h3"
+            or len(revised.body[a]) or not (revised.body[a].text or "").strip()
+            or not any(left < start < right for left, right, _ in regions)
+        ):
+            raise ValueError("转写长段仅可在段间插入纯文字小标题")
         for block in revised.body[a:b]:
             if block.tag in ("h1", "h2") or block.get("class") in ("diagram", "still"):
                 raise ValueError("排版复核不能增加章节或媒体")
