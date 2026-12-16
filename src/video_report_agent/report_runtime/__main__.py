@@ -61,7 +61,9 @@ def main(argv=None):
     p.add_argument("--seconds-per-frame", type=int, default=40)
     p.add_argument("--sample-seconds", type=int)
     p.add_argument("--max-calls", type=int)
-    p.add_argument("--terms", action="store_true")
+    p.add_argument(
+        "--terms", action="store_true", help="允许查词，简写编号的 agent 精读还可随稿选点查证"
+    )
     p.add_argument("--verify", action="store_true")
     p.add_argument("--repair", action="store_true")
     p.add_argument(

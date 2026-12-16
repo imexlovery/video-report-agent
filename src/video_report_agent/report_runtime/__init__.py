@@ -2,8 +2,10 @@
 
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
+from threading import Lock
 from typing import Protocol
 
 from ..next_report.evidence import UNIT, Evidence
@@ -47,6 +49,7 @@ class Session:
     effort: str
     max_calls: int = 3
     provider: str = field(kw_only=True)
+    _io: Lock = field(default_factory=Lock, init=False, repr=False, compare=False)
     calls: list = field(default_factory=list, init=False)
     stages: list = field(default_factory=list, init=False)
     source: Evidence | None = field(default=None, init=False)
@@ -100,15 +103,13 @@ class Session:
                 status="running",
                 model=self.model,
                 strategy=self.strategy,
-                calls=self.calls,
-                stages=self.stages,
+                calls=[dict(row) for row in self.calls],
+                stages=[dict(row) for row in self.stages],
                 windows=self.windows,
             )
         )
 
     def ask(self, name, prompt, media=None, limit=6000):
-        if len(self.calls) >= self.max_calls or any(c["name"] == name for c in self.calls):
-            raise ValueError("请求超额或重复")
         if (
             media
             and not self.supports_native
@@ -125,13 +126,18 @@ class Session:
             provider=self.provider,
             billing=self.billing,
         )
-        self.calls.append(record)
-        self.progress()
-        (self.output / f"request-{len(self.calls)}.txt").write_text(prompt)
+        with self._io:
+            if len(self.calls) >= self.max_calls or any(c["name"] == name for c in self.calls):
+                raise ValueError("请求超额或重复")
+            self.calls.append(record)
+            number = len(self.calls)
+            self.progress()
+        (self.output / f"request-{number}.txt").write_text(prompt)
         try:
             with RunTrace(self.trace_root or self.output).span("model", operation=name):
                 result = self.backend(self.model, self.effort, prompt, media or [], limit)
-            record_result(record, self.provider, result)
+            with self._io:
+                record_result(record, self.provider, result)
             reading = self.original and media and media[0].get("type") == "original_mp4"
             if reading:
                 reads = result.get("video_reads", [])
@@ -144,19 +150,22 @@ class Session:
                 if self.provider == CODEX and record.get("failure"):
                     raise ValueError(f"订阅请求未完成（{record['failure']}）")
                 raise ValueError("未正常成稿")
-            (self.output / f"answer-{len(self.calls)}.txt").write_text(result["text"])
-            record["status"] = "ok"
+            (self.output / f"answer-{number}.txt").write_text(result["text"])
+            with self._io:
+                record["status"] = "ok"
             return result["text"]
         finally:
-            if record["status"] == "running":
-                record["status"] = "failed"
-            record["seconds"] = time.monotonic() - start
-            record["finished_at"] = time.time()
-            self.progress()
+            with self._io:
+                if record["status"] == "running":
+                    record["status"] = "failed"
+                record["seconds"] = time.monotonic() - start
+                record["finished_at"] = time.time()
+                self.progress()
 
-    def stage(self, name, func):
+    def stage(self, name, func, *, details=None):
         start = time.monotonic()
-        row = dict(name=name, status="running")
+        row = {} if details is None else details
+        row.update(name=name, status="running")
         self.stages.append(row)
         try:
             with RunTrace(self.trace_root or self.output).span(name) as record:
@@ -166,6 +175,40 @@ class Session:
             if row["status"] == "running":
                 row["status"] = "failed"
             row["seconds"] = time.monotonic() - start
+
+    def _finish_standard(self, draft, article):
+        from .drawing import draw
+        from .factcheck import verify
+
+        selected = next(
+            (
+                stage["check"]
+                for stage in self.stages
+                if stage.get("check") and stage["status"] in ("submitted", "layout_feedback")
+            ),
+            [],
+        )
+        diagram = article.body.find("p[@class='diagram']") is not None
+        reserve = int(diagram and self.diagrams) + int(self.style_edit)
+        if selected and len(self.calls) + reserve >= self.max_calls:
+            self.stage("check", lambda _: "skip:budget")
+            selected = []
+        if selected:
+            (self.output / "before-check.txt").write_text(draft)
+        # Only the Codex transport uses independent local processes. The drawing
+        # reads a frozen caption and source that text corrections cannot touch.
+        if selected and diagram and self.diagrams and self.provider == CODEX:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                drawing = pool.submit(self.stage, "diagram", lambda s: draw(s, article))
+                draft, checked = verify(self, (draft, article), selected)
+                drawing.result()
+            checked.diagram_url = article.diagram_url
+            return draft, checked
+        if selected:
+            draft, article = verify(self, (draft, article), selected)
+        if diagram:
+            self.stage("diagram", lambda s: draw(s, article))
+        return draft, article
 
     def _workflow(self, filters, repair):
         prompt = self.source.prompt()
@@ -325,12 +368,10 @@ class Session:
                 draft, article = Writer(self, repair=repair).run()
             else:
                 draft, article = self._workflow(filters, repair)
+            if article.standard:
+                draft, article = self._finish_standard(draft, article)
             (self.output / "draft.txt").write_text(draft)
             if article.standard:
-                from .drawing import draw
-
-                if article.body.find("p[@class='diagram']") is not None:
-                    self.stage("diagram", lambda session: draw(session, article))
                 if self.style_edit:
                     from .polish import polish
 

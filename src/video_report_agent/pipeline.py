@@ -772,7 +772,7 @@ def generate(
                             run,
                             execution_id,
                             names=("next/receipt.json", "next/observations.json",
-                                   "next/draft.txt", "next/final.txt"),
+                                   "next/before-check.txt", "next/draft.txt", "next/final.txt"),
                         )
                 else:
                     asyncio.run(runner.run(run))
