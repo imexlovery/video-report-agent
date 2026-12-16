@@ -849,7 +849,7 @@ def test_original_gallery_keyboard_navigation_and_mobile_heading(tmp_path, movie
         + '<p class="still" data-source-units="9">二次。</p>'
     )
     s = session(tmp_path, [(draft, [READ])])
-    s.run(None, video=movie.path, original=True, stills=True)
+    s.run(None, video=movie.path, original=True, stills=True, attribution=ORIGIN + "?p=2&t=4")
     with sync_playwright() as pw, pw.chromium.launch() as browser:
         for w in (1350, 390):
             page = browser.new_page(viewport={"width": w, "height": 840}, offline=True)
@@ -867,9 +867,19 @@ def test_original_gallery_keyboard_navigation_and_mobile_heading(tmp_path, movie
             gallery.first.focus()
             page.keyboard.press("Enter")
             assert page.locator(".still-viewer").is_visible()
+            from urllib.parse import parse_qs, urlsplit
+
+            link = page.locator(".still-time a").first
+            url = urlsplit(link.get_attribute("href"))
+            assert url.hostname == "player.bilibili.com"
+            assert parse_qs(url.query) == {
+                "bvid": ["BV1qxn16yEvP"], "t": ["5"], "autoplay": ["0"],
+                "poster": ["0"], "danmaku": ["0"], "p": ["2"],
+            }
             assert page.locator(".still-viewer p").inner_text() == "00:05 一次。"
             page.keyboard.press("ArrowRight")
             assert page.locator(".still-viewer p").inner_text() == "00:09 二次。"
+            assert "t=9&" in page.locator(".still-viewer .still-time a").get_attribute("href")
             page.locator(".still-viewport img").click()
             assert page.locator(".still-viewport img.zoom").count() == 1
             page.keyboard.press("Escape")

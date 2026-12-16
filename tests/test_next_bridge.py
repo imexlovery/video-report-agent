@@ -77,6 +77,8 @@ def test_report_and_statistics(tmp_path, monkeypatch, hosted):
     page = store.html(run.name)
     assert "只在转写里出现的文字" not in page and "对照原文" not in page
     assert "正文" in page and "&lt;测试简介&gt;" in page
+    assert "&lt;测试简介&gt;" in (run / "next/report.html").read_text()
+    assert page.count("视频简介（展开）") == 1
     assert not (run / "pi.events.jsonl").exists()
     assert "next/receipt.json" in store.documents(run.name)
     stats = usage.execution_statistics(run, result)

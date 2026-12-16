@@ -633,3 +633,45 @@ def test_indexed_layout_only_inserts_headings(tmp_path):
     assert article.body.find("h3").text == "为什么？"
     with pytest.raises(ValueError, match="小标题"):
         validate_layout_edit(parse(draft), parse(draft.replace("细节", "变化")), headings_only=True)
+
+
+
+@pytest.mark.parametrize("brief", [False, True])
+def test_next_source_labels_and_description(tmp_path, brief):
+    transcript = T.replace("；测试；", "；Fixture；").replace(
+        "\n\n", "\n文字稿主来源：subtitle_track\nFixture\n\n"
+    )
+    s, _ = session(tmp_path, [START + f'<p data-source-units="{V}">说明</p>'],
+                   brief=brief, description="简介 <script>测试</script>")
+    s.run(transcript)
+    html = (s.output / "report.html").read_text()
+    assert "Fixture" not in html and "subtitle_track" not in html
+    assert "简介 &lt;script&gt;" in html and html.count("视频简介（展开）") == 1
+    assert html.index("来源说明</summary>") < html.index("文字稿来源：平台字幕")
+    assert html.index("说明</p>") < html.index("来源说明</summary>")
+    if brief:
+        assert html.index("</main>") < html.index("视频简介（展开）") < html.index("Bilibili")
+    else:
+        assert html.index("Bilibili") < html.index("视频简介（展开）") < html.index("说明</p>")
+
+
+def test_unknown_source_marker_is_not_exposed():
+    source = Evidence(T.replace("\n\n", "\n主文字稿来源: internal_fixture_id\n\n"))
+    html = render(Article(HEAD, source, imported=False), origin="速览")
+    assert "internal_fixture_id" not in html and "视频简介（展开）" not in html
+
+
+
+def test_first_section_without_description_with_and_without_navigation():
+    chapter = f'<h2>一</h2><p data-source-units="{V}">内容</p>'
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        for count in (1, 2):
+            page = browser.new_page(offline=True)
+            page.set_content(render_standard(parse(HEAD + chapter * count)))
+            assert page.locator(".report-nav").count() == count - 1
+            for width in (390, 1360):
+                page.set_viewport_size({"width": width, "height": 800})
+                assert page.locator("section").first.evaluate(
+                    "s=>getComputedStyle(s).marginTop"
+                ) == "26px"
+            page.close()

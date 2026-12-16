@@ -22,7 +22,10 @@
     photo.src = current.src;
     photo.alt = current.alt;
     photo.classList.remove('zoom');
-    panel.querySelector('p').textContent = current.alt;
+    const caption = current.closest('.moment').querySelector('.still-caption');
+    const text = panel.querySelector('p');
+    text.replaceChildren(...Array.from(caption.children, node => node.cloneNode(true)));
+    text.firstElementChild.after(' ');
     panel.querySelector('.still-index').textContent = (index + 1) + ' / ' + gallery.length;
     if (!panel.open) panel.showModal();
     photo.parentElement.scrollTo(0,0);

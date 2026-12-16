@@ -5,6 +5,7 @@ from html import escape
 from html.parser import HTMLParser
 from pathlib import Path
 
+from ..report_content import _render_video_description
 from .evidence import Evidence
 
 URL = re.compile(r"""https?://[^\s<>"']+""")
@@ -221,10 +222,34 @@ class Article(HTMLParser):
             self.out.append("</div>")
 
 
-def _attribution(source, *, byline_only=False):
-    lines = [s.removeprefix("# ") for s in source.header]
-    if byline_only:
-        lines=[s for s in lines if not s.startswith(("文字稿主来源：","文字稿主来源:"))]
+_SOURCE = re.compile(r"^(?:文字稿主来源|主文字稿来源)\s*[:：]\s*(.*)$")
+_SOURCE_NAMES = {"asr": "语音识别", "bilibili_ai": "B 站 AI 字幕", "subtitle_track": "平台字幕"}
+
+
+def _source_notes(source, origin):
+    if origin == "音画直读":
+        return "仅依据本次实际选取的原声音画片段。" + escape(getattr(source, "origin_note", ""))
+    labels = []
+    for line in source.header:
+        match = _SOURCE.match(line.strip())
+        if match and (label := _SOURCE_NAMES.get(match[1].strip().lower())):
+            labels.append(f"文字稿来源：{label}。")
+    if source.observations:
+        labels.append("部分内容还参考了局部音画材料。")
+    return "".join(labels) or "根据视频文字稿整理。"
+
+
+def _attribution(source):
+    lines = []
+    for raw in source.header:
+        line = raw.strip().removeprefix("# ")
+        if not line or _SOURCE.match(line) or line.casefold() == "fixture":
+            continue
+        # Some evaluation inputs used a placeholder instead of an uploader.
+        fields = re.split(r"[；;]", line, maxsplit=2)
+        if len(fields) == 3 and fields[1].strip().casefold() == "fixture":
+            line = fields[0] + "；" + fields[2]
+        lines.append(line)
     if len(lines) > 1 and lines[0] in lines[1]:
         lines.pop(0)
     text = "\n".join(lines)
@@ -233,8 +258,11 @@ def _attribution(source, *, byline_only=False):
         return escape(text)
     url = urls[-1]
     link = escape(url[0])
-    return (escape(text[:url.start()]) + f'<a href="{link}" rel="noreferrer">{link}</a>'
-            + escape(text[url.end():]))
+    return (
+        escape(text[:url.start()])
+        + f'<a href="{link}" target="_blank" rel="noopener noreferrer">{link}</a>'
+        + escape(text[url.end():])
+    )
 
 
 def render(article: Article, *, origin: str) -> str:
@@ -248,17 +276,16 @@ def render(article: Article, *, origin: str) -> str:
         f'<a href="#chapter-{index}">{escape(title)}</a>'
         for index, title in enumerate(article.titles[1:], 1)
     )
-    credit = "视频来源"
-    if len(source.header) >= 2:
-        parts = re.split("[;；]", source.header[1])
-        if len(parts) >= 4:
-            credit = " · ".join(part.strip() for part in parts[:2] if part.strip()) or credit
+    credit = _attribution(source)
     fields = {
-        "credit": escape(credit),
+        "description": (
+            _render_video_description(article.description) if article.description.strip() else ""
+        ),
+        "notes": _source_notes(source, origin),
         "title": escape(article.titles[0]),
         "article": article.html,
         "nav": f'<nav aria-label="章节"><b>目录</b>{anchors}</nav>' if anchors else "",
         "origin": escape(origin),
-        "attribution": _attribution(source),
+        "attribution": f"<div>{credit}</div>" if credit else "",
     }
     return re.sub(r"\{\{(\w+)\}\}", lambda match: fields[match[1]], template)

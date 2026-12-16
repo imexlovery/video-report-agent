@@ -448,9 +448,9 @@ class Session:
 
                     self.stage("style", copy_edit)
                     (self.output / "final.txt").write_text(draft)
-                article.description = self.description
                 if self.original and self.original.stills:
                     self.original.illustrate(article)
+            article.description = self.description
             with RunTrace(self.trace_root or self.output).span("render"):
                 report = render(
                     article,

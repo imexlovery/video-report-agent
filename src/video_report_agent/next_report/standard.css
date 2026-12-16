@@ -98,3 +98,9 @@ nav.report-nav{overscroll-behavior:contain}
 .still-image:focus-visible,.still-toolbar button:focus-visible{outline:3px solid var(--blue);outline-offset:-3px}
 @media(max-width:720px){.paper .intro h1{padding-inline-end:42px}}
 @media print{.still-viewer{display:none}}
+
+.paper>.intro~section:first-of-type{margin-top:26px}
+.paper>.intro+details{margin-top:16px}
+.paper>.intro+details~section:first-of-type{margin-top:22px}
+.still-time a{color:var(--blue);text-decoration:underline;text-underline-offset:3px}
+.still-time a:focus-visible{outline:2px solid var(--blue);outline-offset:3px}

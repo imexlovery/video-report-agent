@@ -10,7 +10,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 from xml.etree import ElementTree as ET
 
 from ..report_content import _render_video_description
-from .render import URL, _attribution
+from .render import URL, _attribution, _source_notes
 
 COMPONENTS = {
     "dl": (
@@ -290,6 +290,34 @@ def _format_group(group):
             item[:] = [cap, detail]
 
 
+def _time_url(source, seconds, *, pause=False):
+    urls = URL.findall("\n".join(source.header))
+    if not urls:
+        return None
+    try:
+        parts = urlsplit(urls[-1])
+        host = parts.hostname or ""
+        query = parse_qsl(parts.query, keep_blank_values=True)
+    except ValueError:
+        return None
+    if parts.username is not None or parts.scheme not in ("http", "https"):
+        return None
+    bili = host == "bilibili.com" or host.endswith(".bilibili.com")
+    if not bili and not any(
+        host == d or host.endswith("." + d) for d in ("youtube.com", "youtu.be")
+    ):
+        return None
+    if pause and bili and (match := re.fullmatch(r"/video/(BV[0-9A-Za-z]{10})/?", parts.path)):
+        page = dict(query).get("p", "1")
+        params = {"bvid": match[1], "t": seconds, "autoplay": 0, "poster": 0, "danmaku": 0}
+        if re.fullmatch(r"[1-9][0-9]*", page):
+            params["p"] = page
+        return "https://player.bilibili.com/player.html?" + urlencode(params)
+    pairs = [(k, v) for k, v in query if k not in ("t", "start", "time_continue")]
+    pairs.append(("t", str(seconds) if bili else f"{seconds}s"))
+    return parts._replace(query=urlencode(pairs)).geturl()
+
+
 def _stamp(nodes, source):
     unit_ids = {
         u for node in nodes for el in node.iter() for u in el.get("data-source-units", "").split()
@@ -305,31 +333,9 @@ def _stamp(nodes, source):
         return f"{prefix}{seconds // 60 % 60:02}:{seconds % 60:02}"
 
     label = f"{clock(first)}–{clock(last)}"
-    matches = URL.findall("\n".join(source.header))
-    if matches:
-        try:
-            parts = urlsplit(matches[-1])
-            host = parts.hostname or ""
-            if any(
-                host == domain or host.endswith("." + domain)
-                for domain in ("bilibili.com", "youtube.com", "youtu.be")
-            ):
-                yt = (
-                    host == "youtu.be"
-                    or host.endswith(".youtu.be")
-                    or host == "youtube.com"
-                    or host.endswith(".youtube.com")
-                )
-                query = [
-                    (k, v)
-                    for k, v in parse_qsl(parts.query, keep_blank_values=True)
-                    if k not in ("t", "start", "time_continue")
-                ]
-                query.append(("t", f"{first}s" if yt else str(first)))
-                link = escape(parts._replace(query=urlencode(query)).geturl())
-                label = f'<a href="{link}" target="_blank" rel="noreferrer">{label}</a>'
-        except ValueError:
-            pass
+    link = _time_url(source, first)
+    if link:
+        label = f'<a href="{escape(link)}" target="_blank" rel="noopener noreferrer">{label}</a>'
     return f'<span class="section-time">{label}</span>'
 
 
@@ -408,27 +414,19 @@ def _place_stills(body, article, public):
             attrib={"class": "still-image", "alt": f"{stamp} {alt}"},
         )
         line = _element("p", "still-caption")
-        ET.SubElement(line, "span", attrib={"class": "still-time"}).text = stamp
+        time_node = ET.SubElement(line, "span", attrib={"class": "still-time"})
+        if link := _time_url(article.source, int(pts), pause=True):
+            time_node = ET.SubElement(
+                time_node, "a", href=link, target="_blank", rel="noopener noreferrer",
+                title="在新标签页查看原片 " + stamp,
+            )
+        time_node.text = stamp
         item.tag = "span"
         item.attrib.clear()
         line.append(item)
         wrapper.append(line)
         body[list(body).index(item)] = wrapper
     return bool(placed)
-
-
-def _source_notes(source, origin):
-    if origin == "音画直读":
-        return "仅依据本次实际选取的原声音画片段。" + escape(getattr(source, "origin_note", ""))
-    names = {"asr": "语音识别", "bilibili_ai": "B 站 AI 字幕", "subtitle_track": "平台字幕"}
-    labels = []
-    for line in source.header:
-        if line.startswith(("文字稿主来源：", "文字稿主来源:")):
-            key = re.split("[:：]", line, 1)[1].strip()
-            labels.append("文字稿主来源：" + escape(names.get(key, key)) + "。")
-    if source.observations:
-        labels.append("部分内容还参考了局部音画材料。")
-    return "".join(labels) or "根据视频文字稿整理。"
 
 
 def render_review_player(report, size, duration):
@@ -503,7 +501,7 @@ def render_standard(article, *, origin="精读", public=False):
         body.remove(lead)
         lead.set("class", "lead")
         intro += _html(lead)
-    credit = _attribution(article.source, byline_only=True)
+    credit = _attribution(article.source)
     if credit:
         intro += f'<p class="meta">{credit}</p>'
     notes = _source_notes(article.source, origin)

@@ -54,7 +54,7 @@ def main(argv=None):
         help="独立校订 Next agent 精读文风，默认关闭",
     )
     p.add_argument("--no-diagrams", action="store_true", help="关闭 Next 精读按需绘图")
-    p.add_argument("--description-file", type=Path, help="视频简介纯文本，仅用于精读排版")
+    p.add_argument("--description-file", type=Path, help="视频简介纯文本，仅用于报告排版")
     p.add_argument("--strategy", choices=("agent", "workflow"))
     p.add_argument("--provider", choices=PROVIDERS)
     p.add_argument("--model")
@@ -180,8 +180,8 @@ def main(argv=None):
         p.error("workflow 局部核查需要 --terms")
     if not a.native and (a.sample_seconds or a.seconds_per_frame != 40):
         p.error("采样参数仅供直读使用")
-    if a.description_file and (a.brief or strategy != "agent"):
-        p.error("--description-file 仅用于 Next agent 精读")
+    if a.description_file and strategy != "agent":
+        p.error("--description-file 仅用于 Next agent")
     stages = []
     if a.native and strategy == "workflow":
         stages.append(direct_video(a.seconds_per_frame, a.sample_seconds))

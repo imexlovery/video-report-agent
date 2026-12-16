@@ -4,7 +4,7 @@ from pathlib import Path
 
 import httpx
 
-from ..report_content import fill_video_description
+from ..report_content import _read_video_description
 from ..usage import read_object
 from . import build_session, scope
 from .accounting import counts
@@ -106,6 +106,7 @@ def generate_report(run: Path, metadata: dict, video=None):
             dest,
             chosen,
             transcript=text,
+            description=_read_video_description(run) or "",
             native=original,
             terms=options["terms"],
             verify=options["verify"],
@@ -154,10 +155,7 @@ def generate_report(run: Path, metadata: dict, video=None):
             html = html.partition("<script>")[0] + "</body></html>"
         if 'id="sources"' in html or "<script" in html:
             raise ValueError("未能移除原文数据")
-    output = run / "report.html"
-    boundary = "</header>" if article.standard else "</h1>"
-    output.write_text(html.replace(boundary, boundary + "{{VIDEO_DESCRIPTION}}", 1))
-    fill_video_description(output, run)
+    (run / "report.html").write_text(html)
     return session
 
 
