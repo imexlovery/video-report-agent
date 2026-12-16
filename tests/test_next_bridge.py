@@ -278,3 +278,46 @@ def test_streaming_quota_is_not_a_transient_error(monkeypatch):
     with pytest.raises(httpx.HTTPStatusError) as exc:
         api.responses("fixture")("test", "default", "fixture", [], 200)
     assert attempts.failure(exc.value, None)["failure_category"] == "auth_or_quota_failure"
+
+
+def test_hosted_screen_text_only(tmp_path, monkeypatch):
+    from video_report_agent.report_runtime import media
+
+    monkeypatch.setenv("VREPORT_PROVIDER", "openai-codex")
+    monkeypatch.setenv("VREPORT_MODEL", "gpt-6.2-sol")
+    monkeypatch.setattr(config, "login", lambda: "test")
+    monkeypatch.setattr(media, "ocr_available", lambda: True)
+    monkeypatch.setattr(media, "duration", lambda _: 3)
+    monkeypatch.setattr(media, "screen_text", lambda _, w: [(w[0]["id"], 1, "读数 38")])
+
+    def movie(source, run):
+        path = run / "download/source.mp4"
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b"fixture")
+        return path
+
+    monkeypatch.setattr(pipeline, "fetch_video", movie)
+    seen = []
+
+    def writer(model, effort, prompt, parts, limit):
+        assert not parts
+        seen.append(prompt)
+        result = fake(None)(model, effort, prompt, parts, limit)
+        if len(seen) == 1:
+            result["text"] = '{"action":"ocr","units":["1"]}'
+        return result
+
+    monkeypatch.setattr(providers, "codex", writer)
+    run = pipeline.create_run(
+        tmp_path,
+        URL,
+        runtime_name="next",
+        hosted=True,
+        screen_ocr=True,
+        transcript_mode="auto",
+        prepared_source=source(),
+    )
+    result = pipeline.generate(run, render_image=False)
+    assert result["state"] == "RENDERED", result
+    assert len(seen) == 2 and "读数 38" in seen[1]
+    assert not list((run / "next").glob("request-*"))

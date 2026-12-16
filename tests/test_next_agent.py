@@ -356,3 +356,86 @@ def test_long_native_stays_within_selected_transport(
     with pytest.raises(ValueError, match="超限"):
         s.run(None, video=movie)
     assert not calls
+
+
+def test_screen_text_has_no_pixel_or_audio_authority(tmp_path, movie, monkeypatch):
+    from video_report_agent.report_runtime import indexed_material
+
+    seen = []
+
+    def ocr(video, windows):
+        seen.extend(windows)
+        return [(V, 12.5, "示例读数 38/77")]
+
+    monkeypatch.setattr(media, "screen_text", ocr)
+    s, calls = session(
+        tmp_path,
+        [act("ocr", units=["2"]), act("ocr", units=["2"]), D],
+        screen_ocr=True,
+        shared=shared_material(TEXT),
+        indexed=indexed_material(TEXT),
+    )
+    s.supports_images = s.supports_native = False
+    s.run(TEXT, video=movie)
+    assert all(not parts for _, parts in calls)
+    assert '"action":"ocr"' in calls[0][0] and '"action":"frames"' not in calls[0][0]
+    assert "[2] 12.50s 示例读数 38/77" in calls[1][0]
+    assert len(seen) == 1 and seen[0]["frames"] == [12.5, 11, 14]
+    assert "未核对过" in calls[2][0]
+    assert s.source.transcript == TEXT
+
+
+def test_ocr_optional_failure_and_permissions(tmp_path, movie, monkeypatch):
+    def fail(*a):
+        raise RuntimeError("private local detail")
+
+    monkeypatch.setattr(media, "screen_text", fail)
+    s, calls = session(tmp_path, [act("ocr", units=[U]), D], screen_ocr=True)
+    s.run(TEXT, video=movie)
+    assert "OCR 失败" in calls[-1][0] and "private local" not in calls[-1][0]
+    assert '"action":"ocr"' not in calls[-1][0]
+    s, calls = session(tmp_path / "off", [act("ocr", units=[U]), D])
+    s.run(TEXT)
+    assert "工具未开放" in calls[-1][0]
+    s, _ = session(tmp_path / "mix", [], screen_ocr=True, verify=True)
+    with pytest.raises(ValueError, match="屏幕文字"):
+        s.run(TEXT, video=movie)
+
+
+
+@pytest.mark.parametrize("init", [True, False])
+def test_screen_ocr_provider_error_stays_local(init, tmp_path, movie, monkeypatch):
+    from video_report_agent import transcript_foundation
+
+    class ProviderError(Exception):
+        pass
+
+    class Broken:
+        def __init__(self):
+            if init:
+                raise ProviderError("private backend details")
+
+        def recognize(self, image):
+            raise ProviderError("private backend details")
+
+    monkeypatch.setattr(transcript_foundation, "RapidOcrBackend", Broken)
+    monkeypatch.setattr(media.subprocess, "run", lambda *a, **kw: None)
+    s, calls = session(tmp_path, [act("ocr", units=[U]), D], screen_ocr=True)
+    s.run(TEXT, video=movie)
+    assert "OCR 失败" in calls[1][0] and "private backend" not in calls[1][0]
+    assert not calls[1][1]
+
+
+
+def test_ocr_keeps_earlier_evidence_until_submit(tmp_path, movie, monkeypatch):
+    def recognize(video, windows):
+        uid = windows[0]["id"]
+        return [(uid, windows[0]["center"], "原片甲" if uid == U else "原片乙")]
+
+    monkeypatch.setattr(media, "screen_text", recognize)
+    s, calls = session(tmp_path, [act("ocr", units=[U]), act("ocr", units=[V]), D], screen_ocr=True)
+    s.hosted = True
+    s.run(TEXT, video=movie)
+    assert "原片甲" in calls[-1][0] and "原片乙" in calls[-1][0]
+    assert "原片甲" not in (s.output / "receipt.json").read_text()
+    assert "原片乙" not in (s.output / "run.trace.jsonl").read_text()

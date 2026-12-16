@@ -74,6 +74,7 @@ class Session:
     strategy: str = field(default="workflow", kw_only=True)
     terms: bool = field(default=False, kw_only=True)
     verify: bool = field(default=False, kw_only=True)
+    screen_ocr: bool = field(default=False, kw_only=True)
     check_layout: bool = field(default=False, init=False)
     supports_native: bool = field(init=False)
     supports_images: bool = field(init=False)
@@ -340,6 +341,10 @@ class Session:
                 if check_layout is None
                 else check_layout
             )
+            if self.screen_ocr and (
+                self.strategy != "agent" or self.verify or self.native or not video or images
+            ):
+                raise ValueError("屏幕文字核对需要转写和本地视频，不能与音画发送同时启用")
             if self.style_edit and (self.strategy != "agent" or self.brief):
                 raise ValueError("Next 独立文风校订仅适用于 agent 精读")
             if self.check_layout and (self.strategy != "agent" or self.brief):
@@ -505,6 +510,7 @@ def build_session(
     transcript=None,
     terms=False,
     verify=False,
+    screen_ocr=False,
     native=False,
     max_calls=4,
     brief=False,
@@ -553,4 +559,5 @@ def build_session(
         description=description,
         terms=terms,
         verify=verify,
+        screen_ocr=screen_ocr,
     )

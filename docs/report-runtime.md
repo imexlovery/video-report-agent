@@ -75,6 +75,16 @@ uv run python -m video_report_agent.report_runtime --provider deepseek --model d
 uv run python -m video_report_agent.report_runtime --provider gemini --model gemini-3.8-flash --native source.mp4 --output .local/evals/gemini
 ```
 
+## 纯文字模型核对画面文字
+
+启用可选依赖后，转写 agent 可以调用 `ocr`。它只在有疑问的原句范围内按需抽帧，最多四个位置，每处一到三帧。RapidOCR 在本机识别，丢弃低置信结果，合并同一位置重复读数，并限制返回长度。模型只收到文字和对应的时间、原句编号。它仍可能读错，不能证明动作或声音。识别失败会向作者说明并保留转写。获取视频仍是使用此模式的前提。
+
+```sh
+uv run --extra enhancement video-report-next --provider openai-codex --model gpt-6.2-sol --thinking low --transcript transcript.md --screen-ocr --video source.mp4 --output .local/evals/ocr-example
+```
+
+URL 入口通过 `create_run(..., runtime_name="next", screen_ocr=True)` 启用，仅限 B 站转写任务。此功能与原片、发送音画和图像附件互斥。它不会改写转写，也不调用外部 OCR 服务。旧的字幕融合 OCR 仍由转写流程管理。
+
 ## 让 Astra 自主读一个 MP4
 
 本地 URL 集成可显式调用 `create_run(..., runtime_name="next", original_video=True, transcript_mode="auto", model_selection=...)`。模型须为 Astra，渠道为 Codex 或 Responses，策略为 agent。任务保存 `next_runtime.original`，独立下载带声画的 MP4，跳过转写和 ASR，不使用字幕或音频缓存。精读允许作者选帧，速览不插帧。无法取得合格原片时返回错误，不自动改用转写。托管任务还须由调用方明确授权 original_consent，Codex 为 playback，Responses 为 upload，任务保存访问方式并在执行前校验。托管导出不嵌入选帧或本地复核工具。原片不能混用备用模型、辅助取证、原文查词、手动选源或导入字幕。

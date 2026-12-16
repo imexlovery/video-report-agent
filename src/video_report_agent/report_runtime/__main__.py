@@ -66,6 +66,7 @@ def main(argv=None):
         "--terms", action="store_true", help="允许查词，简写编号的 agent 精读还可随稿选点查证"
     )
     p.add_argument("--verify", action="store_true")
+    p.add_argument("--screen-ocr", action="store_true", help="允许按原句本地抽帧识字，仅发送文字")
     p.add_argument("--repair", action="store_true")
     p.add_argument(
         "--check-layout",
@@ -159,6 +160,20 @@ def main(argv=None):
         p.error("--keep-timecodes 只用于转写")
     if a.check_layout and (strategy != "agent" or a.brief):
         p.error("--check-layout 仅适用于 agent 精读")
+    if a.screen_ocr:
+        from .media import ocr_available
+
+        if (
+            not a.video
+            or not a.transcript
+            or a.verify
+            or a.image
+            or strategy != "agent"
+            or not ocr_available()
+        ):
+            p.error(
+                "--screen-ocr 需要 agent、--transcript、--video 和 enhancement 依赖，不能发送音画"
+            )
     if a.verify and (not a.video or not capable):
         p.error("局部核查需要图像或音视频能力和 --video")
     if strategy == "workflow" and a.verify and not a.terms:
@@ -181,6 +196,7 @@ def main(argv=None):
         transcript=text,
         terms=a.terms,
         verify=a.verify,
+        screen_ocr=a.screen_ocr,
         native=bool(a.native),
         max_calls=a.max_calls,
         brief=a.brief,

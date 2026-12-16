@@ -41,6 +41,7 @@ def require_original(chosen, options):
         )
         or options.get("fallback")
         or options.get("terms")
+        or options.get("screen_ocr")
         or options.get("verify")
         or options.get("indexed")
     ):
@@ -108,6 +109,7 @@ def generate_report(run: Path, metadata: dict, video=None):
             native=original,
             terms=options["terms"],
             verify=options["verify"],
+            screen_ocr=options.get("screen_ocr") is True,
             max_calls=options["max_calls"],
             brief=metadata["report_mode"] == "brief",
             trace_root=run,

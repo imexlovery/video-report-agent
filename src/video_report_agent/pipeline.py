@@ -23,8 +23,8 @@ from .ingest import (
     UrlIngestError,
     YouTubeSource,
     download_bilibili_video,
-    download_youtube_audio,
     download_original_video,
+    download_youtube_audio,
     subtitle_snapshot_name,
 )
 from .media_config import is_mlx_model, resolve_media_config
@@ -75,6 +75,7 @@ def create_run(
     search_provider=None,
     search_model=None,
     visual_enhancement: bool = False,
+    screen_ocr: bool = False,
     transcript_mode="asr-only",
     transcript_sources=None,
     transcript_only=False,
@@ -100,7 +101,8 @@ def create_run(
     hosted=False,
 ) -> Path:
     if original_video and (
-        runtime_name != "next" or (hosted and not original_consent) or transcript_only or transcript_mode != "auto"
+        runtime_name != "next" or (hosted and not original_consent)
+        or transcript_only or transcript_mode != "auto"
         or transcript_sources is not None or subtitle_file or subtitle_content is not None
         or ocr_mode != "off" or visual_enhancement or term_correction or source_login
     ):
@@ -139,6 +141,11 @@ def create_run(
         raise ValueError("预检查素材与视频不匹配。")
     youtube = isinstance(source, YouTubeSource)
     external = not isinstance(source, BilibiliSource)
+    if screen_ocr and (
+        external or runtime_name != "next" or original_video
+        or transcript_only or visual_enhancement
+    ):
+        raise ValueError("屏幕文字核对仅支持 Next 的 B 站转写任务，不能同时发送画面")
     if external and (transcript_mode != "auto" or visual_enhancement):
         raise ValueError("此平台仅支持自动选源，暂不支持画面增强。")
     if transcript_mode == "auto" and asr_backend is None:
@@ -178,6 +185,12 @@ def create_run(
             public=hosted,
             provider=model_selection["provider"],
         )
+        if screen_ocr:
+            from .report_runtime.media import ocr_available
+
+            if native["next_runtime"]["strategy"] != "agent" or not ocr_available():
+                raise ValueError("屏幕文字核对需要 Next agent 和本地 OCR 依赖")
+            native["next_runtime"]["screen_ocr"] = True
         if next_fallback:
             if not hosted or next_fallback.get("provider") != model_selection["provider"]:
                 raise ValueError("备用模型必须与主模型共用渠道")
@@ -739,7 +752,7 @@ def generate(
             runner = None if native else PiRunner(
                 review=metadata.get("report_inspection", False), **runner_options
             )
-            if metadata.get("visual_enhancement", False):
+            if metadata.get("visual_enhancement", False) or native.get("screen_ocr"):
                 update("VISUAL_ANALYSIS")
                 if not native:
                     initialize_pi_config(PI_AGENT_DIR)
@@ -802,7 +815,11 @@ def generate(
                 "agent",
                 backend="next" if native else runner.provider,
                 model=runner_options["model"] if native else runner.model,
-                input={"artifact": "download/" + video.name if native.get("original") else "transcript.md"},
+                input={
+                    "artifact": (
+                        "download/" + video.name if native.get("original") else "transcript.md"
+                    )
+                },
             ) as detail:
                 if native:
                     from .report_runtime.bridge import generate_report

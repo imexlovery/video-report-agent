@@ -156,3 +156,59 @@ def direct_video(seconds_per_frame=40, sample_seconds=None):
         session.hints.append("只依所附音频和画面写作。按片段编号引用，未看到的过程不可补写。")
 
     return native
+
+
+def ocr_available():
+    from importlib.util import find_spec
+
+    return all(find_spec(name) is not None for name in ("rapidocr", "onnxruntime"))
+
+
+def screen_text(video, windows):
+    """Sample at most three instants per selected utterance. Pixels stay on this host."""
+    from tempfile import TemporaryDirectory
+
+    from ..transcript_foundation import OCR_MIN_CONFIDENCE, OcrError, RapidOcrBackend, _recognize
+
+    try:
+        engine = RapidOcrBackend()
+    except Exception as exc:
+        raise OcrError("OCR engine unavailable") from exc
+    lines = []
+    with TemporaryDirectory() as work:
+        frame = Path(work) / "ocr.jpg"
+        for window in windows:
+            seen = set()
+            for second in window["frames"]:
+                subprocess.run(
+                    [
+                        "ffmpeg",
+                        "-nostdin",
+                        "-loglevel",
+                        "error",
+                        "-y",
+                        "-ss",
+                        str(second),
+                        "-i",
+                        video.resolve(),
+                        "-frames:v",
+                        "1",
+                        "-vf",
+                        "scale=1280:1280:force_original_aspect_ratio=decrease",
+                        frame,
+                    ],
+                    check=True,
+                    timeout=30,
+                    capture_output=True,
+                )
+                detections = _recognize(engine, frame)
+                frame.unlink()
+                words = []
+                for hit in detections:
+                    word = " ".join(hit.text.split())
+                    if word and word not in seen and (hit.confidence or 0) >= OCR_MIN_CONFIDENCE:
+                        words.append(word)
+                        seen.add(word)
+                if words:
+                    lines.append((window["id"], second, " · ".join(words)[:360]))
+    return lines
