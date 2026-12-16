@@ -257,3 +257,79 @@ def test_only_terminal_upload_scratch_is_immediate(tmp_path, monkeypatch):
         run = tmp_path / state
         assert (run / "download/source.mp4").exists()
         assert (run / "next/.astra-abc/part-0.mp4").exists() == (state == "RUNNING")
+
+
+@pytest.mark.parametrize("state", ["RENDERED", "FAILED", "CANCELLED"])
+def test_original_media_expires_even_without_age_limit(tmp_path, monkeypatch, state):
+    monkeypatch.setenv("MEDIA_MAX_AGE_DAYS", "0")
+    monkeypatch.setenv("MEDIA_KEEP_LAST", "0")
+    original = make_run(tmp_path, "original", state)
+    normal = make_run(tmp_path, "normal", state)
+    active = make_run(tmp_path, "active", "GENERATING")
+    leftovers = (
+        "source.f12.webm", "source.m4a.part-Frag2", "source.mp4.part", "source.ytdl",
+        "source.flv", "source.3gp", "source.temp.mov", "source.f250.weba",
+    )
+    for run in (original, normal, active):
+        pipeline.write_json(run / "input.json", {
+            "next_runtime": {"original": run != normal},
+            "model_selection": {"model": "gpt-6.3-astra"},
+        })
+        for name in leftovers:
+            (run / "download" / name).write_bytes(b"fixture")
+    store = import_fixtures(tmp_path)
+    for _ in range(2):
+        sql_cleanup_media(tmp_path)
+    for name in ("source.mp4", "source.m4a", "visual.mp4", *leftovers):
+        assert not (original / "download" / name).exists()
+        for run in (normal, active):
+            assert (run / "download" / name).exists()
+    assert not (original / "audio.wav").exists()
+    for name in ("report.html", "assets/image.png", "download/source.info.json",
+                 "download/source.zh.srt", "failure.log"):
+        assert (original / name).exists()
+    with store.read() as db:
+        assert dict(db.execute(
+            "SELECT run_id, available FROM artifacts WHERE name='download/source.mp4'"
+        )) == {"original": 0, "normal": 1, "active": 1}
+
+
+def test_cancel_never_reuses_original_download(tmp_path):
+    run = make_run(tmp_path, "original", "CANCELLED")
+    pipeline.write_json(run / "input.json", {
+        "next_runtime": {"original": True}, "url": "BV1cZ8x6sEhF"
+    })
+    pipeline.write_json(run / "download/source.info.json",
+                        {"title": "Test", "uploader": "UP", "duration": 60})
+    cleanup_cancelled_run(run)
+    assert not (run / "download/source.mp4").exists()
+    assert (run / "status.json").exists()
+
+
+def test_original_cleanup_retries_failed_unlink_without_losing_report(tmp_path, monkeypatch):
+    run = make_run(tmp_path, "original")
+    pipeline.write_json(run / "input.json", {"next_runtime": {"original": True}})
+    media = run / "download/source.mp4"
+    store = import_fixtures(tmp_path)
+    unlink = type(media).unlink
+
+    def blocked(path, **kwargs):
+        if path == media:
+            raise PermissionError("busy")
+        return unlink(path, **kwargs)
+
+    def available():
+        with store.read() as db:
+            return db.execute(
+                "SELECT available FROM artifacts WHERE run_id=? AND name='download/source.mp4'",
+                (run.name,),
+            ).fetchone()[0]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(type(media), "unlink", blocked)
+        sql_cleanup_media(tmp_path, original_run_id=run.name)
+    assert media.exists() and available() == 1
+    assert store.run(run.name)["status"]["state"] == "RENDERED"
+    sql_cleanup_media(tmp_path)
+    assert not media.exists() and available() == 0
+    assert store.html(run.name) == "keep or remove"

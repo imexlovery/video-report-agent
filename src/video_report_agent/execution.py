@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from .pipeline import write_json
-from .retention import cleanup_cancelled_run, cleanup_upload_scratch
+from .retention import cleanup_cancelled_run, cleanup_original_media, cleanup_upload_scratch
 from .storage import Store
 from .style_edit import STYLE_DOCUMENTS, recover_interrupted_style
 from .task_container import wait_for_cleanup
@@ -122,6 +122,7 @@ def generate(
     store.release_caches(run.name, execution_id, status.get("error") or status["state"])
     if not record["managed"]:
         store.finalize(run.name, execution_id, status)
+        cleanup_original_media(store, run.name)
     if cancelled:
         cleanup_cancelled_run(run, database_path=store.path)
     write_json(path, status)

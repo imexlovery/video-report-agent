@@ -932,5 +932,5 @@ def generate(
     if standalone:
         store.release_caches(run.name, execution_id, status.get("error") or status["state"])
         store.finalize(run.name, execution_id, status)
-    cleanup_media(run.parent, database_path=store.path)
+    cleanup_media(run.parent, database_path=store.path, original_run_id=run.name)
     return status

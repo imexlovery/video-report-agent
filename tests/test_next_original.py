@@ -1086,6 +1086,7 @@ def test_original_url_does_not_transcribe(tmp_path, movie, mode, monkeypatch, ho
     status = pipeline.generate(run, render_image=False)
     assert status["state"] == "RENDERED", status
     assert not (run / "transcript.md").exists()
+    assert not (run / "download/source.mp4").exists()
     store = Store(tmp_path / "state.sqlite3", initialize=False)
     html = store.html(run.name)
     assert "绿灯亮起" in html
