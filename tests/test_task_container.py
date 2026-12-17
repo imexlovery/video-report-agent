@@ -858,3 +858,29 @@ sys.exit(main())
     assert (run / "next/inspection.json").exists()
     assert not (run / ".next-job").exists()
     assert not any(b"TEST_ONLY_CHAT" in p.read_bytes() for p in run.rglob("*") if p.is_file())
+
+
+@pytest.mark.parametrize("next_task", [True, False])
+def test_proxy_allowlist(tmp_path, monkeypatch, next_task):
+    monkeypatch.setattr(task_container, "require_cleaner", lambda scope: None)
+    monkeypatch.delenv("PI_TASK_RUNS_VOLUME", raising=False)
+    (tmp_path / "input.json").write_text("{}")
+    for key in task_container.PROXY_ENV:
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.test:3128")
+    monkeypatch.setenv("NO_PROXY", "localhost")
+    monkeypatch.setenv("ADMIN_TOKEN", "private-test")
+    probe = "import os,json; print(json.dumps(dict(os.environ)))"
+    cmd = task_container.launch_command(
+        tmp_path, tmp_path, [sys.executable, "-c", probe], time.monotonic()+60,
+        next_task=next_task,
+    )
+    assert [cmd[i+1] for i, v in enumerate(cmd) if v == "--env"] == ["HTTPS_PROXY", "NO_PROXY"]
+    assert "proxy.test" not in str(cmd)
+    # Run only the environment bootstrap, skipping Pi's config copy.
+    start = cmd.index("-I")
+    env = json.loads(subprocess.check_output([sys.executable, *cmd[start:start+4], *cmd[-3:]]))
+    assert env["HTTPS_PROXY"] == "http://proxy.test:3128"
+    assert env["NO_PROXY"] == "localhost"
+    assert "ADMIN_TOKEN" not in env
+    assert ("PI_CODING_AGENT_DIR" in env) != next_task

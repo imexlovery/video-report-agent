@@ -21,6 +21,7 @@ from .term_correction import TERM_DOCUMENTS, search_config
 TASK_PATH = Path("/workspace")
 IMAGE_PYTHON = "/app/web-service/.venv/bin/python"
 IMAGE_PATH = "/app/web-service/.venv/bin:/usr/local/bin:/usr/bin:/bin"
+PROXY_ENV = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
 OUTPUTS = ("report.html", "assets", "sessions", "inspection", *TERM_DOCUMENTS)
 
 
@@ -158,6 +159,20 @@ def launch_command(
         f'export {key_name}="$(cat /pi-config/term-search-key)"; fi; exec "$@"',
         "task-pi",
     ]
+    # Pass proxy names to Docker, never credential-bearing URLs in supervisor argv.
+    # Rebuild the clean task environment even if Docker injects other variables.
+    proxies = [key for key in PROXY_ENV if os.environ.get(key)]
+    entrypoint = "/usr/bin/env"
+    init = ["-i", *task_env]
+    if proxies:
+        entrypoint = IMAGE_PYTHON
+        init = [
+            "-I", "-S", "-c",
+            "import os,sys; "
+            f"env = {dict(item.split('=', 1) for item in task_env)!r}; "
+            f"env.update({{k: os.environ[k] for k in {proxies!r}}}); "
+            "os.execvpe(sys.argv[1], sys.argv[1:], env)",
+        ]
     create = [
         "docker",
         "create",
@@ -199,10 +214,10 @@ def launch_command(
         mount(stage, str(TASK_PATH)),
         *([] if next_task else ["--mount", mount(config, "/pi-config") + ",readonly"]),
         "--entrypoint",
-        "/usr/bin/env",
+        entrypoint,
+        *[arg for key in proxies for arg in ("--env", key)],
         image,
-        "-i",
-        *task_env,
+        *init,
         *bootstrap,
         *pi_command,
     ]
