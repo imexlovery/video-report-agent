@@ -66,7 +66,9 @@ def render_report_image(
             if on_page is not None:
                 on_page(page, loading_errors)
             if not allow_broken_images and page.evaluate(
-                "[...document.images].some(image => !image.complete || !image.naturalWidth)"
+                """[...document.images].some(image =>
+                    !image.matches('dialog.still-viewer:not([open]) img:not([src]):not([srcset])')
+                    && (!image.complete || !image.naturalWidth))"""
             ):
                 raise ValueError("长图包含加载失败的图片")
             # Capture in memory so a failed capture never leaves a partial PNG.
