@@ -8,7 +8,9 @@ import time
 from pathlib import Path
 
 from .pipeline import write_json
-from .retention import cleanup_cancelled_run
+from .report_runtime.api import finish_uploads
+from .report_runtime.container import recover_stage
+from .retention import cleanup_cancelled_run, cleanup_original_media, cleanup_upload_scratch
 from .storage import Store
 from .style_edit import STYLE_DOCUMENTS, recover_interrupted_style
 from .task_container import wait_for_cleanup
@@ -86,12 +88,17 @@ def generate(
             # Docker tasks are supervised outside this process group. Wait for
             # parent-death cleanup before cancellation deletes generation files.
             wait_for_cleanup(run)
+            recover_stage(run)
+            cleanup_upload_scratch(run)
             if recover_interrupted_style(run):
                 RunTrace(run).emit("style_recovered", "style-recovery", "style",
                                    status="fallback", reason="interrupted")
             store.capture(run, execution_id, names=STYLE_DOCUMENTS)
     path = run / "status.json"
     record = store.run(run.name)
+    if record["input"].get("next_runtime"):
+        finish_uploads(run, record["input"])
+        store.capture(run, execution_id, names=("next/receipt.json",))
     status = record["result"] or record["status"]
     if cancelled:
         status.update(state="CANCELLED", stage="CANCELLED", finished_at=time.time())
@@ -121,6 +128,7 @@ def generate(
     store.release_caches(run.name, execution_id, status.get("error") or status["state"])
     if not record["managed"]:
         store.finalize(run.name, execution_id, status)
+        cleanup_original_media(store, run.name)
     if cancelled:
         cleanup_cancelled_run(run, database_path=store.path)
     write_json(path, status)

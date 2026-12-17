@@ -38,6 +38,25 @@ def select_backup_urls(value: object, *, backup: bool) -> None:
 
 def main() -> None:
     backup = sys.argv[1] == "1"
+    if "--remux-video" in sys.argv[2:]:
+        # Only original-video jobs request remuxing. Run the selector after extraction
+        # so a retry evaluates the refreshed streams without a separate network probe.
+        from .video_formats import choose_format
+
+        default_spec = yt_dlp.YoutubeDL._default_format_spec
+
+        def native_spec(self, info):
+            choice = choose_format(info)
+            if choice is None:
+                return default_spec(self, info)
+            print(
+                f"[native] res={choice.resolution} bytes={choice.estimate} plan={choice.action}",
+                file=sys.stderr, flush=True,
+            )
+            return choice.spec
+
+        yt_dlp.YoutubeDL._default_format_spec = native_spec
+
     original = BilibiliBaseIE.extract_formats
 
     def extract_formats(self, play_info):

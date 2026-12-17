@@ -66,7 +66,7 @@ def test_config_snapshot_not_changed_by_environment(env, tmp_path):
     assert "sk-test-secret" not in (run / "input.json").read_text()
 
 
-def service(mode="ok", model="paraformer-v2", usage=None):
+def service(mode="ok", model="paraformer-v2", usage=None, text="测试"):
     calls = []
 
     def handle(request):
@@ -98,7 +98,7 @@ def service(mode="ok", model="paraformer-v2", usage=None):
                 assert payload["parameters"] == {"channel_id": [0], "language_hints": ["zh"]}
             else:
                 assert payload["parameters"]["timestamp_alignment_enabled"] is True
-                assert payload["parameters"]["language_hints"] == ["zh", "en"]
+                assert payload["parameters"]["language_hints"] == ["zh", "en", "ja", "yue", "ko", "de", "fr", "ru"]
             assert request.headers["X-DashScope-OssResourceResolve"] == "enable"
             if mode == "submit_timeout":
                 raise httpx.ReadTimeout("secret URL https://host/?signature=secret")
@@ -127,7 +127,7 @@ def service(mode="ok", model="paraformer-v2", usage=None):
         rows = (
             []
             if mode == "empty"
-            else [{"begin_time": 100, "end_time": 900, "text": "测试", "words": []}]
+            else [{"begin_time": 100, "end_time": 900, "text": text, "words": []}]
         )
         return httpx.Response(
             200,
@@ -194,6 +194,10 @@ def test_cloud_failures_never_resubmit(audio, env, mode, stage):
     with pytest.raises(CloudAsrError) as error:
         ParaformerBackend(client=client, poll_seconds=0).transcribe(audio)
     assert error.value.stage == stage
+    if mode == "empty":
+        from video_report_agent.failures import asr_failure
+
+        assert asr_failure(error.value)[0] == "ASR_NO_VALID_SPEECH"
     if mode != "submit_timeout":
         assert error.value.task_id == "task-1"
     assert "signature" not in str(error.value)
@@ -269,3 +273,12 @@ def test_incompatible_models_fail_before_upload(env, model):
         resolve_media_config()
     with pytest.raises(ValueError, match="Unsupported file ASR model"):
         ParaformerBackend(model=model)
+
+
+@pytest.mark.parametrize("model", ["paraformer-v2", QWEN_FILETRANS_MODEL])
+def test_korean_transcription_response(audio, env, model):
+    line = "기차는 오전 열 시에 출발합니다."
+    client, _ = service(model=model, text=line)
+    result = ParaformerBackend(model=model, client=client, poll_seconds=0).transcribe(audio)
+    assert result.language == "auto"
+    assert result.segments[0].text == line

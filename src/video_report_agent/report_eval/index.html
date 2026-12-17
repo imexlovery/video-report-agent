@@ -1,0 +1,1065 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>报告评审 · Report Eval V2</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f5f6f7;
+      color: #202d36;
+      font:
+        14px/1.65 -apple-system,
+        BlinkMacSystemFont,
+        "PingFang SC",
+        sans-serif;
+      --line: #dde3e6;
+      --ink: #086358;
+      --muted: #5c6a79;
+    }
+    button,
+    input,
+    textarea,
+    select {
+      font: inherit;
+      color: inherit;
+    }
+    button,
+    select,
+    .button {
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: white;
+      padding: 6px 11px;
+      cursor: pointer;
+    }
+    button:hover,
+    select:hover,
+    .button:hover {
+      border-color: #629f99;
+      color: var(--ink);
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    button.active,
+    .primary {
+      color: white;
+      background: var(--ink);
+      border-color: var(--ink);
+    }
+    button.primary:hover {
+      color: white;
+      background: #064f47;
+    }
+    header,
+    .flex {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    header {
+      background: #fff;
+      min-height: 68px;
+      border-bottom: 1px solid var(--line);
+      padding: 12px 3vw;
+      gap: 26px;
+    }
+    .logo {
+      display: flex;
+      gap: 9px;
+      align-items: center;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.4px;
+    }
+    .logo svg {
+      background: var(--ink);
+      border-radius: 8px;
+      padding: 5px;
+    }
+    nav {
+      display: flex;
+      gap: 3px;
+    }
+    nav button {
+      border: 0;
+      font-weight: 600;
+      padding: 7px 14px;
+    }
+    nav button.active {
+      background: #e3f2ee;
+      color: var(--ink);
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 24px;
+      line-height: 1.4;
+      letter-spacing: -0.35px;
+      margin: 8px 0;
+    }
+    h2 {
+      font-size: 18px;
+    }
+    h3 {
+      font-size: 15px;
+    }
+    small,
+    .sub {
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .mono {
+      font:
+        12px/1.6 ui-monospace,
+        monospace;
+      letter-spacing: 0.3px;
+    }
+    .space {
+      margin-left: auto;
+    }
+    .pair {
+      grid-template-columns: 1fr 1fr !important;
+    }
+    .wrap {
+      max-width: 1620px;
+      padding: 26px 3vw;
+      margin: auto;
+      display: grid;
+      grid-template-columns: 230px minmax(0, 1fr);
+      gap: 28px;
+    }
+    aside {
+      max-height: calc(100vh - 50px);
+      overflow: auto;
+      position: sticky;
+      top: 18px;
+      align-self: start;
+    }
+    aside button {
+      display: block;
+      width: 100%;
+      border: 1px solid transparent;
+      background: transparent;
+      text-align: left;
+      padding: 10px 12px;
+      margin: 3px 0;
+    }
+    aside button.sel {
+      color: var(--ink);
+      background: white;
+      border-color: #afcdca;
+      box-shadow: 0 2px 5px #0a49360b;
+    }
+    .case {
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      overflow: hidden;
+      font-weight: 600;
+      max-width: 155px;
+    }
+    input[type="search"],
+    textarea {
+      border-radius: 7px;
+      border: 1px solid var(--line);
+      padding: 8px 11px;
+      width: 100%;
+      background: white;
+    }
+    input[type="search"] {
+      margin: 12px 0;
+    }
+    button:disabled {
+      opacity: 0.7;
+    }
+    main,
+    .panel,
+    article,
+    details {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .panel {
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 18px;
+      margin: 16px 0;
+    }
+    .metric {
+      display: flex;
+      gap: 28px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .metric b {
+      font-size: 20px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    .metric div {
+      display: grid;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1.1fr 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+    .stick {
+      position: sticky;
+      top: 10px;
+    }
+    .stick .paper {
+      max-height: 74vh;
+      overflow: auto;
+    }
+    .pill {
+      border-radius: 5px;
+      padding: 2px 7px;
+      background: #edf0f3;
+      color: #55626c;
+      font-size: 12px;
+      display: inline-block;
+      font-weight: 600;
+    }
+    .fail,
+    .misread,
+    .miss,
+    .invalid,
+    .false_positive,
+    .overclaim {
+      background: #faeae7;
+      color: #a5341e;
+    }
+    .pass,
+    .match {
+      color: #176b5d;
+      background: #e6f3ee;
+    }
+    .review,
+    .unresolved {
+      color: #8a5609;
+      background: #fcf1da;
+    }
+    article {
+      padding: 17px 0;
+      border-bottom: 1px solid var(--line);
+    }
+    article:last-child {
+      border: 0;
+    }
+    article p {
+      margin: 8px 0;
+      white-space: pre-line;
+    }
+    .quote {
+      background: #f5f7f8;
+      border-left: 3px solid #b8c5ca;
+      padding: 9px 13px;
+      margin: 9px 0;
+    }
+    .cite {
+      border-color: #72b1a4;
+      background: #f2f8f7;
+    }
+    summary {
+      cursor: pointer;
+      color: var(--ink);
+      padding: 6px 0;
+    }
+    summary:hover {
+      text-decoration: underline;
+    }
+    details {
+      margin: 7px 0;
+    }
+    pre {
+      white-space: pre-wrap;
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }
+    img {
+      display: block;
+      background: white;
+      width: 100%;
+      cursor: zoom-in;
+    }
+    a {
+      color: var(--ink);
+    }
+    .paper {
+      background: #f1f3f5;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      margin-top: 12px;
+    }
+    .mobile img {
+      max-width: 390px;
+      margin: auto;
+    }
+    dialog {
+      max-width: 96vw;
+      max-height: 94vh;
+      padding: 8px;
+      border: none;
+      border-radius: 12px;
+    }
+    dialog img {
+      width: auto;
+      max-width: 100%;
+      cursor: zoom-out;
+    }
+    dialog::backdrop {
+      background: #12212dba;
+    }
+    .list {
+      overflow: auto;
+    }
+    table {
+      border-collapse: collapse;
+      text-align: left;
+      width: 100%;
+      font-variant-numeric: tabular-nums;
+    }
+    th,
+    td {
+      padding: 10px 9px;
+      vertical-align: top;
+      border-bottom: 1px solid var(--line);
+    }
+    th {
+      font-size: 13px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    td button {
+      border: 0;
+      padding: 0;
+      color: var(--ink);
+      text-decoration: underline;
+    }
+    hr {
+      border: 0;
+      border-top: 1px solid var(--line);
+      margin: 14px 0;
+    }
+    .empty {
+      color: var(--muted);
+      padding: 24px 0;
+    }
+    #message {
+      color: #97560b;
+      font-size: 13px;
+    }
+    @media (max-width: 1120px) {
+      .wrap {
+        grid-template-columns: 195px minmax(0, 1fr);
+        gap: 15px;
+      }
+      .grid {
+        grid-template-columns: 1fr;
+      }
+      .stick {
+        position: static;
+      }
+      .pair {
+        grid-template-columns: 1fr 1fr;
+      }
+      .metric {
+        gap: 18px;
+      }
+    }
+    @media (max-width: 760px) {
+      .wrap {
+        display: block;
+        padding: 14px;
+      }
+      aside {
+        position: static;
+        max-height: none;
+      }
+      #cases {
+        display: flex;
+        overflow: auto;
+        margin-bottom: 15px;
+      }
+      aside button {
+        min-width: 176px;
+      }
+      header {
+        gap: 10px;
+        padding: 14px;
+      }
+      header .space {
+        margin: 0;
+      }
+      nav {
+        order: 3;
+        width: 100%;
+      }
+      .grid {
+        display: block;
+      }
+      .panel {
+        padding: 13px;
+      }
+      h1 {
+        font-size: 21px;
+      }
+      header button,
+      .button,
+      select {
+        font-size: 13px;
+      }
+      .metric b {
+        font-size: 17px;
+      }
+    }
+    .radar {
+      display:grid;
+      grid-template-columns:minmax(300px, 1fr) minmax(350px,1.13fr);
+      gap: 20px;
+      align-items:center;
+    }
+    .radar svg {display:block; width:100%; max-width:525px; margin:auto}
+    .radar text {font-size:16px; font-weight:600; fill:#263d46}
+    .radar .scale {font-size:12px; font-weight:500; paint-order:stroke; stroke:white; stroke-width:4}
+    .radar .matrix {overflow:auto}
+    .radar table {width:100%; text-align:center; font-variant-numeric:tabular-nums}
+    .radar th, .radar td {text-align:center; padding:10px 7px}
+    .radar th {white-space:normal; min-width:72px}
+    .radar tr.selected {background:#eaf5f2}
+    .radar td button {font-weight:600; text-decoration:none; white-space:nowrap}
+    .radar td b {font-size:17px}
+    .radar td small {display:block; font-size:11px}
+    .rating-list {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:14px}
+    .rating-list .panel {margin:0; border-top:3px solid var(--series)}
+    .rating-list summary {cursor:pointer; margin-top:10px}
+    .rating-list p {margin:5px 0 10px}
+    .rating-list .quote {font-size:13px}
+    .rating-list h3 {display:flex; gap:12px; color:var(--series)}
+    .rating-list h3 b {margin-left:auto; font-size:18px; font-variant-numeric:tabular-nums}
+    .rating-list .mini {border:0;color:var(--ink);padding:0}
+    .axis-note {line-height:1.7; font-size:13px; color:var(--muted); margin:8px 0}
+    @media(max-width:1020px){
+      .radar {display:block}
+      .radar svg {max-width:410px}
+    }
+    @media(max-width:760px){
+      nav {overflow:auto;flex-wrap:wrap}
+      nav button {padding:6px 8px}
+      .radar th, .radar td {padding:7px 3px;min-width:54px}
+      .radar td b {font-size:15px}
+      .radar text {font-size:19px}
+      .radar .scale {font-size:15px}
+    }
+    .scale-control {display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
+    .scale-control button {font-size:13px}
+    .scale-control strong {font-variant-numeric:tabular-nums;color:#096459;margin-left:6px}
+    .radar .matrix {min-width:0}
+    .radar.many {grid-template-columns:minmax(300px, 40%) minmax(0,1fr)}
+    .radar.many .matrix th {min-width:54px}
+    .radar.many .matrix th:last-child {min-width:44px}
+    .radar.many td, .radar.many th {padding:10px 4px}
+    .radar.many .matrix td b {font-size:15px}
+    .radar.many .matrix td:first-child,.radar.many .matrix th:first-child {
+      position:sticky;left:0;background:white;z-index:1
+    }
+    .radar.many .matrix tr.selected td:first-child {background:#eaf5f2}
+    .radar svg [data-axis] {cursor:pointer}
+    .radar [data-axis]:hover text,.radar [data-axis]:focus text {fill:#007766;text-decoration:underline}
+    .radar td:last-child {font-size:13px;color:#586970;font-variant-numeric:tabular-nums}
+    .radar td button {background:transparent}
+    .matrix th:last-child {min-width:45px}
+    .read-card {margin-top:12px;padding:11px 14px;background:#f0f6f5;border-radius:8px}
+    .read-card p {margin:6px 0}
+    .read-card .original {font-size:14px;color:#193742}
+    .read-card summary {font-size:13px}
+    .rating-list .read-card summary {margin-top:5px}
+    .read-card small {color:#435862}
+    .series-pick {display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+    .series-pick button {font-size:13px;padding:4px 9px}
+    .series-pick button[aria-pressed="true"] {background:#edf4f5;border-color:currentColor}
+    @media(max-width:760px) {
+      .scale-control strong {font-size:13px}
+      .radar .matrix th {font-size:12px}
+      .radar .matrix th:first-child {min-width:70px}
+      .radar .matrix td small {font-size:10px}
+      .radar .matrix td button {font-size:13px}
+      .radar .matrix td, .radar .matrix th {padding:7px 2px}
+      .radar .matrix td b {font-size:14px}
+      .radar .matrix td small {white-space:normal}
+    }
+  </style>
+  <header>
+    <div class="logo">
+      <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2">
+        <path d="M4 3h16v18H4zM8 8h8M8 12h4M8 16h5" /></svg
+      >Report Eval <span class="pill">V2</span>
+    </div>
+    <nav>
+      <button onclick="tab(0)">报告评审</button><button onclick="tab(1)">同源对照</button
+      ><button onclick="tab(2)">校准</button><button id="qualityTab" onclick="tab(3)">六维评分</button>
+    </nav>
+    <div class="flex space">
+      <span id="message"></span><button onclick="document.querySelector('#upload').click()">导入批注</button>
+      <input hidden id="upload" type="file" accept=".json" /><button class="primary" onclick="download()">
+        导出人工验收
+      </button>
+    </div>
+  </header>
+  <div class="wrap">
+    <aside>
+      <div class="flex"><b>评测样本</b><small id="count" class="space"></small></div>
+      <input
+        type="search"
+        id="search"
+        placeholder="搜索标题或方案"
+        aria-label="搜索标题或方案"
+        oninput="sidebar()"
+      />
+      <div id="cases"></div>
+    </aside>
+    <main id="content"></main>
+  </div>
+  <dialog id="zoom" onclick="this.close()"><img alt="原始截图，点击关闭" /></dialog>
+  <!-- prettier-ignore -->
+  <script id="payload" type="application/json">/*RESULTS*/</script>
+  <script>
+    const data = JSON.parse(document.getElementById("payload").textContent);
+    const rows = data.rows,
+      $ = (x) => document.getElementById(x),
+      esc = (x) =>
+        String(x ?? "").replace(
+          /[&<>"']/g,
+          (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[m],
+        );
+    const dim = {
+      fidelity: "事实忠实",
+      coverage: "核心覆盖",
+      depth: "解释深度",
+      readability: "可读性",
+      style: "AI 味",
+      narration: "旁观转述",
+      relation: "图文关联",
+      diagram: "图示语义",
+      visual: "视觉质量",
+      binding: "来源绑定",
+      video: "视频基准",
+    };
+    const names = {
+      pass: "通过",
+      fail: "问题",
+      review: "待核",
+      clear: "未报此处",
+      missing: "缺项",
+      ambiguous: "位置含糊",
+      critical: "严重",
+      major: "重要",
+      minor: "局部",
+      match: "一致",
+      miss: "漏报",
+      misread: "读数不符",
+      invalid: "无效",
+      false_positive: "误报",
+      overclaim: "过度断言",
+      unresolved: "未决",
+      present: "输入已包含",
+      missingInput: "输入缺失或有误",
+      uncertain: "输入有歧义",
+      unknown: "输入未核实",
+    };
+    const scope = { focus: "定向评审", browser: "仅浏览器", full: "全文评审" },
+      groups = { browser: "浏览器", judge: "全文 Judge", focus: "定向 Judge", literal: "固定表达" };
+    const tag = (s, t) => `<span class="pill ${esc(s)}">${esc(t ?? names[s] ?? s)}</span>`,
+      n = (v) => (v == null ? "—" : v.toLocaleString("zh-CN")),
+      sec = (v) => (v == null ? "—" : n(Math.round(v * 10) / 10) + " s");
+    const hasQuality = rows.some((r) => r.reviews.some((a) => a.quality));
+    let idx = 0,
+      round = 0,
+      mode = hasQuality ? 3 : 0,
+      filter = "issues",
+      which = "",
+      device = "desktop",
+      pages = {},
+      right = -1,
+      blind = true,
+      notes = Object.create(null);
+    const auditId = JSON.stringify([
+      data.profile,
+      ...rows.map((r) => [
+        r.case,
+        r.variant,
+        r.repeat,
+        r.title,
+        r.render_seconds,
+        r.reviews.map((v) => v.receipt.seconds),
+      ]),
+    ]);
+    const review = (r) => r.reviews[round] || r.reviews[0] || { checks: [], receipt: {}, errors: [] };
+    const findings = (r) => [...r.rules, ...review(r).checks],
+      problem = (r) => findings(r).filter((f) => f.status === "fail").length;
+    const peers = () =>
+      rows
+        .map((r, i) => i)
+        .filter((i) => rows[i].case === rows[idx].case && rows[i].repeat === rows[idx].repeat);
+    function sidebar() {
+      $("search").hidden = mode === 1 && blind;
+      const q = $("search").value.toLowerCase();
+      $("count").textContent = new Set(rows.map((r) => r.case)).size + " 组 · " + rows.length + " 份";
+      $("cases").innerHTML =
+        mode === 1 && blind
+          ? '<p class="sub">盲看已隐藏方案和用量。关闭盲看可切换样本。</p>'
+          : rows
+              .map((r, i) => {
+                const errors = r.errors.length || review(r).errors.length;
+                if (![r.title, r.case, r.variant].join(" ").toLowerCase().includes(q)) return "";
+                return `<button class="${idx === i ? "sel" : ""}" onclick="pick(${i})"><div class="flex"><span class="case">${esc(r.case)}</span><span class="space">${errors ? tag("fail", "错误") : problem(r) ? tag("fail", problem(r)) : ""}</span></div>
+ <small>${esc(r.variant)} · ${scope[r.scope] || "未完成"}${r.repeat > 1 ? " #" + r.repeat : ""}</small></button>`;
+              })
+              .join("") || "没有匹配的样本";
+    }
+    function pick(i, k = 0) {
+      idx = i;
+      mutedSeries.clear();
+      overview = false;
+      round = k;
+      which = "";
+      filter = "issues";
+      right = -1;
+      pages = {};
+      device = "desktop";
+      if (mode === 2) mode = 0;
+      draw();
+      window.scrollTo(0, 0);
+    }
+    function tab(t) {
+      mode = t;
+      draw();
+    }
+    function details(r) {
+      const a = review(r),
+        g = r.generation;
+      return `<div class="metric">
+ <div><small>生成耗时</small><b>${sec(g.generation_seconds)}</b></div><div><small>生成用量 · tokens</small><b>${n(g.usage?.tokens ?? g.usage?.totalTokens)}</b></div>
+ <div><small>评审耗时</small><b>${sec(a.receipt.seconds)}</b></div><div><small>全文评审 · tokens</small><b>${n(a.receipt.usage?.totalTokens)}</b></div>
+ ${a.receipt.reader ? `<div><small>独立初读 · tokens</small><b>${n(a.receipt.reader.usage?.totalTokens)}</b></div>` : ""}
+ <div><small>浏览器</small><b>${sec(r.render_seconds)}</b></div></div>
+ <details><summary>设置与用量明细</summary><pre>${esc(JSON.stringify({ 生成设置: r.settings, 生成: g, 评审: a.receipt }, null, 2))}</pre></details>`;
+    }
+    function screenshot(i) {
+      const r = rows[i],
+        shots = (r.shots || []).filter((s) => s.view === device),
+        m = Math.min(pages[i] || 0, shots.length - 1);
+      if (!shots.length) return '<p class="empty">没有可用截图</p>';
+      const url = esc(r.folder + "/" + shots[m].file);
+      return `<div class="flex"><select aria-label="截图视口" onchange="device=this.value;pages={};draw()"><option value="desktop">桌面 920</option><option value="mobile" ${device === "mobile" ? "selected" : ""}>手机 390</option></select>
+ <button class="space" ${m ? "" : "disabled"} onclick="pages[${i}]=${m - 1};draw()">上一张</button><small>${m + 1} / ${shots.length}</small><button ${m + 1 === shots.length ? "disabled" : ""} onclick="pages[${i}]=${m + 1};draw()">下一张</button></div>
+ <div class="paper ${device}"><img tabindex="0" onclick="zoomIn(this)" onkeydown="if(event.key==='Enter')zoomIn(this)" src="${url}" alt="查看原始截图"></div>`;
+    }
+    function zoomIn(img) {
+      $("zoom").querySelector("img").src = img.src;
+      $("zoom").showModal();
+    }
+    function locate(j) {
+      const r = rows[idx],
+        f = findings(r)[j],
+        y = r.blocks?.[f.block]?.y;
+      const shot =
+        r.shots.find((s) => s.file === f.shot) ||
+        r.shots.find((s) => s.view === "desktop" && s.y <= y && y < s.y + s.height);
+      if (!shot) return;
+      if(device!==shot.view) pages={};
+      device = shot.view;
+      pages[idx] = r.shots.filter((s) => s.view === device).indexOf(shot);
+      $("preview").innerHTML = screenshot(idx);
+      $("preview").scrollIntoView({ block: "nearest" });
+    }
+    function change(key, val) {
+      notes[key] = val;
+      $("message").textContent = "有未导出批注";
+    }
+    function annotate(key, opts) {
+      return `<select aria-label="人工判断" onchange="change('${key}',this.value)">${opts.map((x) => `<option ${notes[key] === x ? "selected" : ""}>${x}</option>`).join("")}</select>`;
+    }
+    function card(f, j, r) {
+      const b = r.blocks?.[f.block],
+        loc = b?.subsection || b?.section || f.block,
+        k = f.check.split(".")[0];
+      return `<article><div class="flex">${tag(f.status, f.status === "fail" ? names[f.severity] : names[f.status])}<b>${dim[k] || esc(k)}</b>
+ <small>${groups[f.origin]}</small><span class="space">${f.shot || b ? `<button onclick="locate(${j})">定位截图</button>` : ""}</span></div>
+ <p>${esc(f.reason)}</p>${loc ? `<small>${esc(loc)} · ${esc(f.block)}</small>` : ""}
+ ${f.quote ? `<div class="quote">${esc(f.quote)}</div>` : ""}
+ ${k === "video" ? tag("", names[f.input_status === "missing" ? "missingInput" : f.input_status] || "输入未核实") : ""}
+ ${f.source?.length ? `<details ${f.status === "fail" ? "open" : ""}><summary>查看来源 · ${f.source.length} 处</summary>${f.source.map((c) => `<div class="quote cite"><div class="mono">${esc(c.id)} ${esc(r.times?.[c.id])}</div>${esc(c.quote)}</div>`).join("")}</details>` : ""}
+ <div class="flex"><small class="mono">${esc(f.check)}</small><span class="space">${annotate(idx + "-" + round + "-" + j, ["未复核", "认可判断", "误报", "漏报", "依据不足"])}</span></div></article>`;
+    }
+    function report(r) {
+      const a = review(r),
+        fs = findings(r),
+        errors = [...r.errors, ...a.errors],
+        k = idx + "-" + round;
+      const filtered = fs
+        .map((f, j) => [f, j])
+        .filter(
+          ([f]) =>
+            (!which || f.check.split(".")[0] === which) &&
+            (filter === "all" || (filter === "issues" && f.status !== "pass") || filter === f.status),
+        );
+      const rank = { critical: 0, major: 1, minor: 2 };
+      filtered.sort(
+        ([a], [b]) =>
+          (rank[a.severity] ?? (a.status === "review" ? 3 : 4)) -
+          (rank[b.severity] ?? (b.status === "review" ? 3 : 4)),
+      );
+      const passed = fs.filter((f) => f.status === "pass").length,
+        failed = problem(r),
+        pending = fs.length - failed - passed;
+      const ts = Object.entries(dim)
+        .map(([key, label]) => {
+          const items = fs.filter((f) => f.check.split(".")[0] === key);
+          const state = ["fail", "review", "pass"].find((x) => items.some((f) => f.status === x));
+          const partial = state === "pass" && items.every((x) => x.origin === "browser") && key !== "binding";
+          const mark = partial
+            ? tag("", "仅规则")
+            : items.length
+              ? tag(state)
+              : tag("", r.na?.some((x) => x.split(".")[0] === key) ? "不适用" : "未评");
+          return `<button ${items.length ? "" : "disabled"} class="${which === key ? "active" : ""}" onclick="which=which==='${key}'?'':'${key}';filter='all';draw()">${label} ${mark}</button>`;
+        })
+        .join("");
+      return `<div class="flex"><span class="mono">${esc(r.case)} / ${esc(r.variant)} · #${r.repeat}</span>${tag("", scope[r.scope] || "未完成")}
+ <span class="space"></span>${r.reviews.map((x, i) => `<button class="${round === i ? "active" : ""}" onclick="round=${i};draw()">评审 ${i + 1}</button>`).join("")}</div>
+ <h1>${esc(r.title || r.case)}</h1><div class="sub">${esc(r.mode)} · ${r.axis === "fixed" ? "固定输入" : "共同视频基准"} · ${esc(data.profile.model || "本地规则")} ${!r.has_input ? " · 无文字输入，忠实度未评" : ""}</div>
+ ${errors.map((e) => `<div class="quote fail">${esc(e)}</div>`).join("")}
+ <section class="panel">${details(r)}<hr><div class="flex">${ts}</div><p class="sub" style="margin-top:10px">${r.scope === "focus" ? "定向判断仅覆盖指定位置。规则只检查可测项目，视觉体验仍需看图。" : r.scope === "browser" ? "仅完成程序检查，语义与视觉体验待核对。" : "分项按已返回检查中最严重的状态显示。"} 缺失用量以 — 表示。</p></section>
+ <div class="grid"><section>
+ <div class="panel" style="margin-top:0"><div class="flex"><h2>${which ? dim[which] : "检查记录"}</h2>${tag("fail", failed + " 问题") + tag("review", pending + " 待核") + tag("pass", passed + " 通过")}
+ <select class="space" aria-label="筛选检查" onchange="filter=this.value;draw()">${Object.entries({
+   issues: "问题与待核",
+   fail: "仅问题",
+   pass: "仅通过",
+   all: "所有记录",
+ })
+   .map(([v, l]) => `<option value="${v}" ${filter === v ? "selected" : ""}>${l}</option>`)
+   .join("")}</select></div>
+ ${filtered.map(([f, j]) => card(f, j, r)).join("") || '<p class="empty">当前筛选内没有记录。</p>'}
+ <button onclick="which='';filter='all';draw()">展开全部分项</button></div>
+ <section class="panel"><div class="flex"><h3>人工验收</h3>${annotate("decision-" + k, ["尚未验收", "接受", "退回", "需要回查"])}</div>
+ <textarea rows="3" style="margin-top:10px" placeholder="补充漏报位置、原句和依据" oninput="change('note-${k}',this.value)">${esc(notes["note-" + k])}</textarea><small>请在关闭前导出批注。机器判断将保留。</small></section>
+ <details class="panel"><summary>视频检查点 · ${r.checkpoints.length}</summary>${r.checkpoints.map((t) => `<p>${esc(t.criterion)}</p><small>${esc(t.human_status)}</small>${t.evidence.map((e) => `<div class="quote cite">${esc(e.unit_id)} ${esc(e.time)}<br>${esc(e.quote)}</div>`).join("")}`).join("")}</details>
+ <details class="panel"><summary>文风候选 · ${Object.keys(r.candidates || {}).length} 个位置</summary>${Object.keys(
+   r.candidates || {},
+ )
+   .map((b) => `<p class="quote">${esc(b)} · ${esc(r.blocks[b].text)}</p>`)
+   .join("")}</details>
+ </section><section id="preview" class="panel stick" style="margin-top:0">${screenshot(idx)}</section></div>`;
+    }
+    function compare(r) {
+      const ids = peers().filter((i) => i !== idx);
+      if (!ids.includes(right)) right = ids[0];
+      const top = `<div class="flex"><h2>同源对照</h2><button class="space" onclick="blind=!blind;draw()">${blind ? "显示方案与用量" : "盲看"}</button></div>`;
+      if (!ids.length)
+        return top + '<p class="empty">该样本没有同轮次的其他方案。请在报告评审中选择有对照的样本。</p>';
+      const panel = (
+        i,
+        label,
+      ) => `<section class="panel"><h2>${blind ? label : esc(rows[i].variant)}</h2><h3>${esc(rows[i].title)}</h3>
+ ${
+   blind
+     ? ""
+     : details(rows[i]) +
+       "<hr>" +
+       findings(rows[i])
+         .filter((f) => f.status === "fail")
+         .map((f) => `<p class="quote">${esc(f.reason)}</p>`)
+         .join("")
+ }
+ ${screenshot(i)}</section>`;
+      return (
+        top +
+        `<p class="sub">${r.axis === "fixed" ? "转写与模式相同，可能有多项设置差异。" : "共用同一视频参考，实际输入可不同。"} 两侧可独立翻页。</p>
+ ${!blind ? `<select aria-label="选择对照方案" onchange="right=Number(this.value);draw()">${ids.map((i) => `<option value="${i}" ${right === i ? "selected" : ""}>${esc(rows[i].variant)}</option>`).join("")}</select>` : ""}
+ ${annotate("pair-" + idx + "-" + right, ["未选择", "偏好左侧", "偏好右侧", "相当", "无法判断"])}
+ <div class="grid pair">${panel(idx, "样本 A") + panel(right, "样本 B")}</div>`
+      );
+    }
+    const palette = ["#007766", "#6252bc", "#a4510e", "#1f65af", "#9b3975", "#52752a", "#aa3342"];
+    const scoreText = (v) => v == null ? "—" : v.toFixed(2);
+    const mean = (values) => values.length && values.every(Number.isFinite)
+      ? values.reduce((x, y) => x + y, 0) / values.length : null;
+    const axes = ["fidelity","coverage","depth","readability","style","visual"];
+    const axisNames = ["事实忠实","核心覆盖","解释深度","阅读连贯","文风自然","视觉呈现"];
+    $("qualityTab").hidden = !hasQuality;
+    const withReader = rows.some(r=>r.reviews.some(a=>a.quality?.version === 2));
+    if(withReader) axisNames[3] = "内容可读性";
+    let selectedAxis = rows.some(r=>r.reviews.some(a=>a.quality?.axes.readability?.readings)) ? 3 : 4, zoomScale = true;
+    const mutedSeries = new Set();
+    function chooseAxis(j) {
+      selectedAxis=j;
+      draw();
+      if(innerWidth<=760) $("evidence").scrollIntoView();
+    }
+    function toggleSeries(i) {
+      if(mutedSeries.has(i)) mutedSeries.delete(i);
+      else if(peers().filter(k=>!mutedSeries.has(k)).length>1) mutedSeries.add(i);
+      draw();
+    }
+    // Aggregate only a complete panel of the same variants and generation repeat.
+    function panelCases() {
+      const pool = rows.filter((r) => r.repeat === rows[idx].repeat);
+      const names = peers().map(i => rows[i].variant);
+      const cases = [...new Set(pool.map(r => r.case))];
+      return cases.every(c => pool.filter(r => r.case === c).length === names.length &&
+        names.every(v => pool.some(r => r.case === c && r.variant === v))) ? cases : [];
+    }
+    let overview = hasQuality && panelCases().length > 1;
+
+    let matchRounds = location.hash === "#paired";
+    function seriesFor(i, cases) {
+      const samples = cases.map(c => rows.find(r =>
+        r.case === c && r.repeat === rows[i].repeat && r.variant === rows[i].variant));
+      const values = axes.map(key => {
+        const selected = samples.map(r => {
+          const sameCase = rows.filter(t=>t.case===r.case && t.repeat===r.repeat);
+          return r.reviews.filter(a=>!matchRounds || sameCase.every(t=>
+            t.reviews.some(b=>b.round===a.round && b.pair_axes.includes(key) &&
+              b.quality?.version===a.quality?.version &&
+              b.pair_judge.every((v,i)=>v===a.pair_judge[i]))));
+        });
+        const perCase=selected.map(group=>group.map(a=>a.quality?.axes[key]?.score));
+        const score = mean(perCase.map(mean));
+        const all = perCase.flat();
+        return {score, selected, used:all.length, low: score == null ? null : Math.min(...all),
+          high: score == null ? null : Math.max(...all),
+          pending: selected.flat().some(a => a.quality?.axes[key]?.pending)};
+      });
+      return {i, samples, values};
+    }
+
+    // Use one padded window for all axes. Missing scores stay disconnected.
+    function bounds(series) {
+      const values=series.flatMap(s=>s.values.map(t=>t.score)).filter(Number.isFinite);
+      if(!zoomScale || !values.length) return [0,6];
+      const lo=Math.min(...values), hi=Math.max(...values);
+      for(const span of (hi>lo ? [1.5,3,4.5] : [3,4.5])) {
+        const pad=span===1.5 ? .05 : .2;
+        const start=Math.min(6-span,Math.max(0,Math.round((lo+hi-span)*2)/4));
+        if(start<=Math.max(0,lo-pad) && start+span>=Math.min(6,hi+pad))
+          return [start,start+span];
+      }
+      return [0,6];
+    }
+    function radar(series) {
+      const [low,high]=bounds(series);
+      const pt = (j, r) => [260 + Math.sin(Math.PI*j/3)*r, 195 - Math.cos(Math.PI*j/3)*r];
+      const radius = n => (n-low)*144/(high-low);
+      const points = radii => radii.map((r,j) => pt(j,r).join(",")).join(" ");
+      const markers = ['<circle r="4"/>','<path d="M0-7 7 0 0 7-7 0Z"/>','<rect x="-7" y="-7" width="14" height="14"/>'];
+      let svg = `<svg viewBox="0 0 520 390" role="group" aria-label="六维表现，当前刻度 ${low} 至 ${high}，满分六分">`;
+      for(let t=6;t>=1;t--) svg += `<polygon points="${points(axes.map(()=>t*24))}"
+        stroke="#cad6da" fill="${t%2?"white":"#f4f7f9"}"/>`;
+      axes.forEach((key,j) => {
+        const [x,y] = pt(j,144);
+        const dx = j%3 === 0 ? 0 : j<3 ? 57 : -57;
+        svg += `<path d="M260 195 L${x} ${y}" stroke="#b6c7cc"/>
+          <g role="button" tabindex="0" data-axis="${j}" aria-pressed="${selectedAxis===j}"
+             onclick="chooseAxis(${j})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();chooseAxis(${j})}">
+          <text x="${x+dx}" y="${y+(j===0?-20:j===3?31:6)}" text-anchor="middle"
+          style="fill:${selectedAxis===j?"#007766":"#334856"}">${axisNames[j]}</text></g>`;
+      });
+      for(const {values,color,number} of [...series].reverse()){
+        const scores=values.map(t=>t.score);
+        const complete=scores.every(Number.isFinite);
+        const dash=["none","7 4","2 4"][number%3];
+        if(complete) svg+=`<polygon points="${points(scores.map(radius))}" stroke="${color}"
+          stroke-width="2.6" stroke-dasharray="${dash}" fill="${color}" fill-opacity=".07"/>`;
+        scores.forEach((v,j)=>{
+          if(v==null)return;
+          const [x,y]=pt(j,radius(v));
+          const next=(j+1)%scores.length;
+          if(!complete && scores[next]!=null){
+            const [toX,toY]=pt(next,radius(scores[next]));
+            svg+=`<path d="M${x} ${y} L${toX} ${toY}" stroke="${color}" stroke-width="2.6" stroke-dasharray="${dash}"/>`;
+          }
+          svg+=`<g transform="translate(${x} ${y})" stroke="${color}" stroke-width="2" fill="white">${markers[number%3]}</g>`;
+        });
+      }
+      for(let t=0;t<=6;t++)svg+=`<text class="scale" x="272" y="${199-24*t}">${low+(high-low)*t/6}</text>`;
+      return `<div><div class="scale-control">
+        <button aria-pressed="${zoomScale}" class="${zoomScale?'active':''}" onclick="zoomScale=true;draw()">自动放大</button>
+        <button aria-pressed="${!zoomScale}" class="${!zoomScale?'active':''}" onclick="zoomScale=false;draw()">完整刻度</button>
+        <strong>${low}–${high} 分</strong></div>
+        ${svg}</svg><div class="axis-note">中心 ${low} 分，外圈 ${high} 分，每圈 ${(high-low)/6} 分。满分始终为 6 分。${high-low<6?"局部刻度只看差值，不比较面积。":""}</div></div>`;
+    }
+    const burden = {blocked:"难以复述", infer:"需要补前提", reread:"需要回读", direct:"一遍读懂"};
+    function readerEvidence(r, value){
+      if(!value.readings) return "";
+      const order=Object.keys(burden);
+      const items=[...value.readings].sort((a,b)=>order.indexOf(a.burden)-order.indexOf(b.burden));
+      return `<div class="read-card"><b>独立初读　${scoreText(value.reader_score)}</b>
+        <p><small>只读成稿的模型模拟，未提供转写和参考答案。</small></p>
+        ${items.map((x,j)=>`<details ${j===0?"open":""}><summary>${esc(x.block)} · ${burden[x.burden]}</summary>
+        <p class="original">${esc(r.blocks[x.block].text)}</p><p>${esc(x.reason)}</p>
+        <small>白话复述　${esc(x.retelling)}</small></details>`).join("")}</div>`;
+    }
+
+    function ratingEvidence(r, a, key) {
+      const value = a.quality?.axes[key];
+      if(!value) return '<p class="quote review">本轮无有效评分，查看报告评审中的错误或未评原因。</p>';
+      const actions = { keep:"可直接用", polish:"局部修订", rewrite:"重写", unclear:"难理解" };
+      const edits = value.passages || [];
+      const sample = edits.length ? `<details class="edits"><summary>抽查 ${edits.length} 段 · ${edits.filter(p=>p.action!=="keep").length} 段需修改</summary>
+        ${edits.map(p=>`<div class="quote"><b>${actions[p.action]}</b>　${esc(p.block)}
+        <p>${esc(r.blocks[p.block].text)}</p><small>${esc(p.reason)}</small></div>`).join("")}</details>` : "";
+      const items = value.items.map(p => `<div class="flex"><b>${esc(p.label)}</b>
+        <b class="space">${p.score<0?"待核":p.score+" / 6"}</b></div><p>${esc(p.reason)}</p>
+        ${p.blocks.length?`<details><summary>查看原句 · ${p.blocks.length} 处</summary>
+        ${[...new Set(p.blocks)].map(b=>`<div class="quote"><small>${esc(b)}</small> ${esc(r.blocks[b]?.text)}</div>`).join("")}</details>`:""}`).join("<hr>");
+      const issues = value.checks.map(j=>a.checks[j]).filter(f=>f.status!=="pass");
+      return `${value.score == null ? '<p class="quote review">证据不足或校验失败，本维不计分。</p>' : ""}
+        <p class="sub">质量分 ${scoreText(value.raw)}　${edits.length ? "段落上限 "+scoreText(value.edit_score)+"　":""}${value.flow_ceiling!=null?"衔接上限":"问题上限"} ${scoreText(value.ceiling)}　待核 ${value.pending}</p>
+        <small>已判定 ${value.judged} 项 · 局部 ${value.counts.minor} 处 · 重要 ${value.counts.major} 处 · 严重 ${value.counts.critical} 处</small>
+        ${readerEvidence(r,value)}${sample}<hr>${items}
+        ${issues.length?`<details><summary>问题与待核 · ${issues.length} 条</summary>
+          ${issues.map(f=>`<p>${tag(f.status==="review"?"review":f.severity)} ${esc(f.reason)}
+          ${f.quote?`<br><small>${esc(f.quote)}</small>`:""}</p>`).join("")}</details>`:""}`;
+    }
+
+    function editSummary(reviews) {
+      if(selectedAxis === 3){
+        const groups=reviews.map(a=>a.quality?.axes.readability.readings);
+        if(!groups.length || groups.some(x=>!x)) return "";
+        const all=groups.flat();
+        return `<p class="axis-note">所选轮次共 ${all.length} 段 · ${Object.entries(burden).reverse()
+          .map(([key,name])=>name+" "+all.filter(x=>x.burden===key).length).join(" · ")}</p>`;
+      }
+      if(selectedAxis !== 4) return "";
+      const groups = reviews.map(a=>a.quality?.axes.style.passages);
+      if(!groups.length || groups.some(x=>!x)) return "";
+      const all=groups.flat();
+      const count=action=>all.filter(p=>p.action===action).length;
+      return `<p class="axis-note">所选轮次共 ${all.length} 段 · 可直接用 ${count("keep")} · 局部修订 ${count("polish")} · 重写 ${count("rewrite")} · 难理解 ${count("unclear")}</p>`;
+    }
+    function qualityPage(r) {
+      const group = panelCases();
+      const cases = overview && group.length>1 ? group : [r.case];
+      const allSeries = peers().map((i,number)=>({...seriesFor(i,cases),number,color:palette[number%palette.length]}));
+      const series = allSeries.filter(s=>!mutedSeries.has(s.i));
+      const picker = allSeries.length>3 ? `<div class="series-pick">${allSeries.map(s=>`<button
+        onclick="toggleSeries(${s.i})" style="color:${s.color}" aria-pressed="${!mutedSeries.has(s.i)}">${esc(rows[s.i].variant)}</button>`).join("")}
+        <button onclick="mutedSeries.clear();draw()">全部显示</button></div>`:"";
+      const key = axes[selectedAxis];
+      const count = series.reduce((sum,s)=>sum+s.samples.reduce((n,t)=>n+t.reviews.length,0),0);
+      const bad = series.some(s=>s.samples.some(t=>t.errors.length || t.reviews.some(a=>a.errors.length)));
+      const warning = bad ? '<p class="quote review">部分评审有错误，请在报告评审中核对。无效分项不会被当成通过。</p>' : "";
+      const cols = series.map(s=>`<th style="color:${s.color}">${["●","◆","■"][s.number%3]} ${esc(rows[s.i].variant)}</th>`).join("");
+      const spread = j => {
+        const xs=series.map(s=>s.values[j].score);
+        if(xs.length<2 || !xs.every(Number.isFinite)) return "—";
+        return scoreText(Math.max(...xs)-Math.min(...xs));
+      };
+      const matrix = axes.map((k,j)=>`<tr class="${j===selectedAxis?"selected":""}"><td>
+          <button aria-pressed="${j===selectedAxis}" onclick="chooseAxis(${j})">${axisNames[j]}</button>
+          </td>${series.map(s=>{
+            const {score,used,low,high,pending}=s.values[j];
+            return `<td><b style="color:${s.color}">${scoreText(score)}</b>
+              ${low!==high?`<small>${scoreText(low)}–${scoreText(high)}</small>`:""}${matchRounds?`<small>有效 ${used} 轮</small>`:pending?'<small>含待核</small>':""}</td>`;
+          }).join("")}<td>${spread(j)}</td></tr>`).join("");
+      const evidence = series.map(s=>`<section class="panel" style="--series:${s.color}">
+        <h3>${esc(rows[s.i].variant)}<b>${scoreText(s.values[selectedAxis].score)}</b></h3>
+        ${editSummary(s.values[selectedAxis].selected.flat())}
+        ${s.samples.map((t,i)=>t.reviews.length?t.reviews.map((a,j)=>`
+        <details ${a===s.values[selectedAxis].selected.flat()[0]?"open":""}>
+        <summary>${esc(t.case)} · 第 ${a.round} 轮${s.values[selectedAxis].selected[i].includes(a)?"":"（未计入）"}　${scoreText(a.quality?.axes[key]?.score)}</summary>
+        ${ratingEvidence(t,a,key)}
+        <button class="mini" onclick="mode=0;pick(${rows.indexOf(t)},${j})">查看本轮完整评审 ↗</button></details>`).join(""):'<p>未完成评审</p>').join("")}</section>`).join("");
+      return `<div class="flex"><h1>六维评分</h1>${tag("",data.profile.model)}
+        <div class="space flex">${group.length>1?`<button class="${overview?"active":""}" onclick="overview=true;draw()">${group.length} 例均值</button>`:""}
+        <button class="${cases.length===1?"active":""}" onclick="overview=false;draw()">${esc(r.case)} · #${r.repeat}</button></div></div>
+        <p class="sub">同一生成轮次 · ${series.length} 个方案 · 共 ${count} 次评审。先平均各轮，再平均各视频。小字为单次评分范围。</p>${warning}
+        <section class="panel"><div class="flex" style="margin-bottom:8px">
+        <label><input type="checkbox" ${matchRounds?"checked":""} onchange="matchRounds=this.checked;draw()"> 仅比共同有效轮次</label>
+        <small>${matchRounds?"排除出错或无有效回执的整轮，各维只比较同一案例所有方案都有分的轮次。任一案例没有共同轮次则不显示均值。":"默认每一轮都要有效，缺分保留空白。"}</small></div>${picker}<div class="radar${series.length>4?' many':''}">${radar(series)}<div class="matrix">
+          <table><thead><tr><th>维度</th>${cols}<th>分差</th></tr></thead><tbody>${matrix}</tbody></table>
+          <p class="axis-note">选择维度查看原句。分差为最高与最低均分之差，使用未舍入值。— 表示缺分或无法比较。小差距可能来自评审波动。</p>
+        </div></div>
+        <details><summary>分数如何计算</summary><p>0 表示失效，3 普通合格，4 清楚可靠，5 成熟，6 示范。${withReader?"事实、覆盖、解释、视觉各按三个分项取均值。内容可读性由上下文衔接占 1/3、独立初读占 2/3。衔接扣分只限制衔接项，严重问题仍使整维为 0。每段一遍读懂、需回读、需补前提、难以复述分别得 6、4、2、0 分。":""}文风由具体与直接、搭配与句法、视角与归属、节奏与精练四项等权平均。每维上限为 6 减去加权问题数除以已判定检查项数，${withReader?"非严重问题的上限最低为 1":"最低 0"}。局部每处计 1，重要计 3，出现严重问题上限直接为 0。同块同引文取最重一次。文风再按正文位置均匀抽查最多 16 段，可直接用、局部修订、重写、难理解分别计 6、3、1、0，段落均值限制文风上限。除上述衔接项单独计算外，取质量分和适用上限的最低值，不重复扣分。待核不扣，只有待核时不评分。设备规则、图示与来源绑定另列。分差可能来自单轮波动，建议核对原句。</p></details></section>
+        <h2 id="evidence">${axisNames[selectedAxis]} · 评分依据</h2>
+        <p class="axis-note">${key==="readability" && withReader ? "先看理解最费力的段落。读者需要自己补什么，能否不借用原文术语复述？":"展开各轮对照依据。同一段话在不同轮次可能得到不同判定。"}</p>
+        <div class="rating-list">${evidence}</div>`;
+    }
+
+    function calibration() {
+      const { counts, items } = data.calibration,
+        st = data.stability;
+      return `<h1>校准与稳定性</h1><p class="sub">每个标注位置逐轮核对。重复一致不保证判断正确。点击样本回到证据。</p>
+ <section class="panel metric">${Object.entries({
+   match: "一致",
+   false_positive: "误报",
+   miss: "漏报",
+   unresolved: "未决",
+   misread: "读数不符",
+   invalid: "缺失或歧义",
+   overclaim: "过度断言",
+ })
+   .map(([k, v]) => `<div><small>${v}</small><b>${counts[k] || 0}</b></div>`)
+   .join("")}
+ <div><small>重复检查一致</small><b>${st.total ? st.same + " / " + st.total : "—"}</b></div></section>
+ ${hasQuality && withReader ? `<section class="panel"><h2>同稿复评误差</h2>
+ <p class="sub">同一成稿、同一评委配置的有效轮次两两取绝对分差，先在稿内平均，再按稿平均。无效轮次 ${data.reliability.invalid} 次。误差尺度只描述本批波动。</p>
+ <table><thead><tr><th>维度</th><th>可复评稿数</th><th>轮次对</th><th>平均绝对差</th><th>稿间中位数</th></tr></thead>
+ <tbody>${Object.values(data.reliability.axes).map(a=>`<tr><td>${esc(a.label)}</td><td>${a.reports}</td><td>${a.pairs}</td><td>${scoreText(a.mae)}</td><td>${scoreText(a.median)}</td></tr>`).join("")}</tbody></table></section>` : ""}
+ ${st.excluded ? `<p>逐项一致率已排除 ${st.excluded} 对有错误的评审轮次。</p>` : ""}
+ ${st.differences.length ? `<details class="panel"><summary>不一致项 · ${st.differences.length}</summary><pre>${esc(JSON.stringify(st.differences, null, 2))}</pre></details>` : ""}
+ <section class="panel list"><table><thead><tr><th>样本 / 评审轮</th><th>依据与位置</th><th>预期</th><th>实际</th><th>核对</th></tr></thead><tbody>${items
+   .map((t) => {
+     const i = rows.findIndex(
+       (r) => r.case === t.case && r.variant === t.variant && r.repeat === (t.repeat || 1),
+     );
+     return `<tr><td><button ${i < 0 ? "disabled" : ""} onclick="pick(${i},${t.round - 1});which='';filter='all';draw()">${esc(t.case)} / ${esc(t.variant)} · ${t.round}</button></td><td>${esc(t.label || t.check)}<br><small>${esc(t.anchor)}</small></td><td>${tag(t.want)}</td><td>${tag(t.actual)}</td><td>${tag(t.category)}</td></tr>`;
+   })
+   .join("")}</tbody></table>${items.length ? "" : '<p class="empty">本次未加载预设判断。</p>'}</section>`;
+    }
+    function draw() {
+      document.querySelectorAll("nav button").forEach((b, i) => b.classList.toggle("active", mode === i));
+      sidebar();
+      $("content").innerHTML = [report, compare, calibration, qualityPage][mode](rows[idx]);
+    }
+    function download() {
+      const blob = new Blob([JSON.stringify({ version: 2, auditId, notes }, null, 2)], {
+        type: "application/json",
+      });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "human-review.json";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      $("message").textContent = "已导出";
+    }
+    $("upload").onchange = async (e) => {
+      try {
+        const saved = JSON.parse(await e.target.files[0].text());
+        if (saved.auditId !== auditId || !saved.notes) throw Error();
+        notes = Object.assign(Object.create(null), saved.notes);
+        draw();
+        $("message").textContent = "已导入";
+      } catch {
+        $("message").textContent = "批注文件与本批次不符";
+      }
+      e.target.value = "";
+    };
+    draw();
+  </script>
+</html>

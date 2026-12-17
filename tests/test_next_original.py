@@ -1,0 +1,1139 @@
+"""No API calls. Exercise MP4 decisions, receipt integrity, rendering and cleanup."""
+
+import io
+import json
+import shutil
+import subprocess
+import sys
+
+import httpx
+import pytest
+
+from video_report_agent.report_runtime import Session, build_session, codex, config
+from video_report_agent.report_runtime.__main__ import main
+from video_report_agent.report_runtime.original import Original, hosted_reads, local_read
+from video_report_agent.report_runtime.playback import Movie, Player, serve
+
+DRAFT = '<h1>试车</h1>\n<p data-source-units="5">绿灯亮起。</p>'
+USAGE = {"input_tokens": 40, "cached_input_tokens": 0, "output_tokens": 10}
+ORIGIN = "Bilibili；甲；《试车》；https://www.bilibili.com/video/BV1qxn16yEvP/"
+READ = dict(start=5, end=10, frames=[5.1, 9.2], audio=[[5, 10]], status="ok")
+
+
+def test_standalone_entry_and_playback_load_without_pi():
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; sys.modules['video_report_agent.pi'] = None; "
+            "import video_report_agent.report_runtime.__main__; "
+            "import video_report_agent.report_runtime.playback; "
+            "import video_report_agent.next_report.standard",
+        ],
+        check=True,
+    )
+
+
+@pytest.fixture(autouse=True)
+def isolated(monkeypatch):
+    def deny(*args, **kwargs):
+        pytest.fail("unexpected network or subscription call")
+
+    monkeypatch.setattr(httpx.Client, "send", deny)
+    monkeypatch.setattr(codex, "login", deny)
+    monkeypatch.setattr(config, "login", deny)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only")
+    monkeypatch.delenv("VREPORT_PROVIDER", raising=False)
+    monkeypatch.delenv("VREPORT_CATALOG_TTL_HOURS", raising=False)
+
+
+@pytest.fixture
+def movie(tmp_path, monkeypatch):
+    file = tmp_path / "demo.mp4"
+    file.write_bytes(b"test movie bytes")
+    m = Movie(file, 20, 640, 360)
+    monkeypatch.setattr(Movie, "open", lambda path: m)
+    return m
+
+
+def session(tmp_path, replies):
+    def generate(model, effort, prompt, media, limit):
+        raw, receipts = next(replies)
+        assert "demo.mp4" not in prompt and "Bilibili" not in prompt
+        assert bool(media) == (receipts is not None)
+        if media:
+            assert len(media) == 1 and media[0]["type"] == "original_mp4"
+            assert "movie.watch" in prompt and "data-source-units" in prompt
+            assert "原片整数秒数" in prompt and '"action":"clip"' not in prompt
+        return dict(
+            model=model,
+            subscription=True,
+            text=raw,
+            status="completed",
+            usage=USAGE,
+            video_reads=receipts or [],
+        )
+
+    replies = iter(replies)
+    return Session(
+        tmp_path / "out",
+        generate,
+        config.ASTRA,
+        "low",
+        native=True,
+        strategy="agent",
+        provider=config.CODEX,
+        max_calls=4,
+    )
+
+
+@pytest.mark.parametrize("edit", [True, False])
+def test_original_layout_question_leaves_the_decision_with_one_author(tmp_path, movie, edit):
+    long_p = f'<p data-source-units="5">{"车灯发生变化。" * 22}</p>'
+    first = DRAFT + "\n<h2>过程</h2>\n" + "\n".join([long_p] * 3)
+    reply = '{"action":"submit"}'
+    if edit:
+        reply = (
+            '{"action":"edit","start":4,"end":6,"submit":true}\n'
+            '<p class="keyline" data-source-units="5">车灯发生变化。</p>'
+        )
+    s = session(tmp_path, [(first, [READ]), (reply, None)])
+    s.run(None, video=movie.path, original=True)
+    assert s.stages[0]["status"] == "layout_feedback"
+    assert s.stages[0]["dense_passages"] == 1
+    assert s.stages[1]["status"] == "submitted" and len(s.calls) == 2
+    assert (s.output / "draft-1.txt").read_text().count("车灯发生变化。") == 66
+    assert "交稿预览发现连续长段" in (s.output / "request-2.txt").read_text()
+    assert s.original.summary()["audio_seconds"] == 5
+    assert ('class="keyline"' in (s.output / "draft.txt").read_text()) is edit
+
+
+def test_direct_repair_without_another_media_pass(tmp_path, movie):
+    s = session(
+        tmp_path,
+        [
+            (DRAFT.replace('"5"', '"15"'), [READ]),
+            ('{"action":"edit","start":2,"end":2,"submit":true}\n' + DRAFT.splitlines()[1], None),
+        ],
+    )
+    article = s.run(None, video=movie.path, original=True, attribution=ORIGIN)
+    assert article.references == [["unit-000005"]]
+    assert s.calls[0]["verified_windows"] == 1
+    assert s.stages[0]["status"] == "rejected"
+    assert "第 2 行" in (s.output / "request-2.txt").read_text()
+    html = (s.output / "report.html").read_text()
+    assert "试车" in html and "音画" in html and "Bilibili" in html
+    assert "文字稿主来源" not in html and not (s.output / "transcript.md").exists()
+
+
+def test_original_can_disable_layout_feedback(tmp_path, movie):
+    draft = DRAFT + "\n<h2>复盘</h2>" + f'<p data-source-units="5">{"事" * 160}</p>' * 3
+    s = session(tmp_path, [(draft, [READ])])
+    s.run(None, video=movie.path, original=True, check_layout=False)
+    r = json.loads((s.output / "receipt.json").read_text())
+    assert not r["check_layout"] and len(r["calls"]) == 1
+
+
+def test_source_pacing_does_not_assume_local_limits_on_server(movie):
+    short = Original(movie, False).instructions(True)
+    assert "优先原速" in short and "倍速和回看位置由你选" in short
+    long = Movie(movie.path, 5700, 640, 360)
+    local = Original(long, False)
+    assert "bookmark" in local.instructions(True)
+    assert "bookmark" not in local.instructions(True, False)
+    server = Original(long, True).instructions(True)
+    assert "video_read" in server and "特稿" in server
+    assert all(x not in server for x in ("movie.watch", "倍速", "excerpt", "ranges"))
+
+
+def test_review_player_is_opt_in_and_excluded_from_the_reading_copy(tmp_path, movie):
+    from video_report_agent.next_report.standard import render_standard
+
+    plain = session(tmp_path / "plain", [(DRAFT, [READ])])
+    plain.run(None, video=movie.path, original=True)
+    assert not (plain.output / "review.html").exists()
+    s = session(tmp_path / "review", [(DRAFT, [READ])])
+    article = s.run(None, video=movie.path, original=True, review_player=True)
+    assert len(s.calls) == 1
+    assert (plain.output / "report.html").read_text() == (s.output / "report.html").read_text()
+    review = (s.output / "review.html").read_text()
+    assert 'id="review-video"' in review and "media-src blob:" in review
+    assert "connect-src 'none'" in review and 'id="local-movie"' in review
+    assert movie.path.name not in review and str(tmp_path) not in review
+    assert "test movie bytes" not in review and "data:video" not in review
+    assert "review-video" not in render_standard(article, public=True, origin="音画直读")
+    assert json.loads((s.output / "receipt.json").read_text())["review_player"]
+
+
+def test_review_player_rejects_other_inputs_before_generation(tmp_path):
+    with pytest.raises(ValueError, match="本地核对页"):
+        session(tmp_path, []).run(None, review_player=True)
+
+
+def test_review_player_reveals_an_offscreen_table_cell(tmp_path, movie):
+    from playwright.sync_api import sync_playwright
+
+    cells = "".join(f"<td>比较项目 {i}</td>" for i in range(8))
+    draft = (
+        DRAFT
+        + "<h2>核对数据</h2><table><tbody><tr>"
+        + cells
+        + '<td data-source-units="8">最后一项</td></tr></tbody></table>'
+    )
+    s = session(tmp_path, [(draft, [READ])])
+    s.run(None, video=movie.path, original=True, review_player=True)
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        page = browser.new_page(viewport={"width": 390, "height": 844}, offline=True)
+        page.goto((s.output / "review.html").as_uri())
+        visible = """() => {
+          const r = document.querySelector("td:last-child").getBoundingClientRect();
+          const box = document.querySelector(".scroll").getBoundingClientRect();
+          return r.left >= box.left - 1 && r.right <= box.right + 1;
+        }"""
+        assert not page.evaluate(visible)
+        page.locator("#review-next").click()
+        page.wait_for_function(visible, timeout=1800)
+        assert page.locator("#review-times button").inner_text() == "00:08"
+        assert page.evaluate("window.scrollX === 0")
+        page.close()
+
+
+def test_review_player_seeks_local_video_and_rejects_wrong_file(tmp_path, movie):
+    from playwright.sync_api import sync_playwright
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("requires FFmpeg")
+    codecs = subprocess.check_output(["ffmpeg", "-hide_banner", "-encoders"])
+    if b"libx264 " not in codecs:
+        pytest.skip("requires a browser-playable test clip")
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=4",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=300:sample_rate=24000",
+            "-t",
+            "20",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            movie.path,
+        ],
+        check=True,
+    )
+    draft = DRAFT + '<h2>转弯</h2><p data-source-units="7 9">注意来车。</p>'
+    s = session(tmp_path, [(draft, [READ])])
+    s.run(None, video=movie.path, original=True, review_player=True)
+    errors, remote = [], []
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        for w in (1440, 390):
+            page = browser.new_page(viewport={"width": w, "height": 850}, offline=True)
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.on(
+                "request",
+                lambda req: (
+                    remote.append(req.url) if req.url.startswith(("http:", "https:")) else None
+                ),
+            )
+            page.set_default_timeout(6000)
+            page.goto((s.output / "review.html").as_uri())
+            video = page.locator("#review-video")
+            picker = page.locator("#local-movie")
+            assert video.is_hidden() and not video.get_attribute("src")
+            assert page.locator("#review-count").inner_text() == "1 / 2"
+            with page.expect_file_chooser() as event:
+                page.locator("#pick-movie").click()
+            event.value.set_files(movie.path)
+            page.wait_for_function(
+                "()=>{const v=document.querySelector('video');"
+                "return !v.seeking && v.paused && v.currentTime===5}"
+            )
+            assert video.get_attribute("src").startswith("blob:")
+            page.locator("#review-next").click()
+            assert page.locator("#review-count").inner_text() == "2 / 2"
+            page.locator('[data-second="9"]').click()
+            page.wait_for_function("document.querySelector('video').currentTime===9")
+            page.locator("#rewind").click()
+            assert video.evaluate("e=>e.currentTime===4 && e.paused")
+            page.locator("main .lead").press("Enter")
+            assert video.evaluate("e=>e.currentTime===5")
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
+            picker.set_input_files({"name": "other.mp4", "mimeType": "video/mp4", "buffer": b"x"})
+            assert video.is_hidden() and not video.get_attribute("src")
+            assert "大小不符" in page.locator("#movie-status").inner_text()
+            picker.set_input_files(movie.path)
+            video.wait_for(state="visible")
+            # A supported audio track may be the only stream a browser decodes.
+            video.evaluate("""v => {
+                Object.defineProperty(v, 'videoWidth', {value: 0});
+                v.dispatchEvent(new Event('resize'));
+            }""")
+            page.locator("#review-next").click()
+            assert "只能回听" in page.locator("#movie-status").inner_text()
+            assert video.evaluate("v=>v.currentTime===7")
+            page.locator("#review").evaluate("e=>e.dataset.duration='110'")
+            picker.set_input_files(movie.path)
+            page.get_by_text("视频时长不符", exact=False).wait_for()
+            assert video.is_hidden() and not video.get_attribute("src")
+            page.close()
+    assert not errors and not remote
+
+
+def test_original_review_and_reopen(tmp_path, movie):
+    s = session(
+        tmp_path,
+        [
+            ('{"action":"review"}\n' + DRAFT, [READ]),
+            ('{"action":"reopen"}', None),
+            (
+                '{"action":"edit","start":2,"end":2,"submit":true}\n'
+                '<p data-source-units="11">第二次亮起。</p>',
+                [dict(READ, start=9, end=14, frames=[11.1], audio=[[9, 14]])],
+            ),
+        ],
+    )
+    s.run(None, video=movie.path, original=True)
+    receipt = json.loads((s.output / "receipt.json").read_text())
+    assert receipt["playback"]["audio_intervals"] == [[5, 14]]
+    assert receipt["playback"]["replay_seconds"] == 1
+    assert "第二次" in (s.output / "report.html").read_text()
+    assert [r["name"] for r in s.stages] == ["review", "reopen", "edit"]
+
+
+@pytest.mark.parametrize(
+    "reads", [[], [dict(READ, audio=[])], [dict(READ, frames=[])], [dict(status="unverified")]]
+)
+def test_missing_real_modalities_never_publishes(tmp_path, movie, reads):
+    s = session(tmp_path, [(DRAFT, reads)])
+    s.max_calls = 1
+    with pytest.raises(ValueError, match="原声和画面"):
+        s.run(None, video=movie.path, original=True)
+    assert s.calls[0]["usage"] == USAGE
+    assert json.loads((s.output / "receipt.json").read_text())["status"] == "failed"
+    assert not (s.output / "report.html").exists()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"strategy": "workflow"},
+        {"model": "gpt-6.2-sol"},
+        {"provider": config.GEMINI},
+        {"native": False},
+        {"terms": True},
+        {"verify": True},
+    ],
+)
+def test_unsupported_routes_are_rejected_before_model_use(tmp_path, movie, change):
+    s = session(tmp_path, [])
+    for k, v in change.items():
+        setattr(s, k, v)
+    with pytest.raises(ValueError):
+        s.run(None, video=movie.path, original=True)
+    assert s.calls == []
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"sample_seconds": 1},
+        {"seconds_per_frame": 80},
+        {"attribution": "a\nb"},
+        {"images": ["bad.jpg"]},
+    ],
+)
+def test_does_not_mix_media_modes(tmp_path, movie, options):
+    s = session(tmp_path, [])
+    with pytest.raises(ValueError):
+        s.run(None, video=movie.path, original=True, **options)
+    assert not s.calls
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"at": [5, 20]},
+        {"audio": False},
+        {"start": 10, "end": 10},
+        {"start": -1},
+        {"speed": float("nan")},
+        {"speed": 4},
+        {"width": 1},
+        {"path": "other.mp4"},
+        {"start": False},
+        {"every": 0.1},
+        {"at": [10], "end": 9},
+    ],
+)
+def test_watch_rejects_invalid_decisions(movie, args):
+    with pytest.raises(ValueError):
+        Player(movie).watch(args)
+
+
+def test_real_mp4_stereo_to_tool_and_codex_receipt(tmp_path):
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("requires FFmpeg")
+    src = tmp_path / "silent-name.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=10",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=330:sample_rate=24000",
+            "-ac",
+            "2",
+            "-t",
+            "3",
+            "-c:v",
+            "mpeg4",
+            "-c:a",
+            "aac",
+            src,
+        ],
+        check=True,
+    )
+    m = Movie.open(src)
+    assert 2.9 < m.duration < 3.1
+    args = dict(start=0.1, end=2.6, every=1.0, speed=1.5, width=300)
+    reqs = [
+        {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
+        {"id": 2, "method": "tools/list"},
+        {"id": 3, "method": "tools/call", "params": {"name": "watch", "arguments": args}},
+        {"id": 4, "method": "tools/call", "params": {"name": "watch", "arguments": args}},
+        {
+            "id": 5,
+            "method": "tools/call",
+            "params": {"name": "watch", "arguments": {"audio": False, "at": [1.2]}},
+        },
+        {"id": 6, "method": "tools/call", "params": {"name": "other"}},
+    ]
+    stream = io.StringIO()
+    serve(m, map(json.dumps, reqs), stream)
+    replies = [json.loads(line) for line in stream.getvalue().splitlines()]
+    assert replies[1]["result"]["tools"][0]["name"] == "watch"
+    good = replies[2]["result"]
+    assert replies[3]["result"]["isError"]
+    assert "isError" not in replies[4]["result"] and "error" in replies[5]
+    original = Original(m, False)
+    event = dict(
+        type="mcp_tool_call",
+        server="movie",
+        tool="watch",
+        status="completed",
+        arguments=args,
+        result={"content": [{"type": "text", "text": json.dumps(good)}]},
+    )
+    lines = [
+        dict(type="item.completed", item=event),
+        dict(type="item.completed", item=dict(type="agent_message", text="ok")),
+        dict(type="turn.completed", usage=USAGE),
+    ]
+    r = codex.parse(map(json.dumps, lines), config.ASTRA, [], original=original)
+    assert r["verified_windows"] == 1 and r["video_reads"][0]["audio"] == [[0.1, 2.6]]
+    assert r["video_reads"][0]["frames"] == pytest.approx([0.1, 1.1, 2.1])
+    assert "image/jpeg" not in str(r)
+    event["server"] = "other"
+    assert (
+        codex.parse(map(json.dumps, lines), config.ASTRA, [], original=original)["status"]
+        == "failed"
+    )
+
+
+def test_malformed_source_and_missing_track(tmp_path, monkeypatch):
+    p = tmp_path / "clip.mp4"
+    p.write_bytes(b"bad")
+    monkeypatch.setattr(
+        subprocess, "check_output", lambda *a, **kw: b'{"streams":[{"codec_type":"video"}]}'
+    )
+    with pytest.raises(ValueError, match="原声"):
+        Movie.open(p)
+    with pytest.raises(ValueError):
+        Movie.open(tmp_path)
+
+
+def test_local_receipt_cannot_invent_material(movie):
+    args = dict(start=5, end=10, at=[6.0])
+    meta = dict(frames=[6.03], audio=[[5, 10]], speed=1, width=1600)
+    parts = [dict(type="audio", data="X"), dict(type="image", data="Y")]
+    assert local_read(args, meta, parts, movie)["frames"] == [6.03]
+    for change in [dict(audio=[[5, 9]]), dict(audio=[[6, 10]]), dict(frames=[12]), dict(speed=2)]:
+        with pytest.raises(ValueError):
+            local_read(args, dict(meta, **change), parts, movie)
+    with pytest.raises(ValueError):
+        local_read(args, meta, parts[1:], movie)
+
+
+def test_abbreviated_cli_output_requires_the_exact_issued_receipt(movie, monkeypatch):
+    from video_report_agent.report_runtime import playback
+
+    monkeypatch.setattr(playback, "sound", lambda *a: b"audio-data")
+    monkeypatch.setattr(playback, "frame", lambda p, t, w: (t, b"frame-data"))
+    args = {"start": 2, "end": 11, "at": [5.25]}
+    request = json.dumps(dict(id=1, method="tools/call", params=dict(name="watch", arguments=args)))
+    log, output = io.StringIO(), io.StringIO()
+    serve(movie, [request], output, log)
+    sent = json.loads(log.getvalue())
+    assert not any(word in str(sent) for word in ("data:", ".mp4", "audio-data", "frame-data"))
+    meta = json.loads(json.loads(output.getvalue())["result"]["content"][0]["text"])
+    receipts = {sent["meta"]["read_id"]: sent}
+    summary = local_read(args, meta, [], movie, receipts)
+    assert summary["frames"] == [5.25] and summary["audio"] == [[2, 11]]
+    assert receipts == {}
+    for change in (dict(kinds=[]), dict(arguments={}), dict(meta=dict(meta, speed=2))):
+        with pytest.raises(ValueError):
+            local_read(args, meta, [], movie, {1: dict(sent, **change)})
+
+
+def test_player_distinguishes_broad_replay_and_requested_detail(movie, monkeypatch):
+    from video_report_agent.report_runtime import playback
+
+    monkeypatch.setattr(playback, "sound", lambda *a: b"audio")
+    monkeypatch.setattr(playback, "frame", lambda p, t, w: (t, b"frame"))
+    player = Player(movie)
+    player.watch(dict(start=0, end=10))
+    player.watch(dict(start=10, end=20))
+    assert player.heard == [[0, 20]]
+    with pytest.raises(ValueError, match="原声已返回"):
+        player.watch(dict(start=0, end=18))
+    player.watch(dict(at=[11, 14], audio=False))
+    player.watch(dict(start=3, end=4, replay=True))
+    assert len(player.seen) == 4
+
+
+def test_bookmark_keeps_notes_and_all_evidence_without_raw_replay(tmp_path, movie):
+    s = session(
+        tmp_path,
+        [
+            ('{"action": "bookmark"}\n第 5 秒，听见提示音，待核验灯色。', [dict(READ, frames=[])]),
+            (DRAFT, [dict(READ, audio=[])]),
+        ],
+    )
+    s.run(None, video=movie.path, original=True)
+    req = (s.output / "request-2.txt").read_text()
+    assert "第 5 秒，听见提示音" in req and "movie.watch" in req and "data:audio" not in req
+    html = (s.output / "report.html").read_text()
+    assert "提示音" not in html and "绿灯亮起" in html
+    assert [a["name"] for a in s.stages] == ["bookmark", "submit"]
+
+
+def test_bookmark_alone_never_satisfies_video_evidence(tmp_path, movie):
+    s = session(
+        tmp_path,
+        [
+            ('{"action":"bookmark"}\n片段已听', [dict(READ, frames=[])]),
+            ('{"action":"submit"}\n' + DRAFT, [dict(READ, frames=[])]),
+        ],
+    )
+    s.max_calls = 2
+    with pytest.raises(ValueError, match="原声和画面"):
+        s.run(None, video=movie.path, original=True)
+    assert not (s.output / "report.html").exists()
+    assert '"action":"bookmark"' not in (s.output / "request-2.txt").read_text()
+
+
+def test_audio_capacity_tracks_playback_and_cannot_be_reset_by_seeking(movie, monkeypatch):
+    from video_report_agent.report_runtime import playback
+
+    monkeypatch.setattr(playback, "PLAYBACK_SECONDS", 5)
+    monkeypatch.setattr(playback, "sound", lambda *a: b"audio")
+    player = Player(movie)
+    player.watch(dict(start=0, end=6, speed=2))
+    assert player.remaining == 2
+    with pytest.raises(ValueError, match="容量"):
+        player.watch(dict(start=10, end=17, speed=2))
+    assert player.heard == [[0, 6]]
+    player.watch(dict(start=12, end=16, speed=2))
+    assert player.remaining == 0
+
+
+def test_multiple_reads_do_not_prove_a_long_context_charge():
+    from video_report_agent.report_runtime.accounting import record_result
+
+    record = {}
+    usage = dict(input_tokens=300000, cached_input_tokens=200000, output_tokens=5000)
+    record_result(
+        record,
+        config.CODEX,
+        dict(
+            model=config.ASTRA,
+            subscription=True,
+            usage=usage,
+            media_reads=8,
+        ),
+    )
+    bounds = record["api_equivalent_range"]
+    assert record["pricing_status"] == "aggregate_context_unknown"
+    assert float(bounds["short_usd"]) == pytest.approx(1.08)
+    assert float(bounds["long_usd"]) == pytest.approx(2.06)
+    assert "cost" not in record
+
+
+def hosted_media():
+    call = dict(
+        type="video_read_call",
+        execution="server",
+        call_id="v1",
+        file_id="file-video",
+        status="completed",
+        start_seconds=4,
+        end_seconds=10,
+        modalities=["frames", "audio"],
+    )
+    result = dict(
+        type="video_read_call_output",
+        execution="server",
+        call_id="v1",
+        status="completed",
+        output=dict(audio=dict(start_seconds=5), frames=[dict(timestamp_seconds=5.1)]),
+    )
+    return call, result
+
+
+def test_hosted_match_identity_and_returned_channels(movie):
+    call, result = hosted_media()
+    for items in [
+        [call, call, result],
+        [call, result, result],
+        [dict(call, file_id="file-wrong"), result],
+        [{k: v for k, v in call.items() if k != "file_id"}, result],
+        [call, dict(result, file_id="file-wrong")],
+        [call, dict(result, call_id="x")],
+        [call, dict(result, execution="client")],
+        [call, dict(result, output=dict(frames=[dict(timestamp_seconds=20)]))],
+    ]:
+        with pytest.raises(ValueError):
+            hosted_reads(items, "file-video", movie)
+    for items in [
+        [call],
+        [call, dict(result, output="not available")],
+        [call, dict(result, status="incomplete")],
+    ]:
+        assert hosted_reads(items, "file-video", movie) == [dict(status="unverified")]
+    o = Original(movie, True)
+    o.reads.extend(hosted_reads([call, result], "file-video", movie))
+    assert "unit-000004" not in o.evidence().units
+    assert o.summary()["audio_seconds"] is None
+    o.reads = hosted_reads(
+        [call, dict(result, output=dict(frames=[dict(timestamp_seconds=6)]))], "file-video", movie
+    )
+    with pytest.raises(ValueError):
+        o.evidence()
+
+
+@pytest.mark.parametrize(
+    "failure",
+    ["none", "upload", "response", "usage", "read", "cleanup", "bytes", "bad-id", "heartbeat"],
+)
+def test_mock_hosted_mp4_full_lifecycle(tmp_path, monkeypatch, movie, failure):
+    requests = []
+
+    def send(client, request, **kw):
+        path = request.url.path
+        assert request.url.host == "api.openai.com" and not client.follow_redirects
+        requests.append((request.method, path))
+        if path == "/v1/files":
+            body = request.read()
+            assert movie.path.read_bytes() in body and b"user_data" in body
+            assert b"source.mp4" in body and b"expires_after[seconds]" in body
+            if failure == "upload":
+                return httpx.Response(403, request=request)
+            return httpx.Response(
+                200,
+                request=request,
+                json={
+                    "id": "file-../x" if failure == "bad-id" else "file-video",
+                    "bytes": 1 if failure == "bytes" else movie.path.stat().st_size,
+                },
+            )
+        if path == "/v1/files/file-video":
+            assert request.method == "DELETE"
+            return httpx.Response(
+                503 if failure == "cleanup" else 200,
+                request=request,
+                json=dict(deleted=True, id="file-video"),
+            )
+        assert path == "/v1/responses"
+        payload = json.loads(request.read())
+        assert payload["store"] is False
+        assert payload["tools"] == [{"type": "video_read", "execution": "server"}]
+        assert payload["input"][0]["content"][-1] == dict(
+            type="input_video_reference", execution="server", file_id="file-video"
+        )
+        assert "demo.mp4" not in str(payload) and "movie.watch" not in str(payload)
+        if failure == "response":
+            return httpx.Response(503, request=request)
+        if failure == "heartbeat":
+            return httpx.Response(200, request=request, text=": heartbeat\n\n" * 3)
+        call, result = hosted_media()
+        if failure == "read":
+            result["call_id"] = "invalid"
+        output = [
+            dict(
+                type="message",
+                phase="commentary",
+                content=[dict(type="output_text", text="先读片。")],
+            ),
+            call,
+            result,
+            dict(
+                type="message",
+                phase="final_answer",
+                content=[
+                    dict(type="output_text", text=DRAFT[:12]),
+                    dict(type="output_text", text=DRAFT[12:]),
+                ],
+            ),
+        ]
+        response = dict(
+            model=config.ASTRA,
+            status="completed",
+            output=output,
+            usage=None if failure == "usage" else USAGE,
+        )
+        return httpx.Response(
+            200,
+            request=request,
+            text="data: " + json.dumps(dict(type="response.completed", response=response)) + "\n\n",
+        )
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    if failure == "heartbeat":
+        clock = iter([0, 300, 650, 901])
+        monkeypatch.setattr("video_report_agent.report_runtime.api.monotonic", lambda: next(clock))
+    chosen = config.selection(config.ASTRA, "low", provider=config.RESPONSES)
+    s = build_session(tmp_path / "hosted", chosen, strategy="agent", native=True)
+    if failure in ("none", "cleanup", "usage"):
+        s.run(None, video=movie.path, original=True)
+        assert (s.output / "answer-1.txt").read_text() == DRAFT and len(s.calls) == 1
+        assert ("cost" in s.calls[0]) == (failure != "usage")
+    else:
+        with pytest.raises(
+            (ValueError, httpx.HTTPError), match="总等待时间" if failure == "heartbeat" else None
+        ):
+            s.run(None, video=movie.path, original=True)
+        assert not (s.output / "report.html").exists()
+    receipt = (s.output / "receipt.json").read_text()
+    assert "test-only" not in receipt
+    if failure not in ("bad-id", "upload"):
+        assert requests[-1] == ("DELETE", "/v1/files/file-video")
+        assert "unconfirmed" in receipt if failure == "cleanup" else "deleted" in receipt
+    else:
+        assert len(requests) == 1
+    if failure == "read":
+        assert s.calls[0]["usage"] == USAGE
+
+
+def test_cli_rejects_preset_sampling_before_reading(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "login", lambda: None)
+    with pytest.raises(SystemExit):
+        main(
+            [
+                "--mp4",
+                str(tmp_path / "source.mp4"),
+                "--provider",
+                config.CODEX,
+                "--model",
+                config.ASTRA,
+                "--sample-seconds",
+                "12",
+                "--output",
+                str(tmp_path / "no"),
+            ]
+        )
+    assert not (tmp_path / "no").exists()
+
+
+def test_stills_are_opt_in_and_only_embed_decoded_frames(tmp_path, movie, monkeypatch):
+    from video_report_agent.next_report.render import Article
+    from video_report_agent.next_report.standard import render_standard
+    from video_report_agent.report_runtime import original
+
+    selected = []
+
+    def decode(path, t, width):
+        assert path == movie.path
+        selected.append(t)
+        return t + 0.0005, b"jpeg sample"
+
+    monkeypatch.setattr(original, "frame", decode)
+    shot = '<p class="still" data-source-units="5">时刻与<strong>信号灯</strong>。</p>'
+    # 7 is in the soundtrack but was never shown. Keep its caption and never read the frame.
+    other = '<p class="still" data-source-units="7">另一个时刻。</p>'
+    s = session(tmp_path, [(DRAFT + shot + other, [READ])])
+    article = s.run(None, video=movie.path, original=True, stills=True)
+    assert selected == pytest.approx([5.0995])
+    assert "亲眼辨认" in (s.output / "request-1.txt").read_text()
+    html = (s.output / "report.html").read_text()
+    assert 'class="still-image"' in html and "00:05" in html
+    assert "另一个时刻" in html and html.count("data:image/jpeg;base64,") == 1
+    exported = render_standard(article, public=True, origin="音画直读")
+    assert "<script" not in exported and "data:image/jpeg" not in exported and "信号灯" in exported
+    restored = Article(html, article.source, imported=True)
+    assert "信号灯" in restored.html and "jpeg sample" not in restored.html
+    assert restored.references == article.references
+
+
+def test_disabled_stills_stays_text_even_with_model_request(tmp_path, movie, monkeypatch):
+    from video_report_agent.report_runtime import original
+
+    monkeypatch.setattr(original, "frame", lambda *a: pytest.fail("unexpected decoder"))
+    shot = '<p class="still" data-source-units="5">原文成立。</p>'
+    s = session(tmp_path, [(DRAFT + shot, [READ])])
+    s.run(None, video=movie.path, original=True)
+    html = (s.output / "report.html").read_text()
+    assert "原文成立" in html and "data:image/jpeg" not in html and "<dialog" not in html
+
+
+def test_still_decode_failure_never_substitutes_a_different_frame(tmp_path, movie, monkeypatch):
+    from video_report_agent.report_runtime import original
+
+    monkeypatch.setattr(original, "frame", lambda *a: (5.5, b"wrong"))
+    s = session(tmp_path, [(DRAFT + '<p class="still" data-source-units="5">绿灯。</p>', [READ])])
+    s.run(None, video=movie.path, original=True, stills=True)
+    assert "data:image/jpeg" not in (s.output / "report.html").read_text()
+    assert s.original.illustrated == [dict(status="caption_only", pts=5.1)]
+
+
+def test_original_gallery_keyboard_navigation_and_mobile_heading(tmp_path, movie, monkeypatch):
+    from playwright.sync_api import sync_playwright
+
+    from video_report_agent.report_runtime import original
+
+    def jpeg(path, t, width):
+        return t + 0.0005, subprocess.check_output(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-nostdin",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=blue:s=160x90",
+                "-frames:v",
+                "1",
+                "-c:v",
+                "mjpeg",
+                "-f",
+                "image2pipe",
+                "pipe:1",
+            ]
+        )
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("requires FFmpeg")
+    monkeypatch.setattr(original, "frame", jpeg)
+    draft = (
+        DRAFT.replace("试车", "路口的两次信号变化，如何通过观察判断先后顺序？")
+        + '<h2>变化</h2><p class="still" data-source-units="5">一次。</p>'
+        + '<p class="still" data-source-units="9">二次。</p>'
+    )
+    s = session(tmp_path, [(draft, [READ])])
+    s.run(None, video=movie.path, original=True, stills=True, attribution=ORIGIN + "?p=2&t=4")
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        for w in (1350, 390):
+            page = browser.new_page(viewport={"width": w, "height": 840}, offline=True)
+            page.goto((s.output / "report.html").as_uri())
+            assert page.evaluate("innerWidth >= document.documentElement.scrollWidth")
+            if w == 390:
+                assert page.evaluate("""()=>{
+                  const h=document.querySelector('h1'), r=document.createRange();
+                  r.selectNodeContents(h);
+                  const t=document.querySelector('.report-theme-toggle').getBoundingClientRect();
+                  return [...r.getClientRects()].every(b=>b.right<=t.left||b.top>=t.bottom)
+                }""")
+            gallery = page.locator(".still-image")
+            assert gallery.count() == 2
+            gallery.first.focus()
+            page.keyboard.press("Enter")
+            assert page.locator(".still-viewer").is_visible()
+            from urllib.parse import parse_qs, urlsplit
+
+            link = page.locator(".still-time a").first
+            url = urlsplit(link.get_attribute("href"))
+            assert url.hostname == "player.bilibili.com"
+            assert parse_qs(url.query) == {
+                "bvid": ["BV1qxn16yEvP"], "t": ["5"], "autoplay": ["0"],
+                "poster": ["0"], "danmaku": ["0"], "p": ["2"],
+            }
+            assert page.locator(".still-viewer p").inner_text() == "00:05 一次。"
+            page.keyboard.press("ArrowRight")
+            assert page.locator(".still-viewer p").inner_text() == "00:09 二次。"
+            assert "t=9&" in page.locator(".still-viewer .still-time a").get_attribute("href")
+            page.locator(".still-viewport img").click()
+            assert page.locator(".still-viewport img.zoom").count() == 1
+            page.keyboard.press("Escape")
+            assert not page.locator(".still-viewer").is_visible()
+            page.close()
+
+
+def test_distributed_reads_merge_overlaps_but_leave_unseen_gaps_unavailable(movie, monkeypatch):
+    from video_report_agent.report_runtime import playback
+
+    monkeypatch.setattr(playback, "frame", lambda p, t, w: (t, b"picture"))
+    monkeypatch.setattr(playback, "sound", lambda *a: b"sound")
+    player = Player(movie)
+    args = dict(at=[2, 3, 11, 18], excerpt=3, speed=2, width=300)
+    output = player.watch(args)
+    meta = json.loads(output["content"][0]["text"])
+    assert meta["audio"] == [[2, 6], [11, 14], [18, 20]]
+    assert player.remaining == pytest.approx(playback.PLAYBACK_SECONDS - 4.5)
+    o = Original(movie, False)
+    o.reads.append(local_read(args, meta, output["content"], movie))
+    assert o.summary()["audio_seconds"] == 9
+    assert "unit-000009" not in o.evidence().units
+    assert "unit-000012" in o.evidence().units
+    assert "[2.0, 6.0]" in o.instructions(False)
+    assert "[0, 20]" not in o.instructions(False)
+    with pytest.raises(ValueError):
+        local_read(args, dict(meta, audio=[[2, 6], [6, 14], [18, 20]]), output["content"], movie)
+    with pytest.raises(ValueError):
+        player.watch(dict(excerpt=7))
+    with pytest.raises(ValueError):
+        player.watch(dict(audio=False, excerpt=7, every=10))
+
+
+def test_variable_duration_batch_uses_only_requested_audio(movie, monkeypatch):
+    from video_report_agent.report_runtime import playback
+
+    extracted = []
+
+    def capture(path, start, length, speed):
+        extracted.append((start, length))
+        return b"ok"
+
+    monkeypatch.setattr(playback, "sound", capture)
+    player = Player(movie)
+    args = dict(ranges=[[12, 13], [5, 9], [1, 7]], speed=2)
+    parts = player.watch(args)["content"]
+    assert extracted == [(1, 8), (12, 1)]
+    assert local_read(args, json.loads(parts[0]["text"]), parts, movie)["audio"] == [
+        [1, 9],
+        [12, 13],
+    ]
+    for bad in ([[1]], [[12, 13, 14]], [[10, 9]], [[5, 25]], [[True, 3]]):
+        with pytest.raises(ValueError):
+            player.watch(dict(ranges=bad))
+    with pytest.raises(ValueError):
+        player.watch(dict(ranges=[[0, 1]], excerpt=1, every=1))
+
+
+def test_per_result_transport_bound_preserves_capacity_for_split_reads(movie, monkeypatch):
+    from video_report_agent.report_runtime import playback
+
+    monkeypatch.setattr(playback, "sound", lambda *a: b"sound")
+    player = Player(Movie(movie.path, 2400, movie.width, movie.height))
+    with pytest.raises(ValueError, match="单次原声"):
+        player.watch(dict(speed=2))
+    assert player.heard == [] and player.remaining == playback.PLAYBACK_SECONDS
+    player.watch(dict(end=1200, speed=2))
+    player.watch(dict(start=1200, speed=2))
+    assert player.heard == [[0, 2400]] and player.remaining == playback.PLAYBACK_SECONDS - 1200
+
+
+def test_ambiguous_same_second_never_embeds_the_wrong_frame(tmp_path, movie, monkeypatch):
+    from video_report_agent.report_runtime import original
+
+    monkeypatch.setattr(original, "frame", lambda *a: pytest.fail("ambiguous frame"))
+    s = session(
+        tmp_path,
+        [
+            (
+                DRAFT + '<p class="still" data-source-units="5">后一张图。</p>',
+                [dict(READ, frames=[5.1, 5.8])],
+            )
+        ],
+    )
+    s.run(None, video=movie.path, original=True, stills=True)
+    assert s.original.illustrated == [dict(status="caption_only")]
+    assert "data:image/jpeg" not in (s.output / "report.html").read_text()
+
+
+def test_review_original_keeps_density_feedback_and_skips_transcript_lookup(tmp_path, movie):
+    draft = DRAFT + '<p>第二段。</p><p>第三段。</p><p class="callout">' + "说明" * 65 + "</p>"
+    s = session(
+        tmp_path, [('{"action":"review"}\n' + draft, [READ]), ('{"action":"submit"}', None)]
+    )
+    s.run(None, video=movie.path, original=True)
+    prompt = (s.output / "request-2.txt").read_text()
+    assert "起有连续正文" in prompt and "可能过密" in prompt
+    assert "回看收尾" not in prompt and "以下连续片段" not in prompt
+
+
+def test_watch_refuses_an_already_heard_range_hidden_in_a_new_batch(movie, monkeypatch):
+    from video_report_agent.report_runtime import playback
+
+    monkeypatch.setattr(playback, "sound", lambda *a: b"sound")
+    p = Player(movie)
+    p.watch(dict(start=0, end=10))
+    before = p.remaining
+    with pytest.raises(ValueError, match="原声已返回"):
+        p.watch(dict(ranges=[[0, 10], [16, 18]]))
+    assert p.remaining == before
+    p.watch(dict(ranges=[[2, 3], [16, 18]], replay=True))
+    assert p.remaining == before - 3
+
+
+def test_cli_ctrl_c_saves_real_completed_reads_then_propagates(tmp_path, movie, monkeypatch):
+    from pathlib import Path
+
+    def interrupt(command, **kw):
+        args = json.loads(
+            next(a.split("=", 1)[1] for a in command if a.startswith("mcp_servers.movie.args="))
+        )
+        log = Path(args[-1])
+        m = dict(audio=[[0, 5]], frames=[1], speed=1, width=1600, read_id=1)
+        opts = dict(start=0, end=5, at=[1])
+        log.write_text(
+            json.dumps(dict(meta=m, arguments=opts, kinds=["audio", "image"], seconds=0.2)) + "\n"
+        )
+        item = dict(
+            type="mcp_tool_call",
+            server="movie",
+            tool="watch",
+            status="completed",
+            arguments=opts,
+            result=dict(content=[dict(type="text", text=json.dumps(m))]),
+        )
+        kw["stdout"].write((json.dumps(dict(type="item.completed", item=item)) + "\n").encode())
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(codex, "login", lambda: "codex")
+    monkeypatch.setattr(codex.subprocess, "run", interrupt)
+    s = Session(
+        tmp_path / "stop",
+        codex.codex,
+        config.ASTRA,
+        "low",
+        native=True,
+        strategy="agent",
+        provider=config.CODEX,
+    )
+    with pytest.raises(KeyboardInterrupt):
+        s.run(None, video=movie.path, original=True)
+    r = json.loads((s.output / "receipt.json").read_text())
+    assert r["status"] == "failed" and r["calls"][0]["failure"] == "cli_cancelled"
+    assert r["playback"]["audio_seconds"] == 5
+    assert not (s.output / "report.html").exists()
+
+
+def test_original_brief_uses_audio_and_picture_without_stills(tmp_path, movie):
+    s = session(tmp_path, [(DRAFT, [READ])])
+    s.brief = True
+    result = s.run(None, video=movie.path, original=True)
+    assert not result.standard and not s.check_layout
+    assert "速览" in (s.output / "request-1.txt").read_text()
+    assert "绿灯亮起" in (s.output / "report.html").read_text()
+
+
+@pytest.mark.parametrize("mode", ["standard", "brief"])
+@pytest.mark.parametrize("hosted", [True, False])
+def test_original_url_does_not_transcribe(tmp_path, movie, mode, monkeypatch, hosted):
+    from types import SimpleNamespace
+
+    from video_report_agent import pipeline
+    from video_report_agent.report_runtime import providers
+    from video_report_agent.storage import Store
+
+    monkeypatch.setattr(config, "login", lambda: "test")
+    from video_report_agent.report_runtime import original
+
+    monkeypatch.setattr(original, "frame", lambda path, t, width: (t + 0.0005, b"synthetic"))
+    draft = DRAFT
+    if mode == "standard":
+        draft += '<p class="still" data-source-units="5">画面。</p>'
+    monkeypatch.setattr(providers, "codex", session(tmp_path, [(draft, [READ])]).backend)
+    monkeypatch.setattr(pipeline, "prepare_source", lambda *a, **kw: pytest.fail("subtitle"))
+
+    def download(source, run):
+        path = run / "download/source.mp4"
+        path.parent.mkdir()
+        path.write_bytes(b"fixture")
+        return SimpleNamespace(media_path=path, title="试车", uploader="甲", attribution=ORIGIN)
+
+    monkeypatch.setattr(pipeline, "download_original_video", download)
+    run = pipeline.create_run(
+        tmp_path,
+        "BV1qxn16yEvP",
+        runtime_name="next",
+        original_video=True,
+        hosted=hosted,
+        original_consent="playback" if hosted else None,
+        report_mode=mode,
+        transcript_mode="auto",
+        model_selection=dict(provider=config.CODEX, model=config.ASTRA, thinking="low"),
+    )
+    status = pipeline.generate(run, render_image=False)
+    assert status["state"] == "RENDERED", status
+    assert not (run / "transcript.md").exists()
+    assert not (run / "download/source.mp4").exists()
+    store = Store(tmp_path / "state.sqlite3", initialize=False)
+    html = store.html(run.name)
+    assert "绿灯亮起" in html
+    assert ("data:image/jpeg" in html) == (mode == "standard")
+    assert ("player.bilibili.com" in html) == (mode == "standard")
+    if hosted:
+        assert "<script" not in html
+        assert bool(store.run(run.name)["input"]["next_runtime"].get("stills")) == (
+            mode == "standard"
+        )
+    assert not status["asr_performed"]
+
+
+def test_download_limits_original_before_read(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from video_report_agent import ingest
+
+    def reject(command, run, runner):
+        assert command[command.index("--match-filter") + 1] == "duration <= 6000"
+        assert command[command.index("--remux-video") + 1] == "mp4"
+        assert "bestaudio" not in command
+        return SimpleNamespace(returncode=101)
+
+    monkeypatch.setattr(ingest, "_run_download", reject)
+    src = ingest.validate_bilibili_url("BV1qxn16yEvP")
+    with pytest.raises(ingest.UrlIngestError, match="100") as exc:
+        ingest.download_original_video(src, tmp_path)
+    assert exc.value.category == "ORIGINAL_VIDEO_INVALID"
+
+
+def test_original_rejects_public_and_transcript_settings(tmp_path, monkeypatch):
+    from video_report_agent import pipeline
+
+    monkeypatch.setattr(config, "login", lambda: "test")
+    params = dict(
+        runtime_name="next",
+        original_video=True,
+        transcript_mode="auto",
+        model_selection=dict(provider=config.CODEX, model=config.ASTRA, thinking="low"),
+    )
+    for option in [
+        dict(hosted=True),
+        dict(term_correction=True),
+        dict(visual_enhancement=True),
+        dict(transcript_sources=["asr"]),
+        dict(runtime_name="pi"),
+    ]:
+        with pytest.raises(ValueError, match="原片"):
+            pipeline.create_run(tmp_path, "BV1qxn16yEvP", **(params | option))

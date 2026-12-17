@@ -1,0 +1,248 @@
+# Next 运行时与模型接入
+
+Next 使用一个写作 Agent。用户先选择输入模式，模型决定如何取证、写作、审阅、修改和交稿。程序管理工具权限、预算、校验和排版。`video-report generate` 默认仍使用 Pi。Next 独立运行，只有订阅路径需要 Codex CLI。
+
+## 配置和计费边界
+
+| 参数 | 作用 |
+|---|---|
+| `VREPORT_RUNTIME` 或 `--runtime` | URL 流程选 pi 或 next。直接运行 report_runtime 已明确选用 Next |
+| `VREPORT_NEXT_STRATEGY` 或独立 CLI 的 `--strategy` | Next 默认为 `agent`，`workflow` 可复现原有固定流程 |
+| `VREPORT_PROVIDER` 或 `--provider` | Next 必须显式指定，缺失直接报错，不根据环境中的 Key 或登录状态推断 |
+| `VREPORT_MODEL` 或 `--model` | 供应商的模型 ID。通用 Chat 必填，可包含组织名前缀 |
+| `VREPORT_THINKING` 或 `--thinking` | 兼容别名 `--effort`。API 的 default 表示不发送思考参数。档位可用性也取决于具体模型 |
+| `VREPORT_MAX_CALLS` | 1 到 6，默认 4。独立 CLI 可用 --max-calls 覆盖 |
+
+单次命令参数优先于进程环境，最后读执行目录的 .env。模型与档位独立解析，切换供应商时检查这两个值是否仍适用。用 `--doctor` 检查当前配置和凭据来源，不请求付费模型，不验证远端模型权限。
+
+| Provider | 认证、协议和能力 | 用量处理 |
+|---|---|---|
+| `openai-codex` | [Codex 的 ChatGPT 登录](https://developers.openai.com/codex/auth/)，仅接受订阅会话。受限临时目录，禁用 shell 和委派，纯文本关闭插件和应用。按本机模型目录选择思考档位 | 每次 exec 的 turn.completed 只计一次，美元为 API 等价估算，不计入 API 支出 |
+| `openai-responses` | `OPENAI_API_KEY`，官方 Responses 流式接口，store=false。按模型目录选择思考档位 | 按实际返回的模型及输入、命中、两类写入和输出估算标准价；推理已包含在输出中 |
+| `openai-chat` | `VREPORT_CHAT_BASE_URL` 与 `VREPORT_CHAT_API_KEY`，OpenAI 兼容 Chat Completions，非流式文字和图片。默认只发 model、messages、max_tokens | 识别 prompt_tokens、completion_tokens 和可选缓存明细。即使与 GPT 同名也不借用官方价格 |
+| `deepseek` | `DEEPSEEK_API_KEY`，固定官方 [Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/)，默认 deepseek-flash。none 关闭思考，low、high、max 显式启用，default 由服务端决定 | 识别 prompt_cache_hit_tokens、prompt_cache_miss_tokens 和完成量，按已识别型号估算分时美元费用 |
+| `gemini` | `GEMINI_API_KEY`，Google 原生 generateContent。支持目录中列出的图像与原生视频，思考强度默认交给模型 | 识别输入、音频、缓存、生成和推理，计入可确定的费用 |
+
+Next 的 `--list-models`、`--describe`、`--doctor` 和提交校验共用模型档位。Codex 先读 `CODEX_HOME`（默认 `~/.codex`）中的 `models_cache.json`，缺失时回退到内置或已更新的模型目录。其他接口按供应商和模型读取目录，DeepSeek 另支持关闭思考。目录未提供档位时沿用各协议的兼容选项。目录不代表账号权限。显式指定不支持的档位会报错，不自动改档。
+
+通用 Chat 填受信任的 HTTPS 基址（如以 /v1 结尾），或填写完整 /chat/completions。回环主机允许 HTTP。不可在地址中放账号、密钥、查询参数。拒绝重定向。兼容服务支持 reasoning_effort 时才明确选择档位。若不接受 max_tokens，设 `VREPORT_CHAT_TOKEN_FIELD=max_completion_tokens` 或 `omit`；后者由服务端控制长度。只接受单个 stop 完成的文本消息，tool_calls、拒答、截断和中断都不会触发换线路重试。
+
+### 并发调用
+
+嵌入式调用方可以在 `report_runtime.scope.bind(values, reference)` 内解析配置、校验模型和创建任务。只传受信的接口环境参数和不含明文凭据的版本标识。不同上下文独立，退出后恢复原值。独立工作进程需显式传入 `scope.worker_env()`，恢复时核对同一版本，缺少对应配置时停止。不要把环境字典写入任务记录或日志。
+
+### URL 任务的调用摘要和恢复
+
+每次模型请求只在 `model-attempts.jsonl` 追加结构化摘要，包括阶段、模型、时间、用量和错误类别。调用回执用于费用核算。托管任务不写逐轮 request 和 answer 文本副本，独立评测仍保留。普通任务默认不切换。调用方可为托管文字任务显式冻结同渠道备用模型。Responses 还可在明确授权后使用独立 Chat 备用渠道。设置 VREPORT_STANDBY_ENABLED=1 并配置 VREPORT_STANDBY_BASE_URL、VREPORT_STANDBY_API_KEY、VREPORT_STANDBY_MODEL，调用方传入 standby_route() 的结果才生效。任务只保存非敏感模型参数和端点指纹，恢复时核对配置。备用单价可通过 VREPORT_STANDBY_RATES 配置，仅匹配回执中的完整模型 ID，与普通 Chat 价格分开。主写作请求遇到临时连接中断或服务繁忙，先尝试同渠道备用，再尝试独立渠道，各最多一次，共用原调用预算。取消、剩余时间不足 120 秒、认证或内容拒绝不切换。原片、订阅跨渠道及绘图、查证、独立文风校订失败均不触发外部备用。每次尝试按实际渠道记账。
+
+## 开源模型目录、自动识别与估价
+
+内置 [models.dev](https://github.com/anomalyco/models.dev) 的精简离线快照，随包附 MIT 许可。只保留可输出文本的模型元数据。目录用于识别输入能力、上下文、思考选项和美元单价，不能改写请求目标或替你切换供应商。模型目录有记录不表示账号有权限，也不意味着当前接口支持全部模态。生效能力取决于适配器和模型两者。
+
+```sh
+uv run python -m video_report_agent.report_runtime --provider deepseek --describe
+uv run python -m video_report_agent.report_runtime --provider gemini --list-models
+uv run python -m video_report_agent.report_runtime --refresh-catalog
+uv run python -m video_report_agent.report_runtime --provider openai-chat --discover
+```
+
+- describe 和 list-models 离线读取目录，不需要 Key。doctor 检查本机配置。discover 是显式只读请求，携带该 Provider 的凭据访问模型列表，不发报告材料或调用生成；Codex 不提供此查询。供应商可能不提供列表接口，部分返回的模型也可能不适合写作。
+- refresh-catalog 匿名读取 [公开模型数据](https://models.dev/api.json)，成功后原子更新 ~/.cache/vreport/models-dev.json.gz。可通过 VREPORT_CATALOG_PATH 指定缓存文件。VREPORT_CATALOG_TTL_HOURS 默认 0，设成 24 后，启动 Service 或执行生成 CLI 时按过期时间检查一次；失败沿用现有版本。没有守护进程，常驻服务的进程外更新可由显式刷新命令完成。
+- 兼容接口优先按配置的 VREPORT_CHAT_CATALOG 目录名匹配，否则要求基址唯一匹配。仅按相同的模型名不能跨供应商套价。未知网关可用 VREPORT_CHAT_IMAGE_MODELS 指定逗号分隔的图片模型 ID，用 VREPORT_CHAT_RATES 指定 JSON，例如 `{"org/model":[1,0.25,4]}`，分别为每百万普通输入、缓存命中、输出的美元单价。可追加第四项缓存写入价。覆盖只按实际回执模型名精确匹配。
+- 兼容网关可用 `catalog.discover("openai-chat", details_for=model)` 读取唯一匹配项的上下文、最大输出、图像、推理能力及四项报价。只读取这些字段；基本列表仍返回模型 ID。调用方可在任务作用域内设置 `VREPORT_CHAT_METADATA`，内容为模型 ID 到 GatewayMetadata 的 JSON 映射。兼容请求的输出预算取阶段上限、已知最大输出和上下文的最小值。未指定输出参数时仍由网关决定，输入与输出合计是否可用取决于网关分词和媒体开销。
+- 手动价格优先于已识别报价。网关单价须明确为 USD/1M 或 USD 与 per_million_tokens，四项明确全零时按零报价估算，不能据此断定实际免费。非零报价单位不明、缺少所需分项或计数不完整时保留未计价。四项全零且总输入和输出有效时，缓存命中数缺失不影响零估值。
+- 回执区分 API 估算与订阅等价费用。优先按目录的输入、缓存、输出、音频和上下文分档估算。目录未提供的 12 小时写入等特殊费率仅对已知 OpenAI 型号回退到内置价表，不会更换实际调用渠道。DeepSeek 官方按 UTC 的工作日高峰时段估算，尚未扣除中国节假日，实际以[官方账单](https://api-docs.deepseek.com/quick_start/pricing)为准。用量缺项、缓存未拆清或价格无法确认时不补零，不代表免费。
+- 使用 `--transcript transcript.md --image shot.png` 可直接附图，重复指定最多 12 张 JPEG 或 PNG，总计不超过 12 MiB。图像核查只取时间窗静帧，拒绝听觉标签。Gemini 原生视频用 FFmpeg 将所选时间窗转成带原声的 MP4，先以 1 FPS、360p 预处理，再用 videoMetadata.fps 指定抽样。内联请求保守限制为 18 MiB；超限需缩短窗口，不自动上传大文件或换计费渠道。
+
+## 快速使用
+
+以下命令均从 Core 根目录执行，输出目录必须不存在。订阅示例不需要模型 API Key。`video-report-next` 与 `python -m video_report_agent.report_runtime` 使用同一个命令入口和参数。
+
+```sh
+uv run python -m video_report_agent.report_runtime --provider openai-codex --doctor
+uv run python -m video_report_agent.report_runtime --provider openai-codex --model gpt-6.2-sol --thinking medium --transcript transcript.md --repair --output .local/evals/next-text
+uv run python -m video_report_agent.report_runtime --provider openai-codex --model gpt-6.3-astra --thinking low --transcript transcript.md --verify --video source.mp4 --output .local/evals/next-check
+uv run python -m video_report_agent.report_runtime --provider openai-codex --model gpt-6.3-astra --thinking low --native source.mp4 --seconds-per-frame 40 --output .local/evals/next-av
+```
+
+配置真实 Key 后运行下列生成命令会发送材料并产生 API 费用。URL 自动选源在没有可用字幕时还可能调用云 ASR，独立于模型 Provider。
+
+```sh
+uv run video-report generate '视频链接' --runtime next --provider openai-responses --model gpt-6.2-sol --thinking high
+uv run python -m video_report_agent.report_runtime --provider openai-responses --model gpt-6.3-astra --thinking low --transcript transcript.md --terms --video source.mp4 --verify --repair --output .local/evals/next-verify
+uv run python -m video_report_agent.report_runtime --provider openai-chat --model org/model --thinking default --transcript transcript.md --repair --output .local/evals/chat
+uv run python -m video_report_agent.report_runtime --provider deepseek --model deepseek-flash --thinking none --transcript transcript.md --image page.png --output .local/evals/deepseek
+uv run python -m video_report_agent.report_runtime --provider gemini --model gemini-3.8-flash --native source.mp4 --output .local/evals/gemini
+```
+
+## 纯文字模型核对画面文字
+
+启用可选依赖后，转写 agent 可以调用 `ocr`。它只在有疑问的原句范围内按需抽帧，最多四个位置，每处一到三帧。RapidOCR 在本机识别，丢弃低置信结果，合并同一位置重复读数，画面文字密集时优先保留大字，再按识别顺序返回完整片段，每帧最多 360 字符。模型只收到文字和对应的时间、原句编号。它仍可能读错，不能证明动作或声音。识别失败会向作者说明并保留转写。获取视频仍是使用此模式的前提。
+
+```sh
+uv run --extra enhancement video-report-next --provider openai-codex --model gpt-6.2-sol --thinking low --transcript transcript.md --screen-ocr --video source.mp4 --output .local/evals/ocr-example
+```
+
+URL 入口通过 `create_run(..., runtime_name="next", screen_ocr=True)` 启用，仅限 B 站转写任务。此功能与原片、发送音画和图像附件互斥。它不会改写转写，也不调用外部 OCR 服务。旧的字幕融合 OCR 仍由转写流程管理。
+
+## 让 Astra 自主读一个 MP4
+
+本地 URL 集成可显式调用 `create_run(..., runtime_name="next", original_video=True, transcript_mode="auto", model_selection=...)`。模型须为 Astra，渠道为 Codex 或 Responses，策略为 agent。任务保存 `next_runtime.original`，独立下载带声画的 MP4，跳过转写和 ASR，不使用字幕或音频缓存。精读允许作者选帧，速览不插帧。无法取得合格原片时返回错误，不自动改用转写。托管任务还须由调用方明确授权 original_consent，Codex 为 playback，Responses 为 upload，任务保存访问方式并在执行前校验。新托管原片精读在入队时记录 stills 授权，允许作者选用本次已返回且可精确解码的画面。无授权的旧任务、精简版和默认公开重排仅保留图注。未找到匹配帧时不替换为邻帧。托管 HTML 使用内嵌图片和静态定位链接，放大控件由站内阅读器绑定，不包含报告脚本、整段视频或本地复核工具。原片不能混用备用模型、辅助取证、原文查词、手动选源或导入字幕。
+
+在独立命令中使用 `--mp4`，或以 `build_session(..., native=True, strategy="agent")` 构建会话后调用 `session.run(None, video=Path("source.mp4"), original=True)`。只读本次文件，不读取旁边的文字稿、字幕、简介或其他视频。无需 Pi。支持精读与 `--brief` 速览。输入须为含原声、起止对齐的 MP4（最长 100 分钟）。插帧、原片核对页、版面复核与独立文风校订只用于精读。需安装 FFmpeg 和 FFprobe。传入 `--attribution` 的单行来源信息及 `--description-file` 中的简介只用于排版。只处理获准发送给所选模型的素材。
+
+```sh
+uv run video-report-next --provider openai-codex --model gpt-6.3-astra --thinking low --mp4 source.mp4 --output .local/evals/my-original
+```
+
+| 通道 | 文件与权限 | 核验依据 |
+|---|---|---|
+| Codex 订阅 | 由一次性本地播放器持有整份 MP4。Astra 调用 `movie.watch` 决定起止时间、声音、播放倍速、画面间隔、指定帧和分辨率。仅按请求解码，不预跑 ASR 或生成画面表。关闭其他应用、插件、命令和委派 | 配对本次播放器发出记录、CLI 工具完成事件和参数。大附件在 CLI 事件中可能被缩略。记录输出音轨区间、倍速、实际帧时间和复听时间，不能证明模型逐字听懂 |
+| OpenAI Responses | 选择 `--provider openai-responses` 会上传视频、使用 API 凭据并产生费用。每个文件只上传一次，传 `input_video_reference`，由原生 `video_read` 在服务端取材。各文件使用结束后尝试删除，另请求一小时过期 | 读取请求必须标明本次上传的文件编号，并按调用标识核对返回的画面时间及音频起点。服务端不提供已解码时长，故音轨覆盖秒数为空。带声音返回的请求范围仅用于粗定位。若清理未确认，检查本地回执里的 `playback.upload` |
+
+URL 原片下载在 yt-dlp 解析出格式后、传输媒体前选档。选择 MP4 视频轨与 AAC 音轨或自带声音的 MP4，允许 H.264、HEVC 和 AV1，同一画质优先 H.264。按文件大小、估计大小或码率与时长估算音视频合计，并留 1.5% 封装余量。在 480 MB 预算内优先 1080p，再选 720p。标题明确属于口播、访谈或动作实拍且没有技术图文提示时，允许继续降到 480p。类型不明按保留细节处理。分类仅根据标题，不能识别片中所有内容。没有匹配格式时沿用下载器原有兼容选择。下载和重试仍受同一下载预算限制。
+
+Responses 按下载完成后的真实大小再次判断，单文件硬上限 512 MB。技术图文与未知类型超过 480 MB 时优先依据关键帧及字节位置无重编码切分，约两秒重叠。每次请求只绑定一个文件，前段保留同一作者的带时间笔记，末段统一交稿。各段都须提供声画证据，按段偏移恢复原片秒数，交界处重复证据合并，仍只输出一份报告。取图从实际送读的文件解码。没有可用切点、切分超出当前调用预算或单段复核不合格时，按时长分配码率转码至多 720p。口播实拍或低分辨率素材超预算时转为至多 480p。转码使用 H.264 15 fps、单声道 AAC，复核大小、时长及声画对齐，失败不提交。临时副本限于本次输出目录，用完清理。Astra 原生 URL 任务完成、失败或取消后立即清理下载的源媒体和下载残片，不参与七天留存。已生成的报告和内嵌截图保留。独立命令传入的本地 MP4 由调用者管理，不会被删除。Codex 本地播放器无需上传，不为满足 Files 限制额外切片或压缩。
+
+两种传输均由同一位作者决定如何取证、组织文章、保存、审稿、局部修订与提交。原片引用填写整数秒数，内部转为按秒索引。使用已返回的声音或画面定位，不给作者伪造转写。不接受只打开元数据、只看到画面或只听到声音的原片报告。材料不足时失败，不切换模型、输入模式或计费渠道。长片可用 `bookmark` 记下原片秒数、证据和待核问题，带着笔记在新一轮继续，旧附件不重发。场景发生变化时原作者自行选择是否回听。编辑阶段不自动再发视频，有需要可用 `reopen` 主动重开。作者仍能选择精读组件。此模式不另派没有原始材料的绘图模型。
+
+本地播放器仅响应受控取材参数。取图默认宽度参数为 1600 像素（按长边等比缩放），模型可显式调低。默认按选定区间返回连续原声。作者也可以在一次请求中指定多个时间点或等距看画面，并用 `excerpt` 选择从每个时刻起听几秒。不等长的听辨片段可用 `ranges` 批量请求，例如 `[[6,12],[48,80]]`，不必逐个来回。重叠区间先合并，间隙不能用作证据。由播放器记录真实返回位置，文末说明列出不重复的原声秒数，不据此断言理解程度。相同读法不会反复返回，已听过的区间可明确选择局部复听。一次至多 48 帧，编码后单次材料不超过 15 MiB，每个播放器编码后累计不超过 64 MiB。按 [64 MiB 解码容量](https://developers.openai.com/api/docs/guides/audio-understanding)为 24 kHz 单声道 16 位音频预留编码余量，每轮最多 1320 秒实际播放量，按请求区间除以倍速累计。订阅客户端可能省略单次过大的音频结果，因此一次最多播放 960 秒。同一轮可以继续调用。按原片时间定位，声音按单声道 16 kHz、32 kbps MP3 传输。过大的请求返回提示供作者调整。限制保护传输和内存，不表示会读满。模型选取的音画可能稀疏，快听、口音、遮挡和远离镜头的文字仍可能造成误判。订阅与托管 API 的内部工具、时间及实际账单需要分别验收。
+
+成稿在 `report.html`，用量和时间线在 `receipt.json`。外层 `calls` 包含失败和返工，`playback.reads` 是内部取材，两个计数不可相加当作账单。订阅只作等价估算。出现订阅重连提示时，只接受其后新产生的回答和完整的结束回执。超时不交稿，尽可能保留已完成的取材记录，缺失用量仍为未知。含多次取材的汇总输入跨计价档时，单次上下文大小未知，`api_equivalent_range` 分列短、长上下文情景，命令行保守报上界。来源目录、点击过的时间和结构校验都不能替代事实审阅。参见 [视频工具协议](https://developers.openai.com/api/docs/guides/tools-video-understanding)、[文件生命周期](https://developers.openai.com/api/reference/resources/files/methods/create)和 [Astra 价格](https://developers.openai.com/api/docs/models/gpt-6.3-astra)。
+
+本地取材时，如果原片一次能按原速听完，建议作者先听原速，把操作要求和语气听准。长片可自行合并相邻区间、按问题保留简短的时间笔记，把后段的解释接到前面的判断上。倍速和复听位置始终由作者选择。服务端工具不套用本地播放器的容量和倍速参数。
+
+### 原片图例
+
+`--mp4` 可另加 `--stills` 允许原片画面随本地 HTML 保存。默认不带图，分享前确认画面可授权且不含敏感资料。作者可在正文直接选取带说明的 `p.still`。程序只接受一个实际取过画面的整数秒编号，用同一帧的显示时间戳从原片重取 JPEG。重复、同一秒有不同帧、只有音轨的时刻、帧不匹配或累计超过 6 MiB 时只留可独立阅读的说明。已嵌入和降级情况见 `playback.stills`。读者可点击放大、用左右箭头切换、按 Esc 返回。`render_standard(public=True)` 保留图注文字，移除原片图和交互脚本。
+
+### 在本地对照原片
+
+给 `--mp4` 加 `--review-player` 会在 `report.html` 旁另存 `review.html`。也可以传入 `session.run(..., original=True, review_player=True)`。这一步只增加本地排版，不追加模型请求。
+
+```sh
+uv run video-report-next --provider openai-codex --model gpt-6.3-astra --thinking low --mp4 source.mp4 --review-player --output .local/evals/watch-and-check
+```
+
+打开 `review.html`，选择生成时的同一份 MP4。点击段落、表格项或图注，按作者标注的原片秒数定位。多处依据可切换时间，也能向前回退五秒听上下文。用「上一处」「下一处」依次检查。画面识别和时间标注均可能有误。
+
+核对页只使用浏览器本地文件，不保存文件名、原片路径或视频内容。它按文件大小和时长提示明显不匹配，无法判断两个相同大小和时长的文件是否为同一份。如果浏览器只能解码声音，仍可按段回听。要看画面，需使用支持原片编码的浏览器。若同时开启 `--stills`，两份 HTML 都会保留获准嵌入的画面。分享时只交付经过检查的阅读稿。公开渲染不包含核对界面。
+
+## 两种输入，共用一个作者
+
+用户在开始前选好材料与可用权限。程序固定渠道、模型和思考档位，不允许模型切换输入模式、替换原片、启动其他 Agent 或执行 shell。
+
+| 入口 | 初始材料 | 可选取证 |
+|---|---|---|
+| `--transcript transcript.md` | 带时间和 unit 编号的完整转写 | `--terms` 开放原文查找和简写编号精读的[按需查证](#按需查证与局改)。只有 `--verify --video source.mp4` 才允许按编号采样原片。单独提供 `--image` 会把指定图片附在首轮，后续可用 `images` 再读 |
+| `--mp4 source.mp4` | 整片读取权限，无 ASR | Astra 使用上文的原片工具自主选取声音和画面 |
+| `--native source.mp4` | 原片的可选时间段目录，无 ASR | Astra 或原生音视频 Gemini 可选一段或多段，之后还能在允许范围内定点复查。仅有一轮预算时直接附上所选采样方案的全部材料 |
+
+兼容模式 `--native` 在 Codex 订阅下需要上传所选音画窗口，视频工具会分页。运行前请预留读取时间。每个窗口按临时文件核对来源、时间范围、音轨、画面及续页链，缺页或只读元数据时不接收为完整窗口。`media_reads` 为工具读取次数，`verified_windows` 为通过校验的窗口数。它们不能证明模型已理解全部事实。Codex CLI 单次执行超时为 900 秒，不含之前的转码，超时不会自动换为转写或付费渠道。
+
+URL 的 `generate --runtime next` 走转写入口，`--term-correction` 和 `--visual-enhancement` 分别开放原文查找和局部媒体核查。公开任务禁止媒体核查。原生模式从本地文件启动。只有明确开启联网工具的 Responses 转写任务允许查词。
+
+```mermaid
+flowchart TD
+  Text[转写及授权范围] --> Session
+  Native[原生音画时间段] --> Session
+  Session[固定 Provider、模型与预算] --> Author[作者选择下一步]
+  Author -->|请求材料或操作稿件| Gate{权限、参数和剩余预算}
+  Gate -->|允许| Tool[取材、保存、审阅或编辑]
+  Tool --> State[更新证据、草稿和反馈]
+  State --> Author
+  Author -->|提交或修改后提交| Check{检查结构和引用}
+  Check -->|通过| Render[程序排版并交付]
+  Check -->|未通过| Limit{还有预算}
+  Gate -->|拒绝| Limit
+  Limit -->|有| State
+  Limit -->|无| Fail[保留回执，不发布草稿]
+```
+
+[Writer](../src/video_report_agent/report_runtime/agent.py) 每轮只接受一个动作。第一行是 JSON，需要正文时另起一行写语义 HTML。直接输出 HTML 等同于提交。所有 Provider 都可以只返回文本，无须支持原生函数调用。工具表按任务权限和模型能力构建，未注册的动作、额外参数、未知编号和越界时间均被拒绝。
+
+| 动作 | 作用 |
+|---|---|
+| `abort` | 材料无法支撑主旨或只有标题简介可懂时，返回 `{"action":"abort","reason":"TRANSCRIPT_UNINTELLIGIBLE"}`。任务以输入失败结束，不切换模型。可理解的外语材料正常写成简体中文报告 |
+| `find` | 按字面查询转写，返回匹配处与相邻原句 |
+| `frames` / `clip` | 取静帧或带原声的片段。模型指定 unit，可加单元内的绝对秒数 `at`。只有图片能力时不能取原声 |
+| `save` | 校验并保存全稿，供后续修订。原稿仍在本次目录 |
+| `review` | 可附新稿，保存后返回结构计数与跨全文抽样的出处。由同一作者判断错漏 |
+| `edit` | 替换草稿指定行，允许设置 `submit=true` 当轮提交。无效修改不覆盖有效稿 |
+| `revise` | 精读可对已保存草稿或尚未通过的初稿，按原始行号一次替换多处，整稿校验成功才生效。可用 `submit=true` 当轮提交 |
+| `submit` | 交付所附正文或已保存的稿件。通过校验才生成最终 HTML |
+
+例如，原文只有一个清楚的结论时可以当轮交稿。遇到读数分歧时，作者可以先查两处画面，保存草稿后对照原句，再回听其中一句，最后只改一行并提交。程序没有为不同视频指定不同的步骤。
+
+### 转写中的编号和秒数
+
+Next agent 的纯转写精读默认让作者看到逐句编号和原文，例如 `[12] 风扇停了。`。所有语句、顺序和归属保留。起止秒数留在本地，避免作者把秒数写成单元编号。程序核验简写编号、恢复原始标识，并用原始时间排版。编号重名或无法无歧义转换时保留完整格式，不按时间猜测引用。仅开启原文查词时，查找结果也使用一致的编号。启用画面核查、附图、旧 workflow 或速览时保留完整原文格式。
+
+独立命令用 `--keep-timecodes` 保留逐句时间。嵌入调用使用 `build_session(..., indexed=True)` 明确选择，URL 新任务把选择冻结在 `next_runtime.indexed`，旧任务缺字段时沿用原格式。查看 `receipt.json` 的 `indexed` 可确认是否实际生效。即使作者没看到时间码，同一会话也不能调换绑定的来源。缓存仅使用固定的作者输入，不掺入草稿和取材记录。
+
+### 任务权限与交付检查
+
+URL 任务的 Next agent 只有同时开启术语纠正和 `VREPORT_TERM_SEARCH=1`，且选择 OpenAI Responses 才提供 `lookup`。作者只能提供本次原句中的连续短词和编号，程序拒绝无来源或疑似网址、长数字的请求。至多一次搜索，只把词语交给当前渠道，取回有引用的来源标题辨名。标题和网址留在本次回执中。未取得来源就保留原表述或省略疑点。外部材料不能替代原句支撑判断。查词占一轮，至少留一轮交稿，搜索工具费和模型用量分别记录。原片、订阅和跨渠道备用不提供这项搜索。
+
+`report_inspection` 可检查实际交付的 920 和 390 像素页面，记录页面溢出、缺图与可疑布局到 `next/inspection.json`。页面整体溢出、资源加载失败或缺图阻止交付。可滚动表格中的宽单元格只作复核提示。速览交稿检查 2400 字正文上限。高思考档 Responses 独立校订的输出预算为 6000，其他路径为 2000，失败保留原稿。
+
+`VREPORT_TASK_ISOLATION=docker` 复用任务监督和清理机制。仅将本次作者材料、日志及必要媒体挂入隔离目录。模型路由凭据由标准输入传递。禁止在此模式挂入个人订阅登录态。原片上传得到文件编号后立即保存待清理回执，中断后仅在原渠道凭据核验通过时补删。无回执或服务不可用时无法证明远端即时清除。恢复时需要先确认任务容器及网络已经释放。
+
+### 按需查证与局改
+
+使用简写编号的转写精读，在 `--terms`（URL 为 `--term-correction`）开启时，作者可以随 `submit` 提交 `check` 原句编号数组。优先选择跨段合并、同数异义、方向或推导可疑的地方。没有疑点可省略。此前的 `find` 仍能在起草前按字面查词，`review` 可回读全稿。二者会把完整来源带回下一轮，适合需要更多上下文的情况。
+
+新动作在有效成稿和必要的版面复核之后执行。按作者选点顺序取对应稿件行、绑定的原话与前后邻文，控制在约 6000 字符的材料预算中。不把全文或原片再发一次。只让同一作者对有问题的行返回局部替换和依据。程序核对行号、原文字段唯一性、来源范围与 HTML 结构；数字、归属和因果是否正确仍需要语义复核。标题、图注、代码和无法单独定位的行不改。带数字的指代在原话中仍不明确时，保守拦截将其具体化的候选改动。保留已有绑定，补入新依据。明显冲突可纠正，有两个成立的口径可并列说明。摘录未提及，不足以证明原稿错误。
+
+一次查证最多增加一个请求，仍在原上限内。优先保留作者已申请的图示及显式校订所需预算。Codex 订阅可同时处理互不依赖的局部查证和图示，两项使用独立请求和回执编号；其他渠道串行。耗时按整篇实际经过时间统计，费用按全部请求求和。查证无匹配、余量不足、响应失败或没有有效修改时保留正文。查证前稿见 `before-check.txt`，查证后稿见 `draft.txt`，查证选点、取回范围和改动行见 `receipt.json` 的 `check` 阶段。选点和实际纠错分开统计。
+
+### 独立文风校订
+
+独立 CLI 和 `generate --runtime next` 使用 `--style-edit` 开启，默认关闭。仅限 agent 精读。Python 用 `build_session(..., style_edit=True)`，URL 用 `create_run(..., next_style_edit=True)`。任务保存 `next_runtime.style_edit`，旧任务和 Pi 的顶层同名设置均不会授权 Next 校订。
+
+先成稿并完成作者申请的绘图，再用剩余预算发一次独立请求。沿用本次模型、思考档和计费渠道，只提供正文文字片段，不发原片、转写和作者对话。校订只提局部替换，复用文风合并检查，保护数字、公式、来源、图注与结构，另核对部分人称和限定词。程序不能保证语义等价。首次稿在 `draft.txt`，开启后的实际交付正文在 `final.txt`，`receipt.json` 中的 `style` 阶段记录采用、未变、预算不足或失败回退。验收时按[编辑偏好](report-editorial-preferences.md)复核实际改动。
+
+### Standard 写作与排版
+
+独立模块及 URL 入口在选用 Next、agent、精读时自动使用 Standard。转写和原生音画共用同一套规则。速览、旧 workflow、离线导入与默认 Pi 生成保持原有入口。排版本身无需模型调用。
+
+独立命令的 `--check-layout` 让作者在有效交稿时收到一次针对性版面提示。`--mp4` 和使用简写编号的转写精读默认开启，可用 `--no-check-layout` 关闭。后者只把有行号的草稿和局部提示发回作者，不再重发整份转写。只允许在拥挤段落之间插入简短的三级标题，原有正文、组件和绑定须原样保留。其他输入需显式开启，Python 接口用 `session.run(..., check_layout=True)`。新 URL 任务按编号模式保存 `next_runtime.check_layout`，缺字段的旧任务保持关闭。
+
+程序按 Standard 正文栏宽和字号估算行数。相邻普通段落各至少约三行，连续三段以上合计达到十二行时，在回执中记下疑似拥挤的位置数。估算不代替浏览器检查。还有调用余量、尚未主动审稿，并能为作者要求的图示留出一轮时，才让原作者看这些段首。作者可保留现稿或用 `edit`、`revise` 局部调整。这会消耗一次同模型调用，不重发视频。
+
+程序比较修改前后解析出的正文块。正常返回的修改若无效、越过提示区域、增加章节或媒体、整篇重新提交或丢掉已有来源编号，保留本次已经通过结构校验的交稿并记录 `kept_submission`。传输失败和中断仍按失败处理。出处数量和行数不能证明改稿质量。
+
+- 每轮都发送[共用编辑要求](../src/video_report_agent/next_report/writing.txt)的内容部分与[精读组件说明](../src/video_report_agent/next_report/standard.txt)。作者决定主线、论据、例子、分歧和章节。优先在起草时集中核对，发现具体疑点可用 `review` 回读。程序提示较长的未引区间、收尾原文、连续正文的起点和可能拥挤的组件项。是否漏了前提、分歧或回话要对照原意，不能根据引用密度判断。程序不设审稿关卡，作者仍可直接提交。
+- 沿用 Standard 的最小充分展开。不连续堆积三段及以上的大段文字。短流程可用 `ol.route`，程序复用模板的 `steps-route`，窄屏纵排。对照、映射、步骤直接承载关系，删去相邻重复解说，保留决定性的例证、条件与推理。组件和全篇都不设数量或篇幅目标。允许绘图且预算够时，作者可用带稿动作的 `visual` 短字符串标记表达选择，原始动作留在本地回答中。这个字段不触发绘图，也不进入正文。
+- 多处修订用 `{"action":"revise","submit":true}`，其后每段以单独一行 `@@ 3-4` 这样的原稿起止行号开头，下一行起写完整替换内容。行号从 1 起，两端包含，按序且互不交叠，每段可换成多行。保留其余行。未通过时保留上次有效稿。单处可继续用 `edit`。
+- 程序从通过校验的语义 HTML 重建正文。分类、依据、观点、对比、同口径数字与百分比均用 `dl` 表达，每个 `div` 包含一对 `dt` 与 `dd`，定位在正文项上。组件不限制同组项数。长定义改用整组通栏详解。百分比不是单个有效百分数时整组回到文字。列表、表格、解释框和归纳框同样按内容选用。模型不能传入 CSS、脚本和任意页面属性。
+- [程序渲染器](../src/video_report_agent/next_report/standard.py)直接复用 Pi 的 Standard 母版，补齐题头、归属、章节链接和深浅主题。章节时间取本章所引原文的最早起点和最晚终点。报告保留内部来源标识、章节时间、导航和图示缩放。公开导出不带脚本。
+- 标签和引用出错时反馈正文行号。表格可在行或具体单元格标注依据，逐个校验。初稿未通过时，作者可以根据行号执行 `edit` 或 `revise` 后直接提交。连续修正不丢失前一步，已有有效稿只有在新稿通过后才会更新。启用 `--repair` 时本地还可去除紧贴强调标签开头的零宽空格。已识别 GPT 型号通过 Responses 生成精读时，每轮输出上限为 16000 token，含推理。其余传输和速览沿用原有长度策略，订阅以客户端回执为准。
+
+### 可选图示与来源说明
+
+- Next 的 agent 精读默认允许按需画一幅图。若还有可用轮次，作者可以在需要图的位置写带真实 `data-source-units` 的顶层 `p.diagram`，句子本身能独立说明关系。正文通过后才请求绘图，不重发全文。只传图注、绑定原文和所引的已确认局部观察。绘图以图注中的关系为主题，在简化节点时保留重要分流、回路与成立条件。原生模式缺少可用观察时保留文字。图示沿用已绑定的 Provider、模型和思考档，不继承 Pi 的凭据或绘图模型。
+- 图示占用同一总请求预算。只剩两轮时，作者在当轮提交含图稿和继续回读或取材之间选择。没有可用音画观察且没有待处理素材时，原生模式不提示选图。绘图调用单独在 `receipt.json` 记录 `diagram`。无余量、不合规或绘图请求失败均保留文字。生成的静态 SVG 经过校验才作为内嵌图片显示。程序不能验证图中的事实或所有遮挡。模型可以不画。可在独立命令和 `generate` 使用 `--no-diagrams` 关闭。URL 队列在 `next_runtime.diagrams` 固定许可，缺字段的旧任务保持关闭。顶层 `diagrams` 专用于 Pi。
+- Next 的精读和轻量阅读页均不含链环、转写查看面板、全文搜索或原始记录。核验仍使用运行目录内的材料和 HTML 的来源编号。已有静态文件不会自动改变。
+- 精读题头保留作者、标题与原链接，简介紧随题头。速览在正文后使用单个“更多详情”折叠区，合并简介、视频来源和取材说明。文字稿来源以中文放在精读的“来源说明”或速览的“取材说明”里。URL 链路在渲染前从任务或下载元数据读取简介，独立 agent 两种模式均可传 `--description-file video-description.txt`，只用于排版，不发送给作者或绘图模型。缺少简介时不编造，不显示空的简介区。
+- 章节时间打开原站详情页。B 站截图时间在新标签页打开[官方外链播放器](https://player.bilibili.com/)，保留分 P、按秒定位并请求暂停。YouTube 截图使用原站定位。预览容器的 iframe 和报告响应的 CSP 沙箱都必须允许新标签页独立打开原站。
+
+### 证据、预算与失败
+
+- 原文与媒体分开保存，转写不被改写。正文用 `data-source-units` 绑定单元。引用 `data-source-evidence` 的 av 编号须在同处引用对应 unit。原生模式禁止引用未提供过的片段。程序能确认发送范围，不能保证模型读懂了材料。
+- 取材附件默认仅传给下一轮。若附件返回后的动作无法解析或观察无效，保留取材记录，可用 `replay` 在预算内重读一次。模型可在该轮的动作里附 `observations`，每个窗口一条，可标存疑。程序绑定真实的编号和时间。没有文字观察时，`media` 只记录提供过的材料，不代表模型看到了某个事实。静帧不接受声音观察。
+- 每次模型响应占一轮，动作或稿件被拒也计入。最后一轮只能交稿或修改后提交。未成功提交时保留回执，不自动选用历史草稿。写作请求失败直接停止。成稿后按预算执行查证和图示，再执行已启用的独立校订。图示失败保留图注，校订失败保留未校订正文。调用次数不包含 Codex 内部视频分页，也不等价于费用上限。
+- 旧窗口模式和转写辅助取证全程最多四个局部窗口。这些采样设置不适用于 `--mp4`。默认取单元中点前 5 秒至后 8 秒，静帧取附近三个时刻。相同位置和工具不重复取材。原生整段阅读另按时间段目录限制，总计划采样上限 100 帧。默认每段 180 秒，`--seconds-per-frame` 默认 40。Codex 订阅的 Astra agent 在完整音轨模式可接受最长 100 分钟的时间轴，超过 20 分钟按 300 秒分窗，超过 50 分钟按 600 秒分窗，超过 60 分钟默认帧间隔调整为 60 秒。超过 120 秒的临时视频以 2 FPS、360p 预处理，再由视频工具采样。其他路线和片段抽样仍限 20 分钟。时长是本地取材上限，模型上下文、视频工具分页和超时会影响实际完成范围。可用 `--sample-seconds 20` 限制到每 120 秒的前 20 秒，局部复查也不能越界。不同传输后端的实际采样可能不同。
+- `--repair` 在 agent 中开启确定性的本地引用规范化。可将 `data-source-units="12 15"` 还原为来源中唯一对应的完整单元编号。缺失、歧义或区间表达不会自动猜测。校验反馈可由作者在剩余预算内自行处理。每轮的动作、用量和状态见 `receipt.json`，阶段见 `run.trace.jsonl`。模型回答、草稿、原片和诊断留在本地，公开任务导出时移除完整转写。
+
+### 兼容和对照
+
+`--strategy workflow` 保留旧流程。它按开关依次定位疑点、核查一次、成稿，启用修复后可再请求一次。旧流程的局部核查要求同时开启 `--terms`。对照时固定输入、模型、档位、权限与调用上限，只改变策略。
+
+新建 URL 任务入队时冻结策略。没有策略字段的旧任务继续走 workflow。直接嵌入 Python 的 `build_session` 与 `Session` 为兼容旧插件保留 workflow 默认值，显式传 `strategy="agent"` 可启用自主循环。直接运行模块或通过 URL 选择 Next 时默认 agent。固定前后处理插件仅用于 workflow。
+
+`config.py` 解析配置并校验能力，`providers.py` 在开始时绑定一次。订阅、Responses、Chat 与 DeepSeek、Gemini 各自负责一次传输和用量回执。已知 GPT 型号的 Responses 复用不变的转写前缀，动态证据和草稿不写入该前缀。命中量以实际回执为准。URL 任务由 `bridge.py` 对接 SQLite、统计和 PNG 导出。Next 的绘图与文风校订都不调用 Pi。
+
+## 评测
+
+采用[双向盲评与事实探针](report-evaluation.md#双向盲评与事实探针)，固定同一转写、模型、档位和写作要求，分开比较编排和供应商。订阅与 API 的系统上下文、缓存和计量不同。程序验证引用不能替代事实核查。测试用 `uv run pytest -q tests/test_next_standard.py tests/test_next_agent.py tests/test_next_providers.py tests/test_next_bridge.py`，使用 HTTP Mock 与合成转写。

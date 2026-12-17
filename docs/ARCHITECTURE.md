@@ -4,7 +4,7 @@
 
 ## 模块与执行流程
 
-`CLI / 调用方 → execution → 独立 Python Worker → pipeline → Pi RPC → HTML → Chromium PNG`
+`CLI / 调用方 → execution → 独立 Python Worker → pipeline → Pi RPC（默认）或 Next → HTML → Chromium PNG`
 
 | 模块 | 当前职责 |
 |---|---|
@@ -22,10 +22,28 @@
 | [reuse.py](../src/video_report_agent/reuse.py)、[retention.py](../src/video_report_agent/retention.py) | 兼容输入复用与媒体清理 |
 | [trace.py](../src/video_report_agent/trace.py)、[usage.py](../src/video_report_agent/usage.py) | 阶段事件、调用用量和费用估算缓存 |
 | [inspect_report.py](../src/video_report_agent/inspect_report.py)、[evaluate_report.py](../src/video_report_agent/evaluate_report.py) | 程序检查与受控比较；不提供自动语义验收 |
+| [report_eval](../src/video_report_agent/report_eval/) | 独立[报告评测](report-evaluation.md)，V2 按需生成对照、取证和评审，V3 只读汇总实验与历史校准，均不接入产品调用链 |
 
 自动路由先确定可用来源，再按来源尝试完整转写复用；确需 ASR 时才检查媒体与 ASR 复用。随后构建完整转写供 Agent 阅读。单任务主链路顺序执行，长音频 ASR 的两段并发不改变单 Agent 架构。没有向量检索或多 Agent 调度。
 
 下载由 `ingest.py` 监督 `download_worker.py` 中的 yt-dlp，最多两次尝试、合计 120 秒运行预算，随后做有限进程清理。每 30 秒检查进度：最近 10 秒无进展，或未到 90% 且 ETA 不在 30 秒以内时，首轮中断并重新解析，优先选择平台返回的不同备用 URL；无备用则使用新解析的主 URL。第二轮不再增加重试。保持断点续传和外层 Worker 进程组，关闭 yt-dlp 内部额外重试，网络等待上限 10 秒。`download.log` 持续保留进度与切换原因，不打印签名媒体 URL。120 秒是体验预算，不是所有视频都能在此范围内完成的保证。
+
+## Next 离线重排与独立运行时
+
+执行入口可用 `VREPORT_TASK_ISOLATION=docker` 单独隔离 Next 作者。与 Pi 复用任务监督器、独立网络、只读镜像和资源上限。只挂载本次临时目录，按受理时的授权通过标准输入传递凭据，原片在本次目录内硬链接。控制端退出后先确认挂载释放，再恢复回执并回收临时材料。作者只访问本次提供的工具。查词、浏览器检查与上传清理见[运行时说明](report-runtime.md#任务权限与交付检查)。
+
+
+[`next_report`](../src/video_report_agent/next_report/) 是 [`video-report next`](cli.md#next) 的独立入口。直接读取 Core 的 `transcript.md`。可选音画记录按单元 ID、原文摘录和时间交集定位。原稿与观察保留各自的编号、状态和冲突指向。准备输入时只在对应原文之后插入一次局部记录。没有记录的转写整体原样使用。程序只校验定位关系，无法判定哪种说法正确。
+
+`--generate` 在默认 Pi 配置下使用 [Next 写作要求](../src/video_report_agent/next_report/writing.txt)，通过 Local Pi RPC 一次提交完整输入，不提供文件或命令工具。与原入口共用进程管理、事件消费和完成判断。只取正常结束的最终助手文本。导入旧稿直接从正文处理开始，无 Pi 会话。程序按允许的语义标签重建正文、校验引用，把文字来源与音画来源分别写进 `data-source-units` 和 `data-source-evidence`，最后套用内置阅读器。转写与核查记录留在工作目录，未绑定的导入稿不补造出处。
+
+显式选择 [Next 运行时](report-runtime.md) 时，URL 任务或本地转写、原生音画共用一个 [Writer](../src/video_report_agent/report_runtime/agent.py)。它按任务授权和模型能力开放工具，作者逐轮决定下一步。Session 固定 Provider 和预算，复用现有证据、结构校验和阅读器。精读时，作者接收精简组件说明并选择结构，[Standard 渲染器](../src/video_report_agent/next_report/standard.py)在本地复用同一份模板，组装主题、时间、目录和引用。旧的固定流程仍可显式选择。
+
+独立 [`video-report-next --mp4`](cli.md#next-player) 入口把原片绑定到[播放器](../src/video_report_agent/report_runtime/playback.py)或托管视频工具。作者决定何时读哪里，[取材记录](../src/video_report_agent/report_runtime/original.py)按返回的通道与时间校验引用。URL 流程只在明确选择原片后启用[按体积选档](../src/video_report_agent/video_formats.py)。本地播放器按需读片，Responses 在上传前[按实际大小分段或转码](../src/video_report_agent/report_runtime/upload_media.py)，详见[原片说明](report-runtime.md#让-astra-自主读一个-mp4)。
+
+原片模式默认开启连续长段提示。有效交稿存在明显堆叠、未主动审稿且还有余量时，原作者可选择保留或局部修改。程序按解析后的正文块保护未选内容。独立的 `--review-player` 选项只在渲染时增加一份 `review.html`。它读取浏览器内选择的本地文件，不在阅读稿中加入播放器，不触发模型回听。
+
+直接处理本地转写的入口写入独立新目录，无共享缓存或数据库操作。输入须能放进所选模型的上下文。Next agent 精读可用同一渠道在余量内请求一幅局部图示，程序校验后嵌入。启用原文查词的简写编号转写精读可由作者选点[局部查证](report-runtime.md#按需查证与局改)，订阅渠道允许这一步与独立绘图同时进行。可选的独立[文风校订](report-runtime.md#独立文风校订)在图示之后使用同一渠道的新请求，不启动 Pi。普通 URL 入口沿用原有下载、转写及持久化。显式选择原片的本地任务单独下载音画文件，直接进入 Astra，跳过转写及相关缓存。
 
 ## 任务数据与接口
 
@@ -47,7 +65,7 @@ YouTube 单视频走自动选源路径，由 [youtube_subtitles.py](../src/video
 
 `create_run` 登记数据库中的输入与初始状态，再导出任务材料；独立运行默认 `runs/state.sqlite3`，嵌入调用显式传 `database_path`。受监督 execution 原子认领 run，并把数据库路径与执行 ID 传给可信 Python Worker。调用方持有业务事务时，Core 方法使用同一个 `db`，不另开连接或提交；提交后才导出与派发。详见 [SQLite 存储](sqlite-storage.md)。
 
-视频、任务、ASR/cloud task、来源事件、规范单元、转写正文、报告 HTML、缓存和结构化统计入库。`input.json`、`status.json`、转写和 HTML 是可重建执行导出；媒体、PNG、资源、Pi 会话/配置快照和原始诊断仍存文件。SQL 缓存区分下载、ASR 和完整转写，认领记录生产 run、执行 ID 与 deadline；READY 正文原子保存，活跃生产者不能被接管，退出后释放未完成占用，旧 ID 不得覆盖后续生产者。媒体清理沿用七天/数量策略，同步产物可用状态，不使 READY 转写或 HTML 失效。
+视频、任务、ASR/cloud task、来源事件、规范单元、转写正文、报告 HTML、缓存和结构化统计入库。`input.json`、`status.json`、转写和 HTML 是可重建执行导出；媒体、PNG、资源、Pi 会话/配置快照和原始诊断仍存文件。SQL 缓存区分下载、ASR 和完整转写，认领记录生产 run、执行 ID 与 deadline；READY 正文原子保存，活跃生产者不能被接管，退出后释放未完成占用，旧 ID 不得覆盖后续生产者。Astra 原生 URL 任务在成功、失败或取消后立即清理下载的音视频和残片，其他模式沿用七天/数量策略。清理同步产物可用状态，保留 READY 转写和报告 HTML。
 
 ASR 片段编号保留原始来源位置，过滤空白或无效片段后允许间断；复用检查要求编号严格递增，不要求从零连续编号。
 
@@ -79,7 +97,7 @@ Agent 日志默认保留每轮结束消息与 usage、工具参数/结果、生�
 
 生成 Skill 以具体对象、动作和关系直接成文，单一作者归属由题头承接；个人经历、多人分歧和第三方引用保留必要主体。图内只表达关系与必要标签，外部图注仅用短图名，补充论证在正文展开；强调框讲完内容即止，必要归属可用短署名，条件与结论合写。材料处理、生成及检查记录留在工作目录，来源折叠区只保留作品信息和必要定位映射。
 
-报告收尾由两个独立任务开关控制：`report_inspection` 默认关闭，开启后由主 Agent 调用 `inspect_report` 并按需集中修订；关闭时写完初稿直接结束，不通过 Bash 另行检查。`style_edit` 默认开启，在主报告结束后、PNG 渲染前执行一次独立 Pi 文风校订；关闭时记录 `skipped` 并直接交付。校订复用最终完成主报告的模型、思考档位与认证，以初稿已表达的事实与含义为准，只改正文措辞，不重新裁定事实或添加解释句、限定、免责声明；同一会话复核修改，按来源 ID 查询转写仅用于理解措辞，含义不确定时保留原句。程序合并保护章节、图示、链接、来源、样式及可明确识别的数字和公式；局部冲突恢复该段，结构无法安全合并或校订失败时交付原稿。校订后直接保存 HTML。独立调用默认继续渲染长图，网站通过 `render_image=False` 在 HTML 交付时跳过长图渲染。`style/before.html`、`style/candidate.html`、`style/delivered.html`、差异和结果随任务保存；模型用量并入任务统计。Local/Docker 使用同一任务参数，CLI 提供 `--report-inspection`、`--style-edit` / `--no-style-edit`。程序合并检查不判断语义或完整性。
+Pi 报告收尾由两个独立任务开关控制：`report_inspection` 默认关闭，开启后由主 Agent 调用 `inspect_report` 并按需集中修订；关闭时写完初稿直接结束，不通过 Bash 另行检查。`style_edit` 默认开启，在主报告结束后、PNG 渲染前执行一次独立 Pi 文风校订；关闭时记录 `skipped` 并直接交付。校订复用最终完成主报告的模型、思考档位与认证，以初稿已表达的事实与含义为准，只改正文措辞，不重新裁定事实或添加解释句、限定、免责声明；同一会话复核修改，按来源 ID 查询转写仅用于理解措辞，含义不确定时保留原句。程序合并保护章节、图示、链接、来源、样式及可明确识别的数字和公式；局部冲突恢复该段，结构无法安全合并或校订失败时交付原稿。校订后直接保存 HTML。独立调用默认继续渲染长图，网站通过 `render_image=False` 在 HTML 交付时跳过长图渲染。`style/before.html`、`style/candidate.html`、`style/delivered.html`、差异和结果随任务保存；模型用量并入任务统计。Local/Docker 使用同一任务参数，CLI 提供 `--report-inspection`、`--style-edit` / `--no-style-edit`。程序合并检查不判断语义或完整性。
 
 主报告优先委派具体事件或例子中的一个局部关系；主体、连线或限定过多时缩小选题，少用需猜含义的符号，背景、来源说明和证据分级留正文。独立图示用少量主体、最少连线和短标签直接表达，配色自由简洁。主 Skill 的语言规则以具体文字写入 `diagram.md` 并实际加载；正文、委派参数和图示均保留原文条件、时态与判断强度，条件下的强结论不逐层改弱，原文的可能性不升级为确定；具体前提表达一次，不自行加推演、尚未证实等评价。沿用单个独立绘图会话，不新增角色。
 

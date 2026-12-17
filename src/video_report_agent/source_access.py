@@ -93,8 +93,8 @@ def _subtitle_snapshot(source, cookies, on_metadata=None):
     return None
 
 
-def _open_media(ydl, formats):
-    candidates = [f for f in formats if f.get("url") and f.get("acodec") != "none"]
+def _open_media(ydl, formats, *, track="acodec"):
+    candidates = [f for f in formats if f.get("url") and f.get(track) != "none"]
     candidates.sort(key=lambda f: f.get("vcodec") != "none")
     for item in candidates[:2]:
         if urlsplit(item["url"]).scheme not in {"http", "https"}:
@@ -113,7 +113,23 @@ def _open_media(ydl, formats):
     return False
 
 
-def inspect_source(source, *, cookies=None, check_audio=True, on_metadata=None, capture=None):
+def _original_available(ydl, info):
+    from .video_formats import choose_format
+
+    formats = [f for f in info.get("formats") or [] if not f.get("has_drm")]
+    choice = choose_format(info)
+    if choice:
+        ids = choice.spec.split("+")
+        formats = [f for f in formats if f.get("format_id") in ids]
+    # Probe each selected track, including separate DASH audio and video.
+    return all(
+        _open_media(ydl, [f for f in formats if f.get(track)], track=track)
+        for track in ("acodec", "vcodec")
+    )
+
+
+def inspect_source(source, *, cookies=None, check_audio=True, on_metadata=None,
+                   capture=None, original=False):
     """Return a public snapshot and ephemeral cookies; never load a browser implicitly."""
     jar = cookies if cookies is not None else YoutubeDLCookieJar()
     snapshot = {"sources": {"subtitle_track": {"status": "ABSENT", "count": 0}}}
@@ -132,7 +148,7 @@ def inspect_source(source, *, cookies=None, check_audio=True, on_metadata=None, 
 
     try:
         snapshot = (_subtitle_snapshot(source, jar, notify)
-                    if isinstance(source, BilibiliSource) else None) or snapshot
+                    if not original and isinstance(source, BilibiliSource) else None) or snapshot
         subtitle_login = any(x.get("status") == "LOGIN_REQUIRED"
                              for x in snapshot["sources"].values())
     except SubtitleError as exc:
@@ -169,7 +185,7 @@ def inspect_source(source, *, cookies=None, check_audio=True, on_metadata=None, 
             return snapshot, jar, "LOGIN_REQUIRED", "PREVIEW_ONLY"
         if info.get("is_live") or info.get("live_status") == "is_live":
             return snapshot, jar, "UNAVAILABLE", "LIVE_UNSUPPORTED"
-        if isinstance(source, YouTubeSource):
+        if not original and isinstance(source, YouTubeSource):
             snapshot = fetch_youtube_subtitles(source, cookies=jar, info=info, on_metadata=notify)
             if snapshot["sources"]["subtitle_track"]["status"] == "READY":
                 return snapshot, jar, "READY", "SKIPPED"
@@ -191,17 +207,26 @@ def inspect_source(source, *, cookies=None, check_audio=True, on_metadata=None, 
                 f"{source.platform}；{snapshot['uploader']}；《{snapshot['title']}》；{source.canonical_url}"
             )
             notify(snapshot)
-            with tempfile.TemporaryDirectory() as directory:
-                selected = save_subtitles(ydl, info.get("subtitles") or {}, Path(directory),
-                                          snapshot["duration_ms"], info.get("language"))
-                track = {"status": selected["subtitle_status"], "count": 0}
+            if not original:
+                with tempfile.TemporaryDirectory() as directory:
+                    selected = save_subtitles(ydl, info.get("subtitles") or {}, Path(directory),
+                                              snapshot["duration_ms"], info.get("language"))
+                    track = {"status": selected["subtitle_status"], "count": 0}
+                    if track["status"] == "READY":
+                        saved = json.loads(Path(selected["subtitle_path"]).read_text())
+                        track.update(body=saved["body"], count=len(saved["body"]),
+                                     language=saved["language"])
+                    snapshot["sources"] = {"subtitle_track": track}
                 if track["status"] == "READY":
-                    saved = json.loads(Path(selected["subtitle_path"]).read_text())
-                    track.update(body=saved["body"], count=len(saved["body"]),
-                                 language=saved["language"])
-                snapshot["sources"] = {"subtitle_track": track}
-            if track["status"] == "READY":
-                return snapshot, jar, "READY", "SKIPPED"
+                    return snapshot, jar, "READY", "SKIPPED"
+        if original:
+            from .report_runtime.playback import MAX_SECONDS
+
+            if not 0 < snapshot.get("duration_ms", 0) <= MAX_SECONDS * 1000:
+                return snapshot, jar, "ORIGINAL_VIDEO_INVALID", "SKIPPED"
+            ready = _original_available(ydl, info)
+            return ((snapshot, jar, "READY", "READY") if ready
+                    else (snapshot, jar, "UNAVAILABLE", "FAILED"))
         if capture is not None:
             capture["download_info"] = _download_info(info)
         available = (_open_media(ydl, info.get("formats") or []) if check_audio
@@ -243,11 +268,12 @@ def _download_info(info):
             "http_headers": headers(info.get("http_headers") or {})}
 
 
-def prepare_source_result(value, *, on_metadata=None):
+def prepare_source_result(value, *, on_metadata=None, original=False):
     source = resolve_source(value)
     captured = {}
     snapshot, _, access, audio = inspect_source(
         source, on_metadata=on_metadata, capture=captured,
+        **({"original": True} if original else {}),
     )
     public = {
         **_public_metadata(source, snapshot), "access": access, "audio": audio,

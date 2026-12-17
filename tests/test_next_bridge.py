@@ -1,0 +1,522 @@
+import pytest
+
+from video_report_agent import pipeline, usage
+from video_report_agent.report_runtime import config, providers
+from video_report_agent.storage import Store
+
+URL = "BV1qxn16yEvP"
+
+
+def source():
+    video = "bilibili-" + URL + "-p1"
+    return dict(
+        version=1,
+        video_id=video,
+        snapshot=dict(
+            video_id=video,
+            bvid=URL,
+            cid=1,
+            title="合成标题",
+            description="<测试简介>",
+            uploader="示例",
+            attribution="Bilibili",
+            duration_ms=3000,
+            sources={
+                "subtitle_track": dict(
+                    status="READY",
+                    count=1,
+                    body=[{"from": 0, "to": 2, "content": "只在转写里出现的文字"}],
+                )
+            },
+        ),
+    )
+
+
+def fake(key, **kwargs):
+
+    def generate(model, effort, prompt, media, limit):
+        assert model == "gpt-6.2-sol" and effort == "high"
+        assert "只在转写里出现的文字" in prompt
+        return dict(
+            model=model,
+            status="completed",
+            text='<h1>合成标题</h1><p data-source-units="unit-000001">正文</p>',
+            subscription=True,
+            usage=dict(
+                input_tokens=100,
+                output_tokens=8,
+                total_tokens=108,
+                cached_input_tokens=50,
+            ),
+        )
+
+    return generate
+
+
+@pytest.mark.parametrize("hosted", [True, False])
+def test_report_and_statistics(tmp_path, monkeypatch, hosted):
+    monkeypatch.setenv("VREPORT_OPENAI_API_KEY", "canary-not-persisted")
+    monkeypatch.setenv("VREPORT_PROVIDER", "openai-codex")
+    monkeypatch.setenv("VREPORT_MODEL", "gpt-6.2-sol")
+    monkeypatch.setattr(config, "login", lambda: "test")
+    monkeypatch.setenv("VREPORT_THINKING", "high")
+    monkeypatch.setattr(providers, "codex", fake(None))
+    monkeypatch.setattr(pipeline, "PiRunner", lambda **kwargs: pytest.fail("Pi invoked"))
+    run = pipeline.create_run(
+        tmp_path,
+        URL,
+        runtime_name="next",
+        hosted=hosted,
+        transcript_mode="auto",
+        prepared_source=source(),
+    )
+    monkeypatch.setenv("VREPORT_MODEL", "gpt-6-luna")
+    result = pipeline.generate(run, render_image=False)
+    assert result["state"] == "RENDERED", result
+    store = Store(tmp_path / "state.sqlite3", initialize=False)
+    page = store.html(run.name)
+    assert "只在转写里出现的文字" not in page and "对照原文" not in page
+    assert "正文" in page and "&lt;测试简介&gt;" in page
+    assert "&lt;测试简介&gt;" in (run / "next/report.html").read_text()
+    assert page.count("视频简介（展开）") == 1
+    assert not (run / "pi.events.jsonl").exists()
+    assert "next/receipt.json" in store.documents(run.name)
+    stats = usage.execution_statistics(run, result)
+    assert stats["models"] == ["gpt-6.2-sol"]
+    assert stats["tokens"] == 108 and stats["llm_calls"] == 1
+    assert stats["llm_usd_estimate"] is None
+    assert stats["model_calls"][0]["message"]["provider"] == "openai-codex"
+    assert usage.cached_call_costs(run, result, None)["tokens"] == 108
+    assert all(b"canary-not-persisted" not in f.read_bytes() for f in run.rglob("*") if f.is_file())
+
+
+def test_no_credential_fallback(monkeypatch):
+    monkeypatch.setenv("VREPORT_PROVIDER", "openai-codex")
+    monkeypatch.setenv("PI_API_KEY", "not-openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "do-not-use")
+    monkeypatch.setenv("PATH", "")
+    with pytest.raises(ValueError):
+        config.credential()
+    monkeypatch.setenv("PI_PROVIDER", "deepseek")
+    monkeypatch.setenv("PI_MODEL", "deepseek-flash")
+    monkeypatch.delenv("VREPORT_MODEL", raising=False)
+    assert config.selection()["model"] == "gpt-6.2-sol"
+    with pytest.raises(ValueError):
+        config.selection(provider="custom")
+    with pytest.raises(ValueError):
+        config.settings(public=True, verify=True)
+
+
+def test_request_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("VREPORT_OPENAI_API_KEY", "demo")
+    monkeypatch.setenv("VREPORT_PROVIDER", "openai-codex")
+    monkeypatch.setenv("VREPORT_MODEL", "gpt-6.2-sol")
+    monkeypatch.setattr(config, "login", lambda: "test")
+
+    def raise_error(*args, **kwargs):
+        raise ValueError("invalid response")
+
+    monkeypatch.setattr(providers, "codex", raise_error)
+    run = pipeline.create_run(
+        tmp_path, URL, runtime_name="next", transcript_mode="auto", prepared_source=source()
+    )
+    result = pipeline.generate(run, render_image=False)
+    assert result["state"] == "FAILED"
+    assert result["error_category"] == "EXTERNAL_MODEL_FAILURE"
+    assert usage.call_costs(run, result, None)["llm_unpriced_calls"] == 1
+    assert not (run / "report.html").exists()
+
+
+def test_url_copy_edit_persists_both_versions(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.setenv("VREPORT_PROVIDER", config.CODEX)
+    monkeypatch.setenv("VREPORT_MODEL", "gpt-6.2-sol")
+    monkeypatch.setenv("VREPORT_THINKING", "high")
+    monkeypatch.setattr(config, "login", lambda: "test")
+
+    def respond(model, effort, prompt, media, limit):
+        if "你是独立中文校订" not in prompt:
+            return fake(None)(model, effort, prompt, media, limit)
+        assert "只在转写里出现的文字" not in prompt
+        key = next(iter(json.loads(prompt.splitlines()[-1])))
+        return dict(
+            model=model,
+            text=json.dumps([[key, "正文", "修订稿"]]),
+            status="completed",
+            subscription=True,
+            usage=dict(input_tokens=50, output_tokens=12),
+        )
+
+    monkeypatch.setattr(providers, "codex", respond)
+    run = pipeline.create_run(
+        tmp_path,
+        URL,
+        runtime_name="next",
+        transcript_mode="auto",
+        next_style_edit=True,
+        prepared_source=source(),
+    )
+    status = pipeline.generate(run, render_image=False)
+    assert status["state"] == "RENDERED", status
+    assert status["style_edit"]["status"] == "applied"
+    store = Store(tmp_path / "state.sqlite3", initialize=False)
+    docs = store.documents(run.name)
+    assert "正文" in docs["next/draft.txt"]
+    assert "修订稿" in docs["next/final.txt"] and "修订稿" in store.html(run.name)
+    assert usage.execution_statistics(run, status)["llm_calls"] == 2
+
+
+@pytest.mark.parametrize("status,switch", [(503, True), (429, True), (401, False), (400, False)])
+def test_hosted_backup_and_compact_trace(tmp_path, monkeypatch, status, switch):
+    import json
+
+    import httpx
+
+    seen = []
+
+    def transport(secret, url, **kw):
+        def request(model, effort, prompt, media, limit):
+            seen.append(model)
+            if model == "primary":
+                raise httpx.HTTPStatusError(
+                    "private fixture",
+                    request=httpx.Request("POST", url),
+                    response=httpx.Response(status),
+                )
+            return dict(
+                text='<h1>合成标题</h1><p data-source-units="unit-000001">正文</p>',
+                model=model,
+                status="completed",
+                usage=dict(input_tokens=100, output_tokens=8, cached_input_tokens=20),
+            )
+
+        return request
+
+    monkeypatch.setattr(providers.chat, "chat", transport)
+    monkeypatch.setenv("VREPORT_CHAT_BASE_URL", "https://example.invalid/v1")
+    monkeypatch.setenv("VREPORT_CHAT_API_KEY", "fixture-key")
+    spec = config.selection("primary", "default", provider=config.CHAT)
+    run = pipeline.create_run(
+        tmp_path,
+        URL,
+        runtime_name="next",
+        hosted=True,
+        transcript_mode="auto",
+        prepared_source=source(),
+        model_selection=spec,
+        next_fallback=dict(spec, model="backup"),
+    )
+    result = pipeline.generate(run, render_image=False)
+    assert seen == (["primary", "backup"] if switch else ["primary"])
+    assert result["state"] == ("RENDERED" if switch else "FAILED")
+    assert not list((run / "next").glob("request-*.txt")) and not list(
+        (run / "next").glob("answer-*.txt")
+    )
+    log = (run / "model-attempts.jsonl").read_text()
+    assert "private fixture" not in log and "fixture-key" not in log and "合成标题" not in log
+    events = [json.loads(x) for x in log.splitlines()]
+    assert events[1]["http_status"] == status and events[-1]["kind"] == "task_result"
+    if switch:
+        assert (
+            events[2]["recovery_action"] == "switch_model" and events[-1]["final_model"] == "backup"
+        )
+        assert usage.execution_statistics(run, result)["llm_calls"] == 2
+
+
+def test_nonzero_codex_and_stream_failure(monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+
+    import httpx
+
+    from video_report_agent.report_runtime import api, attempts, codex
+
+    monkeypatch.setattr(codex, "login", lambda: "fake")
+
+    def failed(*args, **kwargs):
+        return SimpleNamespace(
+            returncode=1, stdout='{"type":"turn.failed","error":{"message":"quota"}}'
+        )
+
+    monkeypatch.setattr(codex.subprocess, "run", failed)
+    result = codex.codex("test", "low", "fixture", [], 200)
+    assert result["failure"] == "auth" and result["status"] == "failed"
+
+    def timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired("fake", 1)
+
+    monkeypatch.setattr(codex.subprocess, "run", timeout)
+    with pytest.raises(attempts.InterruptedCall):
+        codex.codex("test", "low", "fixture", [], 200)
+    from contextlib import nullcontext
+
+    monkeypatch.setattr(
+        httpx,
+        "stream",
+        lambda *a, **k: nullcontext(
+            httpx.Response(
+                200, request=httpx.Request("POST", "https://example.invalid"), content=b""
+            )
+        ),
+    )
+    with pytest.raises(attempts.InterruptedCall):
+        api.responses("fixture")("test", "default", "fixture", [], 200)
+
+
+def test_streaming_quota_is_not_a_transient_error(monkeypatch):
+    from contextlib import nullcontext
+
+    import httpx
+
+    from video_report_agent.report_runtime import api, attempts
+
+    response = httpx.Response(
+        429,
+        request=httpx.Request("POST", "https://example.invalid"),
+        stream=httpx.ByteStream(b'{"error":{"code":"insufficient_quota"}}'),
+    )
+    monkeypatch.setattr(httpx, "stream", lambda *a, **kw: nullcontext(response))
+    with pytest.raises(httpx.HTTPStatusError) as exc:
+        api.responses("fixture")("test", "default", "fixture", [], 200)
+    assert attempts.failure(exc.value, None)["failure_category"] == "auth_or_quota_failure"
+
+
+def test_hosted_screen_text_only(tmp_path, monkeypatch):
+    from video_report_agent.report_runtime import media
+
+    monkeypatch.setenv("VREPORT_PROVIDER", "openai-codex")
+    monkeypatch.setenv("VREPORT_MODEL", "gpt-6.2-sol")
+    monkeypatch.setattr(config, "login", lambda: "test")
+    monkeypatch.setattr(media, "ocr_available", lambda: True)
+    monkeypatch.setattr(media, "duration", lambda _: 3)
+    monkeypatch.setattr(media, "screen_text", lambda _, w: [(w[0]["id"], 1, "读数 38")])
+
+    def movie(source, run):
+        path = run / "download/source.mp4"
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b"fixture")
+        return path
+
+    monkeypatch.setattr(pipeline, "fetch_video", movie)
+    seen = []
+
+    def writer(model, effort, prompt, parts, limit):
+        assert not parts
+        seen.append(prompt)
+        result = fake(None)(model, effort, prompt, parts, limit)
+        if len(seen) == 1:
+            result["text"] = '{"action":"ocr","units":["1"]}'
+        return result
+
+    monkeypatch.setattr(providers, "codex", writer)
+    run = pipeline.create_run(
+        tmp_path,
+        URL,
+        runtime_name="next",
+        hosted=True,
+        screen_ocr=True,
+        transcript_mode="auto",
+        prepared_source=source(),
+    )
+    result = pipeline.generate(run, render_image=False)
+    assert result["state"] == "RENDERED", result
+    assert len(seen) == 2 and "读数 38" in seen[1]
+    assert not list((run / "next").glob("request-*"))
+
+
+
+@pytest.mark.parametrize("budget,fail", [(4, 503), (3, 503), (2, 503), (4, 401)])
+def test_explicit_external_text_route(tmp_path, monkeypatch, budget, fail):
+    import httpx
+
+    from video_report_agent.report_runtime import bridge
+
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-primary")
+    monkeypatch.setenv("VREPORT_STANDBY_BASE_URL", "https://standby.invalid/v1")
+    monkeypatch.setenv("VREPORT_STANDBY_MODEL", "dev/fixture")
+    monkeypatch.setenv("VREPORT_STANDBY_API_KEY", "fixture-special")
+    monkeypatch.setenv("VREPORT_STANDBY_ENABLED", "1")
+    monkeypatch.setenv("VREPORT_STANDBY_RATES", '{"dev/fixture":[0,0,0,0]}')
+    monkeypatch.setenv("VREPORT_MAX_CALLS", str(budget))
+    sent = []
+
+    def first(secret, **kwargs):
+        assert secret == "fixture-primary"
+
+        def response(model, *args):
+            sent.append(model)
+            raise httpx.HTTPStatusError(
+                "offline",
+                request=httpx.Request("POST", "https://example.invalid"),
+                response=httpx.Response(fail),
+            )
+
+        return response
+
+    def post(url, *, json, headers, **kwargs):
+        assert url == "https://standby.invalid/v1/chat/completions"
+        assert (
+            headers.get("Authorization", headers.get("authorization")) == "Bearer fixture-special"
+        )
+        sent.append(json["model"])
+        text = json["messages"][0]["content"]
+        assert f"含本轮还可回答 {budget - 2} 次。" in text
+        assert ("最后一轮，请直接" in text) == (budget == 3)
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", url),
+            json={
+                "model": json["model"],
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {"content": '<h1>示例</h1><p data-source-units="1">事实。</p>'},
+                    }
+                ],
+                "usage": {"prompt_tokens": 30, "completion_tokens": 10, "total_tokens": 40},
+            },
+        )
+
+    monkeypatch.setattr(providers.api, "responses", first)
+    monkeypatch.setattr(httpx, "post", post)
+    spec = config.selection("gpt-6.2-sol", "high", provider=config.RESPONSES)
+    run = pipeline.create_run(
+        tmp_path,
+        URL,
+        runtime_name="next",
+        hosted=True,
+        transcript_mode="auto",
+        prepared_source=source(),
+        model_selection=spec,
+        next_fallback=dict(spec, model="gpt-6.1-terra", thinking="medium"),
+        next_standby=config.standby_route(),
+    )
+    result = pipeline.generate(run, render_image=False)
+    expected = ["gpt-6.2-sol", "gpt-6.1-terra", "dev/fixture"]
+    assert sent == expected[: 1 if fail == 401 else budget]
+    assert (result["state"] == "RENDERED") == (len(sent) == 3)
+    if len(sent) == 3:
+        assert bridge.calls(run)[-1]["message"]["usage"]["cost"]["total"] == 0
+        assert [c["message"]["provider"] for c in bridge.calls(run)] == [
+            config.RESPONSES,
+            config.RESPONSES,
+            config.CHAT,
+        ]
+    for path in (run / "input.json", run / "next/receipt.json", run / "model-attempts.jsonl"):
+        text = path.read_text()
+        assert "fixture-special" not in text and "standby.invalid" not in text
+    monkeypatch.setenv("VREPORT_STANDBY_BASE_URL", "https://changed.invalid/v1")
+    with pytest.raises(bridge.NativeFailure):
+        bridge.validate_route(
+            Store(tmp_path / "state.sqlite3", initialize=False).run(run.name)["input"]
+        )
+
+
+
+@pytest.mark.parametrize("name", ["select", "verify", "check", "diagram", "style"])
+def test_auxiliary_failure_never_spends_the_writing_reserve(tmp_path, name):
+    import httpx
+
+    from video_report_agent.report_runtime import Session
+
+    def unavailable(*args):
+        raise httpx.ConnectError("offline")
+
+    s = Session(
+        tmp_path, unavailable, "gpt-6-luna", "high", provider=config.RESPONSES,
+        hosted=True, trace_root=tmp_path, fallback={"model": "unused"},
+        standby={"model": "unused-external"},
+    )
+    with pytest.raises(httpx.ConnectError):
+        s.ask(name, "synthetic")
+    assert len(s.calls) == 1 and s.fallback and s.standby
+
+
+@pytest.mark.parametrize("mode", ["standard", "brief"])
+def test_authenticated_captions_keep_prepared_description(tmp_path, monkeypatch, mode):
+    monkeypatch.setenv("BILIBILI_SESSDATA", "fixture")
+    monkeypatch.setenv("VREPORT_PROVIDER", "openai-codex")
+    monkeypatch.setattr(config, "login", lambda: "test")
+    monkeypatch.setattr(providers, "codex", fake(None))
+    prepared = source()
+    prepared["snapshot"]["sources"] = {"subtitle_track": {"status": "ABSENT", "count": 0}}
+    monkeypatch.setattr(pipeline, "fetch_subtitles",
+                        lambda *a, **kw: dict(source()["snapshot"], description=""))
+    run = pipeline.create_run(tmp_path, URL, runtime_name="next", report_mode=mode,
+                              hosted=True, transcript_mode="auto", prepared_source=prepared)
+    assert pipeline.generate(run, render_image=False)["state"] == "RENDERED"
+    store = Store(tmp_path / "state.sqlite3", initialize=False)
+    assert store.run(run.name)["input"]["description"] == "<测试简介>"
+    assert "&lt;测试简介&gt;" in store.html(run.name)
+
+
+@pytest.mark.parametrize("clear", [False, True])
+def test_foreign_material_or_unintelligible(tmp_path, monkeypatch, clear):
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-primary")
+    monkeypatch.setenv("VREPORT_NEXT_STRATEGY", "agent")
+    material = source()
+    line = "기차는 오전 열 시에 출발합니다." if clear else "哦的啊哦哦的啊嗯啊"
+    material["snapshot"]["sources"]["subtitle_track"]["body"][0]["content"] = line
+    calls = []
+
+    def respond(model, effort, prompt, media, limit):
+        calls.append(prompt)
+        assert line in prompt and "TRANSCRIPT_UNINTELLIGIBLE" in prompt
+        return dict(
+            model=model, status="completed",
+            text=('<h1>列车时刻</h1><p data-source-units="unit-000001">列车上午十点出发。</p>'
+                  if clear else '{"action":"abort","reason":"TRANSCRIPT_UNINTELLIGIBLE"}'),
+            usage=dict(input_tokens=100, output_tokens=8, total_tokens=108),
+        )
+
+    monkeypatch.setattr(providers.api, "responses", lambda *args, **kwargs: respond)
+    spec = config.selection("gpt-6.2-sol", "high", provider=config.RESPONSES)
+    run = pipeline.create_run(
+        tmp_path, URL, runtime_name="next", transcript_mode="auto", prepared_source=material,
+        hosted=True, model_selection=spec,
+        next_fallback=dict(spec, model="gpt-6.1-terra", thinking="medium"),
+    )
+    result = pipeline.generate(run, render_image=False)
+    assert len(calls) == 1, result
+    if clear:
+        assert result["state"] == "RENDERED", result
+        assert "列车上午十点出发" in (run / "report.html").read_text()
+    else:
+        assert result["state"] == "FAILED", result
+        assert result["error_code"] == "TRANSCRIPT_UNINTELLIGIBLE", result
+        assert result["error_category"] == "INPUT_REJECTED"
+        assert not (run / "report.html").exists()
+
+
+def test_abort_crosses_isolation_boundary(tmp_path, monkeypatch):
+    import io
+    import sys
+
+    from video_report_agent.failures import UnintelligibleContent
+    from video_report_agent.report_runtime import container
+
+    (tmp_path / "transcript.md").write_text("合成材料")
+    monkeypatch.setattr(container, "validate_route", lambda _: None)
+    monkeypatch.setattr(container, "task_settings", lambda _: {})
+    monkeypatch.setattr(container, "launch_command", lambda *a, **kw: ["--name", "test"])
+    monkeypatch.setattr(container, "wait_for_cleanup", lambda run: (run / "task-supervisor.pid").unlink())
+
+    def abort(*args):
+        raise UnintelligibleContent()
+
+    class Process:
+        pid = 123
+
+        def communicate(self, data):
+            with monkeypatch.context() as child:
+                child.chdir(tmp_path / ".next-job")
+                child.setattr(sys, "stdin", io.BytesIO(data))
+                child.setenv("HOME", str(tmp_path))
+                self.returncode = container.main()
+
+    monkeypatch.setattr(container, "generate_report", abort)
+    monkeypatch.setattr(container.subprocess, "Popen", lambda *a, **kw: Process())
+    with pytest.raises(UnintelligibleContent):
+        container.run_isolated(tmp_path, {"next_runtime": {}}, None)
+    assert not (tmp_path / ".next-job").exists()

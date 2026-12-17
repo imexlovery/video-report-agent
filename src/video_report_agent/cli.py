@@ -12,7 +12,6 @@ from .pipeline import create_run
 
 
 def main():
-    load_dotenv(PROJECT_ROOT / ".env")
     parser = argparse.ArgumentParser()
     parser.add_argument("--runs", type=Path, default=Path("runs"))
     parser.add_argument(
@@ -22,16 +21,24 @@ def main():
     for command in ("generate", "transcribe"):
         run = sub.add_parser(command)
         run.add_argument("url")
+        if command == "generate":
+            run.add_argument("--no-diagrams", action="store_true", help="关闭按需图示")
+            run.add_argument("--runtime", choices=["pi", "next"],
+                             help="覆盖 VREPORT_RUNTIME，未配置时沿用 Pi")
+            run.add_argument("--provider")
+            run.add_argument("--model", help="Next 模型")
+            run.add_argument("--thinking", "--effort", dest="effort")
         login = run.add_mutually_exclusive_group()
         login.add_argument("--browser", help="仅需要登录时读取本机所选浏览器")
         login.add_argument("--cookies", type=Path, help="仅需要登录时读取本机 Cookie 文件")
         run.add_argument("--report-mode", choices=["standard", "brief"], default="standard")
-        run.add_argument("--report-inspection", action="store_true", help="初稿后运行报告检查")
-        run.add_argument("--style-edit", action=argparse.BooleanOptionalAction, default=True,
-                         help="独立文风校订（默认开启；--no-style-edit 跳过）")
+        run.add_argument("--report-inspection", action="store_true",
+                         help="Pi 检查初稿，Next 交付前检查手机和桌面布局")
+        run.add_argument("--style-edit", action=argparse.BooleanOptionalAction, default=None,
+                         help="独立文风校订（Pi 默认开启，Next agent 精读默认关闭）")
         run.add_argument("--term-correction", action="store_true", help="核对并修正名称与术语")
         run.add_argument(
-            "--visual-enhancement", action="store_true", help="抽帧生成画面描述辅助理解"
+            "--visual-enhancement", action="store_true", help="发送局部截图或带原声的视频片段"
         )
         run.add_argument("--transcript-mode", choices=["auto", "asr-only", "fused"], default="auto")
         run.add_argument("--ocr-mode", choices=["off", "auto", "roi", "on"], default="off")
@@ -66,7 +73,41 @@ def main():
     login = material.add_mutually_exclusive_group()
     login.add_argument("--browser")
     login.add_argument("--cookies", type=Path)
+    nxt = sub.add_parser("next", help="用已有 Core 转写制作 Next 报告")
+    nxt.add_argument("transcript", type=Path, help="带单元编号和时间的 transcript.md")
+    nxt.add_argument("--output", required=True, type=Path, help="本次新建的输出目录")
+    nxt.add_argument("--evidence", type=Path, help="可选的局部音画记录 JSON")
+    action = nxt.add_mutually_exclusive_group(required=True)
+    action.add_argument("--prepare", action="store_true", help="离线导出写作输入")
+    action.add_argument("--import-html", type=Path, help="离线重排现有正文或 Standard 成稿")
+    action.add_argument("--generate", action="store_true", help="生成新稿（默认 Pi）")
     args = parser.parse_args()
+    if args.command != "next" or args.generate:
+        load_dotenv(PROJECT_ROOT / ".env")
+    if args.command == "next":
+        if args.generate:
+            from .report_runtime.config import runtime
+
+            if runtime() == "next":
+                if args.evidence:
+                    parser.error("独立 Next 不导入外部旁证，请使用 --import-html 离线重排")
+                from .report_runtime.__main__ import main as run_native
+
+                run_native(
+                    ["--transcript", str(args.transcript), "--output", str(args.output), "--repair"]
+                )
+                return 0
+        from .next_report import run_next
+        from .pi import PiError
+
+        try:
+            result = run_next(args.transcript, args.output, evidence=args.evidence,
+                              import_html=args.import_html, generate=args.generate)
+        except (OSError, ValueError, PiError) as exc:
+            print(json.dumps({"error": str(exc)}, ensure_ascii=False))
+            return 1
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
     if args.command in {"preflight", "fetch-source"}:
         from .audio import extract_audio
         from .ingest import UrlIngestError
@@ -116,14 +157,31 @@ def main():
         print(output)
         return 0 if json.loads((output / "status.json").read_text())["state"] == "COMPLETE" else 1
     if args.command in {"generate", "transcribe"}:
+        extra = {}
+        if args.command == "generate":
+            from .report_runtime.config import runtime, selection
+
+            engine = args.runtime or runtime()
+            if engine == "next":
+                from .report_runtime.catalog import refresh_if_due
+                refresh_if_due()
+                extra = dict(
+                    runtime_name="next",
+                    next_style_edit=args.style_edit is True,
+                    model_selection=selection(args.model, args.effort, provider=args.provider),
+                )
+            elif args.provider or args.model or args.effort:
+                parser.error("--provider、--model 和 --thinking 仅适用于 Next")
         status = generate(
             create_run(
                 args.runs,
                 args.url,
+                **extra,
+                diagrams=not getattr(args, "no_diagrams", False),
                 report_mode=args.report_mode,
                 term_correction=args.term_correction,
                 report_inspection=args.report_inspection,
-                style_edit=args.style_edit,
+                style_edit=args.style_edit is not False,
                 visual_enhancement=args.visual_enhancement,
                 transcript_mode=args.transcript_mode,
                 transcript_sources=args.sources,
@@ -139,8 +197,10 @@ def main():
                 database_path=args.database,
             ),
             database_path=args.database,
-            env={"VIDEO_SOURCE_BROWSER": args.browser or "",
-                 "VIDEO_SOURCE_COOKIE_FILE": str(args.cookies.resolve()) if args.cookies else ""},
+            env={
+                "VIDEO_SOURCE_BROWSER": args.browser or "",
+                "VIDEO_SOURCE_COOKIE_FILE": str(args.cookies.resolve()) if args.cookies else "",
+            },
         )
         print(json.dumps(status, ensure_ascii=False, indent=2))
         return 0 if status["state"] in {"RENDERED", "TRANSCRIPT_READY"} else 1

@@ -100,8 +100,8 @@ def test_parallel_merge_offsets_usage_provenance_and_cleanup(
         return recognized
 
     monkeypatch.setattr(ParaformerBackend, "_single_run", recognize)
-    language = "auto" if model == QWEN_FILETRANS_MODEL else "zh"
-    merged = ParaformerBackend(model=model, task_path=checkpoint).transcribe(audio, language)
+    merged = ParaformerBackend(model=model, task_path=checkpoint).transcribe(audio, "auto")
+    assert merged.language == "auto"
     assert [s.start_ms for s in merged.segments] == [100, 4100]
     assert [s.words[0]["start"] for s in merged.segments] == [.1, 4.1]
     assert [s.text for s in merged.segments] == ["part-0", "part-1"]

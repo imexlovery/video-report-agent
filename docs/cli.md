@@ -1,5 +1,9 @@
 # Video Report CLI 使用指南
 
+[Next 独立运行时](report-runtime.md)支持 Codex 订阅、OpenAI Responses、兼容 Chat Completions、DeepSeek 和 Gemini 官方接口。URL 任务选 `video-report generate --runtime next --provider …`。已有材料用 `video-report-next`，显式选择 Provider。以下介绍默认 Pi 流程及可选的 Next 入口。未设置运行时时沿用 Pi。独立命令 `video-report-next` 始终使用 Next。兼容命令 `video-report next --generate` 遵循 `VREPORT_RUNTIME`，不能仅凭命令名判断渠道。
+
+在 URL 生成中，`--report-inspection` 用浏览器检查 Next 最终交付页，`--style-edit` 只用于标准阅读。需要联网辨名时，在 Responses 路径同时设置 `VREPORT_TERM_SEARCH=1` 与 `--term-correction`。详见[工具与隔离](report-runtime.md#任务权限与交付检查)。
+
 简体中文 | [English](cli.en.md) · [项目首页](../README.md)
 
 支持 B 站、YouTube、抖音和小红书的单视频链接或含单个链接的分享文字。可以只生成转写，也可以生成 Standard 或 Brief 报告：
@@ -34,7 +38,7 @@ test -f .env || cp .env.example .env
 
 在运行 CLI 的目录下编辑 `.env`，填写报告模型凭证。独立 CLI 默认使用 DeepSeek V4.1 Flash。更换报告模型时，一起设置 `PI_PROVIDER` 和 `PI_MODEL`。Shell 中已导出的同名变量优先。
 
-自动选源无可用字幕时默认使用 Paraformer V2，进入云端转写时才需要 `DASHSCOPE_API_KEY`。B 站和 YouTube 都可以在单次调用中用 `--asr-model qwen-audio-3.1-asr-flash-filetrans` 切换到百炼 Qwen 转写。手动选源使用下方的 `ASR_BACKEND` 和 `ASR_MODEL`。如果只传 `--asr-backend`，CLI 也会读取 `ASR_MODEL`，请确保它与所选后端匹配，或同时传入 `--asr-model`。
+自动选源无可用字幕时依次使用单次指定的 `--asr-model`、环境变量 `ASR_MODEL`、默认的 Paraformer V2（中、英、日、粤、韩、德、法、俄），进入云端转写时才需要 `DASHSCOPE_API_KEY`。B 站和 YouTube 都可以在单次调用中用 `--asr-model qwen-audio-3.1-asr-flash-filetrans` 切换到百炼 Qwen 转写。手动选源使用下方的 `ASR_BACKEND` 和 `ASR_MODEL`。如果只传 `--asr-backend`，CLI 也会读取 `ASR_MODEL`，请确保它与所选后端匹配，或同时传入 `--asr-model`。
 
 ```dotenv
 PI_PROVIDER=deepseek
@@ -70,6 +74,51 @@ uv run video-report transcribe 'https://www.youtube.com/watch?v=VIDEO_ID'
 ```
 
 输出目录为 `runs/<run-id>/`。`transcribe` 交付 `transcript.md`；`generate` 继续生成 `report.html` 和 `report.png`。截图失败时 HTML 仍可完成，可查看 `status.json` 的 `image_error`。
+
+<a id="next-player"></a>
+## Next 自主读片或阅读转写
+
+`video-report-next` 直接启动 Next，无需 Pi。输入三选一。用 `--mp4` 让 Astra 从完整文件自行选择原声和画面，用 `--transcript` 阅读 Core 转写，或用 `--native` 复现分窗取材。仅在允许将材料交给所选模型时运行。下面两条命令使用 Codex 的 ChatGPT 登录。
+
+```sh
+uv run video-report-next --provider openai-codex --model gpt-6.3-astra --thinking low --mp4 source.mp4 --output runs/original
+uv run video-report-next --provider openai-codex --model gpt-6.2-sol --thinking medium --transcript transcript.md --output runs/reading
+```
+
+输出目录须为新目录。打开 `report.html` 阅读，用 `receipt.json` 核对调用、取材和估算费用。允许保留作者选中的原片画面时，可给 `--mp4` 加 `--stills`。加 `--review-player` 可另存[逐段核对原片的本地页面](report-runtime.md#在本地对照原片)。直读的文件要求、订阅与 API 的区别见[原片说明](report-runtime.md#让-astra-自主读一个-mp4)。
+
+<a id="next"></a>
+## Next 从已有转写写作或重排
+
+这一实验命令直接使用 Core 输出的 `transcript.md`。每次指定一个**不存在的新目录**。以下三个选项互斥。
+
+```sh
+# 离线检查实际写作输入，输出 prompt.txt
+uv run video-report next transcript.md --prepare --output runs/prepared
+
+# 离线排版已有正文，可选附带独立核查记录
+uv run video-report next transcript.md --import-html article.html --evidence observations.json --output runs/replay
+
+# 使用已配置的运行时，默认 Local Pi，可能产生费用
+uv run video-report next transcript.md --generate --output runs/article
+```
+
+离线处理与 Pi 生成可加 `--evidence`。若设置了 `VREPORT_RUNTIME=next`，`--generate` 使用独立运行时，不能导入外部旁证。输入为 JSON 数组，只填实际听到或看到的局部内容。以下合成示例对应转写 `[unit-000001 | 1.230–3.000s] 刻度可能是七。`
+
+```json
+[{
+  "id": "av-1", "unit_id": "unit-000001", "quote": "可能是七",
+  "start_ms": 1500, "end_ms": 2200, "channel": "screen",
+  "status": "uncertain", "text": "指针似乎靠近刻度六。",
+  "conflicts_with": "unit-000001"
+}]
+```
+
+`quote` 必须是该单元的连续原文，毫秒区间须与单元相交。通道为 `audio`、`screen` 或 `subtitle`，状态为 `observed` 或 `uncertain`。可选的 `conflicts_with` 指向另一条已有的转写或观察。不要把参考答案、评语或改写建议放进记录。此命令不读取视频，也不自动核实记录内容。
+
+新稿须交付带唯一 h1 和段落的语义 HTML 片段，关键段落、列表项或表格行用 `data-source-units="unit-000001 av-1"` 绑定来源。可只引转写或只引音画。未知编号、无引用的新稿和不支持的内容会停止交付。导入接受同类片段或带 `main` 的 Standard 文字、列表、表格类报告，可无引用。旧页导航、样式和脚本不会沿用，暂不支持 SVG、图片及帧绑定。导入时须选择同一来源的转写，片段缺少源链接时程序无法确认是否同源。
+
+打开 `report.html` 阅读。保留来源标识，转写及音画记录仅留在运行材料中。`draft.txt` 保留排版前的文本，`result.json` 记录成功操作及绑定数。生成需要输入能放入模型上下文，限定 Local 单模型。原有 `generate` 及服务默认路径保持不变。
 
 ## 选择字幕与转写来源
 
@@ -145,8 +194,9 @@ uv run video-report fetch-xiaohongshu '完整分享链接' --output .local/media
 | 术语纠错 `term_correction` | 关闭 | CLI 添加 `--term-correction` 开启，省略即关闭；Python 用 `create_run(..., term_correction=True/False)` |
 | 画面辅助理解 | 关闭 | CLI 添加 `--visual-enhancement` 开启，省略即关闭；Python 用 `visual_enhancement=True/False` |
 | 报告检查 `report_inspection` | 关闭 | CLI `--report-inspection` 开启；Python `create_run(..., report_inspection=True/False)` |
-| 独立文风校订 `style_edit` | 开启 | CLI `--no-style-edit` 关闭、`--style-edit` 开启；Python `create_run(..., style_edit=True/False)` |
-| 独立图示 `generate_diagram` | Standard 开启，Agent 按需调用；Brief 关闭 | Standard 可用 Python `create_run(..., diagrams=False)` 关闭；Brief 暂不提供此功能；当前没有 CLI 开关 |
+| Pi 独立文风校订 `style_edit` | 开启 | CLI `--no-style-edit` 关闭、`--style-edit` 开启；Python `create_run(..., style_edit=True/False)` |
+| [Next agent 精读文风校订](report-runtime.md#独立文风校订) | 关闭 | CLI `--style-edit` 开启，Python `create_run(..., next_style_edit=True)` |
+| Pi 独立图示 `generate_diagram` | Standard 开启，Agent 按需调用。Brief 关闭 | Standard 可用 `--no-diagrams` 或 Python `create_run(..., diagrams=False)` 关闭 |
 | OCR 画面文字识别（旧融合流程） | 关闭 | CLI 用 `--transcript-mode fused --ocr-mode auto` 开启，`--ocr-mode off` 关闭；需安装 `enhancement` 扩展 |
 
 画面辅助会额外取得视频轨、抽取 9 帧，使用本次任务选定的主报告模型生成画面描述，再交给报告 Agent。它沿用主模型的 provider、model、思考档位与 Pi 认证（API Key 或 OAuth），无需单独的视觉模型或 Key。主模型须实际支持图片，并在 `config/pi/models.json` 对应模型中声明 `"input": ["text", "image"]`；未声明图片输入时会明确报错。开启后会增加一次图文模型请求的耗时与用量。

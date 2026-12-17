@@ -219,7 +219,7 @@ def inspect_report(run: Path, label: str = "final", *, report_file: Path | None 
     try:
         render_report_image(run, refresh=True,
                             output_name=f"inspection/{label}/full.png", on_page=collect,
-                            report_file=target / "report.html")
+                            report_file=target / "report.html", allow_broken_images=True)
     except Exception as exc:
         result.update(status="error", error=f"{type(exc).__name__}: {exc}")
     result["elapsed_seconds"] = round(time.monotonic() - started, 3)

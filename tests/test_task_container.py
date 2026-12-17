@@ -805,3 +805,56 @@ def test_real_docker_style_source_lookup_edit_and_usage(inputs, tmp_path, monkey
         assert not subprocess.check_output(
             [*command, "--filter", scope_filter], text=True,
         ).strip()
+
+
+@docker_test
+def test_next_task_container_keeps_only_the_active_route(inputs, monkeypatch):
+    from video_report_agent.report_runtime import config, container
+
+    run, _ = inputs
+    monkeypatch.setenv("VREPORT_CHAT_BASE_URL", "https://fixture.invalid/v1")
+    monkeypatch.setenv("VREPORT_CHAT_API_KEY", "TEST_ONLY_CHAT")
+    monkeypatch.setenv("OPENAI_API_KEY", "DO_NOT_FORWARD")
+    monkeypatch.setenv("VREPORT_TASK_ISOLATION", "docker")
+    (run / "transcript.md").write_text("[unit-000001 | 0.000–1.000s] 合成文字")
+    meta = dict(
+        report_mode="brief",
+        report_inspection=True,
+        model_selection=config.selection("example", "low", provider=config.CHAT),
+        next_runtime=config.settings(provider=config.CHAT, public=True),
+    )
+    (run / "input.json").write_text(json.dumps(meta))
+    code = """
+import os, sys, json, httpx
+from pathlib import Path
+from video_report_agent.report_runtime.container import main
+
+def offline(self,request,**kwargs):
+    assert request.headers['Authorization'] == 'Bearer '+os.environ["VREPORT_CHAT_API_KEY"]
+    assert os.getuid() and not os.access('/',os.W_OK)
+    private = {'OPENAI_API_KEY','SMTP_PASSWORD','ADMIN_TOKEN','DASHSCOPE_API_KEY'}
+    assert not private.intersection(os.environ)
+    forbidden = ['/var/run/docker.sock','/app/runs/auth.sqlite3','/pi-config','/workspace/neighbor']
+    assert not any(Path(s).exists() for s in forbidden)
+    text='<h1>演示</h1><p data-source-units="unit-000001">合成文字</p>'
+    return httpx.Response(200,request=request,json=dict(
+        model="example", choices=[dict(message=dict(content=text),finish_reason="stop")],
+        usage=dict(prompt_tokens=30,completion_tokens=10)))
+httpx.Client.send=offline
+sys.exit(main())
+"""
+
+    def launch(stage, config, command, deadline, **kw):
+        assert command[-1] == "video_report_agent.report_runtime.container"
+        cmd = task_container.launch_command(stage, config, [command[0], "-c", code], deadline, **kw)
+        assert not any("TEST_ONLY_CHAT" in arg or "DO_NOT_FORWARD" in arg for arg in cmd)
+        assert "--memory" in cmd and "--cpus" in cmd
+        return cmd
+
+    monkeypatch.setattr(container, "launch_command", launch)
+    session = container.run_isolated(run, meta, None)
+    assert len(session.calls) == 1
+    assert "合成文字" in (run / "report.html").read_text()
+    assert (run / "next/inspection.json").exists()
+    assert not (run / ".next-job").exists()
+    assert not any(b"TEST_ONLY_CHAT" in p.read_bytes() for p in run.rglob("*") if p.is_file())

@@ -12,7 +12,7 @@ import httpx
 
 from .asr import AsrError, AsrRun, normalize_asr_segments
 from .audio import midpoint_pause_ms, probe_audio, split_pcm_audio
-from .media_config import DEFAULT_BASE_URL, QWEN_FILETRANS_MODEL, cloud_asr_parameters
+from .media_config import DEFAULT_BASE_URL, QWEN_FILETRANS_MODEL, asr_language, cloud_asr_parameters
 from .redaction import redact
 
 FILETRANS_TOKEN_FIELDS = ("input_tokens", "output_tokens", "total_tokens")
@@ -70,7 +70,7 @@ class ParaformerBackend:
         self.wait_seconds = wait_seconds
         self.poll_seconds = poll_seconds
 
-    def transcribe(self, audio_path: Path, language="zh") -> AsrRun:
+    def transcribe(self, audio_path: Path, language=None) -> AsrRun:
         started = time.perf_counter()
         if self.task_path is not None and self.task_path.exists():
             saved = json.loads(self.task_path.read_text())
@@ -78,7 +78,8 @@ class ParaformerBackend:
                 raise CloudAsrError(
                     "existing_task", "已有云端任务；未重新提交", saved.get("task_id")
                 )
-        expected_language = "auto" if self.model == QWEN_FILETRANS_MODEL else "zh"
+        expected_language = asr_language(self.model, self.parameters)
+        language = language or expected_language
         if language != expected_language:
             raise AsrError(f"{self.model} ASR requires language mode {expected_language!r}")
         if not audio_path.is_file() or not audio_path.stat().st_size:
@@ -301,6 +302,8 @@ class ParaformerBackend:
                 }
                 for s in transcript["sentences"]
             ]
+            if not any(row["text"].strip() for row in rows):
+                raise CloudAsrError(stage, "empty_transcript", task_id)
             normalized = normalize_asr_segments(rows)
             provider_usage = completed.get("usage") or {}
             service_usage = redact(provider_usage)

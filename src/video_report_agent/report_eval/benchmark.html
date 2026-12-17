@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-vreport-offline'; base-uri 'none'; form-action 'none'">
+<title>VReport · 实验对照</title>
+<style>
+:root{color-scheme:light;--ink:#142239;--sub:#52647b;--blue:#174fd6;--tint:#f1f6ff;--line:#dee6ef;--warn:#984510}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:white;font:15px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main,header{max-width:1400px;margin:auto;padding:0 4vw}
+header,nav,.row,.tools,.choices,.bar,.identity{display:flex;align-items:center;gap:12px}
+header{min-height:68px;border-bottom:1px solid var(--line);justify-content:space-between}
+.identity{font-size:19px;font-weight:780;letter-spacing:-.5px;gap:8px}
+.identity i{display:block;width:22px;height:23px;background:var(--blue);clip-path:polygon(0 0,32% 0,53% 59%,71% 0,100% 0,66% 100%,39% 100%)}
+.identity span,code,.num{font:12px/1.45 "SFMono-Regular",Consolas,monospace;letter-spacing:0}
+.identity span{margin-left:6px;color:var(--blue);font-weight:600}
+nav{gap:22px;font-size:14px}
+a{color:inherit;text-decoration:none}a:hover,button:hover,summary:hover{color:var(--blue)}
+button,select{font:inherit;cursor:pointer;color:inherit;border:1px solid #c9d5e4;border-radius:7px;padding:6px 10px;background:white;max-width:100%}
+button:hover,select:hover{border-color:var(--blue)}
+:focus-visible{outline:3px solid #568ef5;outline-offset:2px}
+h1,.row small,.lead,article{overflow-wrap:anywhere}
+h1{font:700 clamp(24px,2.29vw,35px)/1.45 "Avenir Next","PingFang SC","Microsoft YaHei",sans-serif;letter-spacing:-.035em;margin:28px 0 10px;text-wrap:balance}
+h2{font-size:22px;line-height:1.4;margin:0;letter-spacing:-.4px}
+h3{font-size:17px;margin:14px 0 7px}
+p{margin:6px 0 14px}
+.lead{font-size:16px;max-width:72em;color:#354b68}
+small,.muted,footer{color:var(--sub);font-size:13px}
+section{margin-top:36px;scroll-margin-top:14px}
+.row{justify-content:space-between;flex-wrap:wrap;margin-bottom:10px}
+.tools{gap:8px;flex-wrap:wrap;font-size:14px}
+.choices{gap:0;background:#edf2f9;border-radius:9px;padding:3px;font-size:14px}
+.choices button{border:0;background:none;color:var(--sub);padding:5px 13px}
+.choices [aria-pressed=true]{color:var(--blue);box-shadow:0 1px 4px #14356c20;background:white;font-weight:600}
+.scroll{max-width:100%;overflow:auto;border:1px solid var(--line);border-radius:10px}
+table{width:100%;border-collapse:separate;border-spacing:0;white-space:nowrap;text-align:right;font-size:14px;line-height:1.5}
+th,td{border-bottom:1px solid #e6edf5;padding:11px 12px}
+th{font-weight:550;font-size:13px;color:#435977;background:#f5f8fc}
+td:first-child,th:first-child{text-align:left;position:sticky;left:0;z-index:1;background:white}
+th:first-child{background:#f5f8fc}
+tr:last-child td{border-bottom:0}
+tr:hover td{background:#f5f9ff}
+td small{display:block;font-size:12px}
+td b{font-weight:650}
+strong,.blue,.link{color:var(--blue)}
+.link{font-weight:600;padding:1px 0;background:none;border:0;text-align:left;min-height:24px}
+.link:hover{text-decoration:underline}
+.warn{color:var(--warn)}
+.bar{min-width:108px;height:10px;gap:1px;border-radius:2px;overflow:hidden}
+.bar i,.legend i{display:inline-block;height:100%;background:var(--blue)}
+.bar i:nth-child(2),.legend i:nth-of-type(2){background:#99b9f3}
+.bar i:nth-child(3),.legend i:nth-of-type(3){background:#098276}
+.legend i{width:10px;height:10px;border-radius:2px;margin:0 5px 0 10px}
+.legend{white-space:nowrap}
+.caption{font-size:13px;color:var(--sub);margin:8px 0;display:flex;gap:5px 16px;flex-wrap:wrap}
+.compare{margin:16px 0 0;background:var(--tint);border-radius:10px;padding:17px 20px}
+.compare p{margin:8px 0 0}
+.compare select{border-color:#bbcdf4;padding:5px 8px;font-weight:600;color:#17449d}
+.compare .scroll{background:white;margin:10px 0 0}
+details{border-top:1px solid var(--line);margin-top:12px;padding:10px 0}
+summary{cursor:pointer;font-weight:550;overflow-wrap:anywhere}
+details>summary{font-size:14px}
+details[open]>summary{margin-bottom:10px;color:var(--blue)}
+#runs .open td{background:#eaf1ff}
+.detail>td:first-child{position:static;white-space:normal;background:#f7faff;padding:14px 20px}
+.more{max-width:1050px;width:calc(92vw - 52px);overflow-wrap:anywhere}
+.more p{margin:5px 0}
+.empty{color:var(--sub);background:#f6f8fb;padding:17px;border-radius:8px}
+.note-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 30px}
+article{border-top:1px solid var(--line);min-width:0}
+article p{font-size:14px;color:#314661}
+article code{color:var(--blue)}
+footer{padding:20px 0 32px;border-top:1px solid var(--line);margin-top:36px}
+[hidden]{display:none!important}
+@media(max-width:820px){
+header{flex-wrap:wrap;padding-top:14px;padding-bottom:12px;gap:8px}
+nav{gap:15px;flex-wrap:wrap;font-size:13px}
+#created{display:none}
+h1{font-size:24px;margin-top:20px;letter-spacing:0}
+h2{font-size:20px}
+section{margin-top:25px}
+body,.lead{font-size:14px}
+.note-grid{grid-template-columns:1fr}
+th,td{padding:10px 8px}
+td:first-child,th:first-child{box-shadow:1px 0 #dbe5f5}
+.compare{padding:12px}
+.compare .tools{gap:5px}
+.compare select{max-width:100%;width:100%}
+.row{gap:8px}
+.tools select{font-size:14px}
+.choices button{padding:5px 8px}
+#schemeTable table{display:block}
+#schemeTable thead{display:none}
+#schemeTable tbody{display:block}
+#schemeTable tr{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-bottom:1px solid var(--line);padding:11px 12px;align-items:center;gap:7px 2px}
+#schemeTable tr:last-child{border-bottom:0}
+#schemeTable td{display:block;text-align:left;position:static;box-shadow:none;padding:0;border:0;white-space:normal;font-size:13px}
+#schemeTable td:first-child{grid-column:span 3}
+#schemeTable td:first-child button{font-size:15px}
+#schemeTable td:nth-child(2){text-align:right}
+#schemeTable td:nth-child(3){grid-column:span 4}
+#schemeTable td:nth-child(n+4):before{content:attr(data-label);display:block;font-size:11px;color:var(--sub)}
+#schemeTable td:nth-child(8){grid-column:span 2}
+#schemeTable td:nth-child(9){grid-column:span 2;text-align:right}
+#schemeTable .bar{height:7px}
+#schemeTable td small{display:block;font-size:11px}
+.legend i:first-child{margin-left:0}
+}
+</style>
+<header><a class="identity" href="#top"><i></i>VReport<span>BENCHMARK / V3</span></a>
+<nav id="nav"></nav><small id="created"></small></header>
+<main id="top">
+<h1 id="title"></h1><p class="lead" id="summary"></p>
+<div id="experiment">
+<section id="overview">
+<div class="row"><h2>方案总表</h2>
+<div class="choices"><button id="shared">共同案例</button><button id="all">各自全部</button></div></div>
+<div id="scope" class="row"></div>
+<div id="schemeTable"></div>
+<div class="caption"><span class="legend"><i></i>净新输入<i></i>缓存输入<i></i>输出</span>
+<span>条长表示平均总 token，显示值各自取整。输入已含缓存，输出已含推理。订阅用量不折算 API 账单。</span></div>
+<div class="compare" id="compare">
+<div class="row"><div class="tools"><b>配对比较</b><select id="left" aria-label="基准方案"></select>与<select id="right" aria-label="对照方案"></select></div><small id="common"></small></div>
+<div id="paired"></div></div>
+<details><summary>计算口径与缺失项</summary>
+<p>总量＝输入＋输出，净新输入＝输入－缓存。每次运行先合并各次尝试的已知用量，缺一份时对应合计留空。耗时取任务记录的 elapsed 秒，未额外加上下载、转写或评审时间。模型设置、写作要求和成稿格式可能一起变化。</p>
+<p>表中先对同一案例内可用的重复运行取均值，再对案例等权平均。共同案例要求所有方案都交付有效成稿，各列只用所有方案都有该指标的案例。配对按指标另取双方都有数值的案例，差值为对照减基准。破折号表示缺证据，0 为实测零值。点击方案可核对逐次记录。</p>
+<div id="missing" class="muted"></div>
+<div id="states"></div></details>
+</section>
+<section id="evidence"><div class="row"><h2>成稿与来源核对</h2><small id="evidenceCount"></small></div>
+<p class="muted" id="noteHint" hidden>下列发现摘自已有核查便笺，仅对应首批成稿及所列片段，未独立复查全片。</p><div class="note-grid" id="notes"></div><div id="blind"></div></section>
+<section id="records"><div class="row"><h2>逐案运行记录</h2>
+<div class="tools"><select id="pickCase" aria-label="筛选案例"></select>
+<select id="pickScheme" aria-label="筛选方案"></select><select id="pickState" aria-label="筛选状态"></select>
+<button id="reset">重置</button></div></div>
+<p class="muted" id="runCount"></p><div id="runs"></div><div id="repeat"></div>
+</section></div>
+<section id="reliability"><h2>评审校准</h2><div id="controls"></div><div id="histories"></div></section>
+<footer>离线快照 · 运行编号 R、判读编号 J 与抽查编号 A 可在本地 summary.json 追溯。分享页只含公开别名、统计和选录的核对结论。未嵌入原稿、提示词或日志。</footer>
+</main>
+<script id="snapshot" type="application/json">/*SNAPSHOT*/</script>
+<script nonce="vreport-offline">
+"use strict";
+const $=id=>document.getElementById(id), d=JSON.parse($("snapshot").textContent);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const n=(v,digits=0)=>Number.isFinite(v)?v.toLocaleString("zh-CN",{maximumFractionDigits:digits}):"—";
+const sign=(v,p=0)=>Number.isFinite(v)?(v>0?"+":"")+n(v,p):"—";
+const fixed=v=>Number.isFinite(v)?v.toFixed(3):"—";
+const muted=s=>`<small>${s}</small>`, empty=s=>`<p class="empty">${s}</p>`;
+const table=(cols,rows)=>`<div class="scroll" tabindex="0"><table><thead><tr>${cols.map(k=>`<th>${k}</th>`).join("")}</tr></thead><tbody>${rows.map(r=>Array.isArray(r)?tr(cols,r):r).join("")}</tbody></table></div>`;
+const tr=(cols,row,cls="")=>`<tr class="${cls}">${row.map((v,i)=>`<td data-label="${cols[i]}">${v}</td>`).join("")}</tr>`;
+const schema={input:"输入",fresh:"净新输入",cached:"缓存输入",output:"输出",reasoning:"其中推理",total:"总 token",seconds:"耗时（秒）"};
+const states={complete:"已完成",failed:"失败",running:"进行中",incomplete:"未完成",invalid:"无效"};
+const byId=new Map(d.schemes.map(s=>[s.id,s])), runs=new Map(d.rows.map(r=>[r.id,r]));
+const scheme=id=>byId.get(id)||{title:"未归属",model:"未知",effort:"未知",id:"—"}, title=id=>esc(scheme(id).title), full=s=>`${esc(s.title)} · ${esc(s.model)} / ${esc(s.effort)} · ${s.id}`;
+const button=(id,text)=>`<button class="link" data-run="${id}">${text}</button>`;
+const schemeButton=s=>`<button class="link" data-scheme="${s.id}">${esc(s.title)}</button>`;
+const options=items=>items.map(([value,label])=>`<option value="${esc(value)}">${label}</option>`).join("");
+const common=d.common;
+function overview(shared){
+  $("all").setAttribute("aria-pressed",!shared);
+  $("shared").setAttribute("aria-pressed",shared);
+  const valid=d.rows.filter(r=>r.eligible).length;
+  $("scope").innerHTML=`<small>${shared?`${common.length} 个共同案例 · ${common.map(esc).join("、")}`:"各方案按自身有效案例统计，样本不同的行不作直接比较"}</small>
+  <small>全批 ${d.cases.length} 例 · ${d.rows.length} 次运行 · ${valid} 次可比较${valid!==d.rows.length?` · <span class="warn">${d.rows.length-valid} 次未计入</span>`:""}</small>`;
+  const entries=d.schemes.map(s=>{
+    const group=shared?s.common:s, metrics=group.metrics;
+    const m=Object.fromEntries(Object.entries(metrics).map(([k,v])=>[k,v.mean]));
+    return {s,m,group,metrics};
+  });
+  const max=Math.max(1,...entries.map(a=>a.m.total||0));
+  $("missing").innerHTML=Object.entries(d.common_by_metric).filter(([,cs])=>cs.length<common.length)
+    .map(([k,cs])=>schema[k]+" · "+(cs.map(esc).join("、")||"无共同案例")).join("<br>");
+  const cols=["方案与输入","案例 / 运行","用量构成","净新输入","缓存输入","输出","其中推理","总 token","耗时（秒）"];
+  $("schemeTable").innerHTML=shared&&!common.length?empty("没有全方案共同案例。可切换到各自全部或在下方选择两组。"):table(cols,entries.map(({s,m,group,metrics})=>{
+    const cell=(k,digits=0)=>n(m[k],digits)+(metrics[k].n<group.cases?muted(n(metrics[k].n)+" 例有值"):"");
+    return [
+    schemeButton(s)+muted(`${s.id} · ${esc(s.model)} / ${esc(s.effort)} · ${s.kind}`),
+    `${group.cases} / ${shared?group.runs:s.eligible}`,
+    [m.fresh,m.cached,m.output].every(Number.isFinite)&&Math.abs(m.fresh+m.cached-m.input)<.001?`<div class="bar" title="输入 ${n(m.input)}，输出 ${n(m.output)}">${[m.fresh,m.cached,m.output].map(x=>`<i style="width:${100*x/max}%"></i>`).join("")}</div>`:"—",
+    cell("fresh"),cell("cached"),cell("output"),cell("reasoning"),`<strong>${cell("total")}</strong>`,`<b>${cell("seconds",1)}</b>`]}));
+}
+function paired(){
+  const a=$("left").value,b=$("right").value;
+  const p=d.pairs.find(p=>[p.left,p.right].includes(a)&&[p.left,p.right].includes(b));
+  $("common").textContent="";
+  if(!p||a===b){$("paired").innerHTML="请选择两个不同方案。";return}
+  const rev=p.left!==a, vals=k=>{const v=p.metrics[k];return rev?[v.right,v.left]:[v.left,v.right]};
+  const both=p.metrics.total.observations;
+  $("common").textContent=`总量配对 ${both.length} 例 · ${both.map(o=>o.case).join("、")}`;
+  const keys=["total","fresh","seconds"];
+  $("paired").innerHTML=`<p>对照相对基准　${keys.map(k=>{
+    const [x,y]=vals(k), count=p.metrics[k].observations.length;
+    return `${schema[k]} <strong>${x==null?"—":sign(y-x,k==="seconds"?1:0)}</strong> ${x>0?`（${n(y/x,2)} 倍）`:""}${count!==both.length?` · ${count} 例`:""}`;
+  }).join("　")}</p>
+  <details><summary>展开逐指标配对与样本范围</summary>${table(["指标","基准均值","对照均值","差值","共同案例"],Object.keys(schema).map(k=>{
+    const [x,y]=vals(k);return [schema[k],n(x,2),n(y,2),x==null?"—":sign(y-x,2),p.metrics[k].observations.map(o=>esc(o.case)).join("、")||"—"]
+  }))}</details>`;
+}
+
+function media(m){
+  if(!m)return "媒体记录缺失";
+  if(!m.requests)return "无媒体请求";
+  const spans=k=>m.ranges[k].map(([a,b])=>`${n(a,2)}–${n(b,2)}`).join("、")||"—";
+  return `共 ${m.requests} 次请求，续页 ${n(m.continuation)} 次，失败 ${m.failed} 次。成功请求的不同起止区间 ${m.distinct} 个，
+  合并重叠后 ${n(m.seconds.any,2)} 秒。<br>音频 ${spans("audio")} 秒 · 画面 ${spans("frames")} 秒
+  <details><summary>逐页请求 · 起止时间为请求范围，不能证明完整收看</summary>
+  ${table(["日志行","类型","起点","终点","请求内容","帧率","状态"],m.pages.map(p=>[n(p.line),p.cursor==null?"未知":p.cursor?"续页":"初始请求",n(p.start,2),n(p.end,2),
+  p.channels.map(c=>c==="audio"?"音频":"画面").join("＋")||"未知",n(p.fps,3),!p.ok?"失败":p.valid?"完成":"区间异常"]))}</details>`;
+}
+function detail(r){
+  const v=r.visual;
+  return `<div class="more"><b>${esc(r.case)}　${full(scheme(r.scheme))}</b>
+  <p>${r.warnings.length?`<span class="warn">${r.warnings.join(" · ")}</span><br>`:""}
+  任务 ${n(r.task_chars)} 字符 · 成稿去空白文本约 ${n(r.report?.characters)} 字符 · ${n(r.report?.headings)} 个标题。
+  ${v?`浏览器${v.status}，${n(v.shots)} 张截图，${n(v.flags)} 条提示。`:"未导入浏览器检查。"}六维评审未导入。</p>
+  ${r.attempts.map(a=>`<p>尝试 #${a.attempt} · 用量来自${a.source} · 合计 ${n(a.tokens.total)} · 完成回执行 ${a.lines.join("、")||"—"} · 日志错误事件 ${n(a.errors)}<br>${media(a.media)}</p>`).join("")}
+  <small>用编号 ${r.id} 在 runs.csv 定位任务目录，在 attempts.csv 核对尝试日志。日志错误事件不直接等于生成失败。</small></div>`;
+}
+function records(open){
+  const rows=d.rows.filter(r=>(!$("pickCase").value||r.case===$("pickCase").value)&&
+    (!$("pickScheme").value||r.scheme===$("pickScheme").value)&&(!$("pickState").value||r.state===$("pickState").value));
+  $("runCount").textContent=`显示 ${rows.length} / ${d.rows.length} 次运行。点编号查看重试、原始行号、媒体续页与合并区间。媒体列为末次尝试，请求 / 续页。`;
+  const cols=["编号 · 案例","方案","状态","重试",...Object.values(schema),"媒体","浏览器"];
+  $("runs").innerHTML=rows.length?table(cols,rows.flatMap(r=>{
+    const m=r.attempts.at(-1).media;
+    const fields=[`<button class="link" data-open="${r.id}" aria-expanded="${r.id===open}">${r.id} · ${esc(r.case)} ${r.id===open?"−":"＋"}</button>`,
+      title(r.scheme)+muted(r.scheme),`<span class="${r.eligible?"":"warn"}">${states[r.state]}${r.warnings.length?" *":""}</span>`,n(r.retries),
+      ...Object.keys(schema).map(k=>n(r.metrics[k],k==="seconds"?1:0)),
+      m?`${n(m.requests)} / ${n(m.continuation)}`:"—",r.visual?.status||"—"];
+    return [tr(cols,fields,r.id===open?"open":""),r.id===open?`<tr class="detail"><td colspan="${cols.length}">${detail(r)}</td></tr>`:""];
+  })):empty("没有符合当前筛选的运行。可重置筛选。");
+  const repeated=d.samples.filter(g=>g.used.length>1&&g.used.some(i=>rows.some(r=>r.id===i)));
+  $("repeat").innerHTML=repeated.length?`<h3>同案重复生成</h3>
+  <p class="muted">范围及样本标准差只描述生成波动，与同稿复评误差分开。少于两次有效观测不估标准差。</p>
+  ${table(["案例 · 方案","运行","总量范围","总量标准差","秒数范围","秒数标准差"],repeated.map(g=>{
+    const m=g.stats.total,t=g.stats.seconds;return [esc(g.case)+" · "+title(g.scheme),g.used.join("、"),`${n(m.min)}–${n(m.max)}`,n(m.sd,1),`${n(t.min,1)}–${n(t.max,1)}`,n(t.sd,1)]
+  }))}`:empty("当前范围没有可比较的重复生成。");
+}
+const voteText=(p,format)=>p.length? (p.length>1?"平局 · ":"")+p.map(format).join("、"):"均未选";
+function evidence(){
+  const count=d.judges.reduce((a,j)=>a+j.valid,0);
+  $("evidenceCount").textContent=`有效盲读 ${count} 轮 · 浏览器有记录 ${d.rows.filter(r=>r.visual).length} 份 · 本批未载入六维评分`;
+  $("notes").innerHTML=d.notes.filter(a=>a.text).map(a=>`<article><h3><code>${a.id}</code>　${esc(a.title)}</h3><p>${esc(a.text)}</p></article>`).join("");
+  $("noteHint").hidden=!$("notes").children.length;
+  const show=id=>runs.has(id)?title(runs.get(id).scheme):"未关联";
+  $("blind").innerHTML=`<h3>匿名读稿 · 阅读体验与转写保真分列</h3>`+(!d.judges.length?empty("未发现盲读结果。浏览器渲染不能代替语义评审。"):
+    `<p class="muted">只核对转写与成稿，未评版式。按案例、候选集和评委设置分组。首选一致时，单篇的阅读或保真判读仍可能有分歧。引文和来源单元可定位，仍需核对论断是否成立。未完成或定位失败的整轮不计偏好。</p>
+    ${table(["案例","匿名顺序","有效 / 全部","逐轮首选","首选复判","平局","均未选","分项分歧"],d.judges.map(j=>[
+      esc(j.case)+muted(j.rounds.map(r=>r.id).join(" · ")),j.order,`${j.valid} / ${j.rounds.length}`,
+      j.rounds.map(r=>r.state==="complete"?voteText(r.pick,id=>button(id,id+" "+show(id))):states[r.state]).join(" → "),
+      `<span class="${j.result==="分歧"?"warn":""}">${j.result}</span>`,j.ties,j.none,j.valid<2?"—":j.differences.map(i=>show(i.run)+" · "+(i.field==="facts"?"保真":"阅读")).join("<br>")||"无"]))}
+    <details><summary>展开匿名编号、逐稿判读和来源定位</summary>
+    ${table(["轮次与案例","匿名位","成稿","阅读","保真","来源定位","首选"],d.judges.flatMap(j=>j.rounds.flatMap(r=>r.items.map(i=>[
+      `${r.id} · ${esc(j.case)} · ${states[r.state]}`,i.tag,runs.has(i.run)?button(i.run,i.run+" "+show(i.run)):"未关联",
+      i.reading||"—",i.facts||"—",i.unit||"未核准",r.state==="complete"?(r.pick.includes(i.run)?(r.pick.length>1?"并列":"是"):"否"):"—"]))))}</details>`);
+}
+function calibration(){
+  if(d.controls.length){
+    $("controls").innerHTML=`<h3>换位对照题</h3><p class="muted">由已有核查便笺逐行转录。每轮先按左、右次序列两句，再标出所选句。题目与成稿分开统计。</p>
+    ${table(["题目","维度","位置检查","逐轮结果","预期","判读"],d.controls.map(c=>{
+      const match=c.rounds.every(r=>(r.pick.length===2?"平局":r.pick[0])===c.expected);
+      return [esc(c.title)+muted(c.source+" · 行 "+c.rounds.map(r=>n(r.line)).join("、")),esc(c.axis),c.order,
+        c.rounds.map(r=>esc(r.order.join(" / "))+" → "+(r.pick.length>1?"平局":esc(r.pick[0]))).join("<br>"),
+        esc(c.expected),c.result+(match?" · 符合":" · <span class='warn'>偏离预期</span>")]
+    }))}`;
+  }
+  $("histories").innerHTML=d.history.length?`<h3>历史六维复算</h3>
+    <p class="muted">0–6 分，沿用原权重。同稿同评委的有效轮次两两取绝对差，稿内平均后按稿等权。方案均分只取各方共同有效的评审轮，先在每个生成轮次内平均，再对生成轮次和案例依次等权。分差为最高减最低，误差为同稿复评平均绝对差，两者均为描述值。</p>`+
+    d.history.map(h=>`<h3>${esc(h.title)}</h3><p class="muted">${h.reports} 份稿 · ${h.rounds.length} 轮评审 · 排除 ${h.invalid} 轮。与本批成稿独立。</p>
+    ${table(["维度",...h.variants.map(esc),"共同轮 / 剔除","分差","复评误差","复评稿 / 对数"],
+      Object.values(h.axes).map(a=>[esc(a.label),...a.means.map(fixed),`${a.used.length} / ${a.excluded}`,fixed(a.spread),
+        `<b>${fixed(a.mae)}</b>`,`${a.reports} / ${a.pairs}`]))}
+    <details><summary>核对逐轮有效性与原数组位置</summary>
+    ${table(["报告 / 评审序号","案例","版本","轮号","判定",...Object.values(h.axes).map(a=>esc(a.label))],h.rounds.map(r=>[
+      `${n(r.row)} / ${n(r.review)}`,esc(r.case),esc(r.variant),n(r.round),r.excluded?`<span class="warn">${esc(r.excluded)}</span>`:"按维取值",...Object.keys(h.axes).map(k=>fixed(r.scores[k]))]))}</details>`).join(""):empty("未载入历史六维评分。");
+}
+function reset(){for(const id of ["pickScheme","pickCase","pickState"])$(id).value=""}
+$("title").textContent=document.title=d.title;
+$("summary").textContent=d.summary;
+$("created").textContent=d.created.slice(0,16).replace("T"," ")+" · 离线快照";
+$("experiment").hidden=!d.rows.length;
+$("nav").innerHTML=(d.rows.length?'<a href="#overview">总表</a><a href="#evidence">证据核对</a><a href="#records">逐案记录</a>':"")+'<a href="#reliability">评审校准</a>';
+calibration();
+if(d.rows.length){
+  $("overview").hidden=!d.schemes.length;
+  const choices=options(d.schemes.map(s=>[s.id,full(s)]));
+  $("pickCase").innerHTML=options([["","全部案例"],...d.cases.map(c=>[c,esc(c)])]);
+  $("pickScheme").innerHTML='<option value="">全部方案</option>'+choices;
+  $("pickState").innerHTML=options([["","全部状态"],...Object.entries(states)]);
+  for(const id of ["pickCase","pickScheme","pickState"])$(id).onchange=()=>records();
+  $("reset").onclick=()=>{reset();records()};
+  $("states").innerHTML=table(["方案","全部","有效","进行中","失败","未完成","无效","重试","总量有值 / 有效"],
+  d.schemes.map(s=>[full(s),s.runs,s.eligible,s.states.running,s.states.failed,s.states.incomplete,
+     s.states.invalid,s.retries,`${s.metrics.total.runs} / ${s.eligible}`]))+
+     (d.blocked.length?`<p class="warn">视频标识冲突，排除配对 · ${d.blocked.map(esc).join("、")}</p>`:"");
+  $("left").innerHTML=$("right").innerHTML=choices;
+  $("left").value=d.focus[0]||d.schemes[0]?.id||"";
+  $("right").value=d.focus[1]||d.schemes.find(s=>s.id!==$("left").value)?.id||"";
+  $("left").onchange=$("right").onchange=paired;
+  $("compare").hidden=d.schemes.length<2;
+  $("shared").onclick=()=>overview(true);$("all").onclick=()=>overview(false);
+  document.addEventListener("click",e=>{
+    const el=e.target.closest("button");if(!el)return;
+    const {scheme,open,run}=el.dataset;
+    if(open){records(el.getAttribute("aria-expanded")==="true"?null:open);document.querySelector(`[data-open="${open}"]`).focus({preventScroll:true})}
+    if(scheme||run){reset();$("pickScheme").value=scheme||runs.get(run).scheme;
+       if(run)$("pickCase").value=runs.get(run).case;
+       records(run);$("records").scrollIntoView()}
+  });
+  overview(common.length>0);paired();records();evidence();
+}
+</script>
+</html>

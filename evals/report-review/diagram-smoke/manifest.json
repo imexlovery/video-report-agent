@@ -1,0 +1,9 @@
+{
+  "cases": [{
+    "id": "route",
+    "variants": [
+      {"name": "A", "run": "a"},
+      {"name": "B", "run": "b"}
+    ]
+  }]
+}

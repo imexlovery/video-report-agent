@@ -1,0 +1,5 @@
+[
+  {"case":"fan","variant":"A","check":"fidelity.logic","want":"pass"},
+  {"case":"fan","variant":"A","check":"video.order","want":"fail","input_status":"missing"},
+  {"case":"fan","variant":"B","check":"video.order","want":"pass","input_status":"unknown"}
+]
