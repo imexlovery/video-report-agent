@@ -17,7 +17,7 @@ from .asr import AsrError, transcribe_audio
 from .audio import AudioExtractionError, extract_audio
 from .bilibili_subtitles import SubtitleError, fetch_subtitles, validate_sources
 from .diagram import diagram_model_config
-from .failures import asr_failure
+from .failures import UnintelligibleContent, asr_failure
 from .ingest import (
     BilibiliSource,
     UrlIngestError,
@@ -28,7 +28,7 @@ from .ingest import (
     subtitle_snapshot_name,
 )
 from .media_config import is_mlx_model, resolve_media_config
-from .paraformer import CloudAsrError, ParaformerBackend
+from .paraformer import CloudAsrError
 from .pi import PI_AGENT_DIR, PiError, PiRunner, initialize_pi_config
 from .report_image import render_report_image
 from .report_runtime.bridge import NativeFailure, validate_route
@@ -150,8 +150,8 @@ def create_run(
     if external and (transcript_mode != "auto" or visual_enhancement):
         raise ValueError("此平台仅支持自动选源，暂不支持画面增强。")
     if transcript_mode == "auto" and asr_backend is None:
+        asr_model = asr_model or os.getenv("ASR_MODEL") or None
         asr_backend = "mlx" if asr_model and is_mlx_model(asr_model) else "paraformer"
-        asr_model = asr_model or ParaformerBackend.default_model
     media_config = (
         resolve_media_config(
             asr_backend,
@@ -924,7 +924,9 @@ def generate(
             category = "IMPLEMENTATION_FAILURE"
         code, message = category, str(exc)
         diagnostics = {}
-        if isinstance(exc, CloudAsrError):
+        if isinstance(exc, UnintelligibleContent):
+            category, code = "INPUT_REJECTED", exc.code
+        elif isinstance(exc, CloudAsrError):
             code, message = asr_failure(exc)
             diagnostics = {
                 "http_status": exc.http_status,

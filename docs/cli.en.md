@@ -47,7 +47,7 @@ These instructions use Pi 0.85.0, the project's adapter baseline. `uv sync` does
 
 Edit `.env` in the directory where you run the CLI and supply the report-model credentials. The standalone CLI defaults to DeepSeek V4.1 Flash. To switch, set both `PI_PROVIDER` and `PI_MODEL`. Exported shell variables take precedence.
 
-Automatic source selection falls back to Paraformer V2 when no subtitles are usable. Cloud transcription requires `DASHSCOPE_API_KEY` at that point. On both Bilibili and YouTube, pass `--asr-model qwen-audio-3.1-asr-flash-filetrans` to use Qwen for one run. Manual source selection uses the `ASR_BACKEND` and `ASR_MODEL` settings below. Passing only `--asr-backend` also reads `ASR_MODEL`. Make sure it matches the backend or pass a matching `--asr-model` as well.
+When subtitles are unavailable, automatic selection uses `--asr-model`, then `ASR_MODEL`, then Paraformer V2 (zh, en, ja, yue, ko, de, fr, ru). Cloud transcription requires `DASHSCOPE_API_KEY` at that point. On both Bilibili and YouTube, pass `--asr-model qwen-audio-3.1-asr-flash-filetrans` to use Qwen for one run. Manual source selection uses the `ASR_BACKEND` and `ASR_MODEL` settings below. Passing only `--asr-backend` also reads `ASR_MODEL`. Make sure it matches the backend or pass a matching `--asr-model` as well.
 
 ```dotenv
 PI_PROVIDER=deepseek

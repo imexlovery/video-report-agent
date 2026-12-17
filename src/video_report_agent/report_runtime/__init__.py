@@ -534,6 +534,8 @@ class Session:
                 final_model=last.get("model") or self.model,
                 failure_category=None
                 if state == "ok"
+                else "input_rejected"
+                if self.stages and self.stages[-1].get("status") == "aborted"
                 else last.get("failure_category") or "agent_error",
             )
 

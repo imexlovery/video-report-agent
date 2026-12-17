@@ -152,7 +152,6 @@ def test_auto_reaches_asr_only_after_captions_unavailable(tmp_path, monkeypatch,
     calls = []
     monkeypatch.delenv("BILIBILI_SUBTITLE_BROWSER", raising=False)
     monkeypatch.setenv("ASR_BACKEND", "paraformer")
-    # A stale deployment override must not change the auto fallback default.
     monkeypatch.setenv("ASR_MODEL", "qwen-audio-3.1-asr-flash-filetrans")
     monkeypatch.setenv("DASHSCOPE_API_KEY", "test-key")
 
@@ -210,12 +209,9 @@ def test_auto_reaches_asr_only_after_captions_unavailable(tmp_path, monkeypatch,
 
     def asr(*a, **kw):
         calls.append("asr")
-        assert kw["backend"] == "paraformer" and kw["model"] == "paraformer-v2"
-        assert kw["language"] == "zh"
-        assert kw["parameters"] == {
-            "channel_id": [0], "language_hints": ["zh", "en"],
-            "timestamp_alignment_enabled": True, "disfluency_removal_enabled": False,
-        }
+        assert kw["backend"] == "paraformer" and kw["model"] == QWEN_FILETRANS_MODEL
+        assert kw["language"] == "auto"
+        assert kw["parameters"] == {"channel_id": [0], "keep_dialect": True}
         segments = [
             {"ordinal": 0, "start_ms": 0, "end_ms": 2000, "text": "合成语音文字稿", "words": []}
         ]
@@ -223,7 +219,7 @@ def test_auto_reaches_asr_only_after_captions_unavailable(tmp_path, monkeypatch,
             segments=segments,
             to_dict=lambda: {
                 "backend": "paraformer",
-                "model": "paraformer-v2",
+                "model": QWEN_FILETRANS_MODEL,
                 "segments": segments,
             },
         )
@@ -360,3 +356,17 @@ def test_second_usable_author_track_wins_before_ai(monkeypatch):
     assert result["sources"]["subtitle_track"]["track_id"] == "2"
     assert "error_code" not in result["sources"]["subtitle_track"]
     assert result["sources"]["bilibili_ai"]["status"] == "SKIPPED"
+
+
+def test_multilingual_default_separates_old_cache(tmp_path, monkeypatch):
+    from video_report_agent.reuse import cache_key, same_asr_config
+
+    monkeypatch.delenv("ASR_MODEL", raising=False)
+    run = pipeline.create_run(tmp_path, URL, transcript_mode="auto", transcript_only=True)
+    current = json.loads((run / "input.json").read_text())
+    assert current["asr_model"] == "paraformer-v2"
+    old = dict(current, asr_language="zh",
+               asr_parameters=dict(current["asr_parameters"], language_hints=["zh", "en"]))
+    assert not same_asr_config(old, current)
+    for kind in ("asr", "transcript"):
+        assert cache_key(kind, old) != cache_key(kind, current)

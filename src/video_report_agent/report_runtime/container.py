@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+from ..failures import UnintelligibleContent
 from ..report_content import _read_video_description
 from ..task_container import IMAGE_PYTHON, launch_command, wait_for_cleanup
 from . import config, scope
@@ -173,6 +174,8 @@ def run_isolated(run, metadata, video):
         expires = time.time() + max(0, deadline - time.monotonic())
         process.communicate(json.dumps([settings, expires]).encode())
         wait_for_cleanup(run)
+        if (stage / "unintelligible").is_file():
+            raise UnintelligibleContent()
         if (stage / "invalid-movie").is_file():
             from ..ingest import UrlIngestError
 
@@ -203,6 +206,9 @@ def main():
         generate_report(
             root, json.loads((root / "input.json").read_text()), video if video.exists() else None
         )
+    except UnintelligibleContent:
+        (root / "unintelligible").touch()
+        return 1
     except (InvalidMovie, UrlIngestError):
         (root / "invalid-movie").touch()
         return 1

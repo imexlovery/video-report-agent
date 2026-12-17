@@ -1,9 +1,16 @@
 """Stable failure codes and safe, actionable public descriptions."""
 
 
+class UnintelligibleContent(RuntimeError):
+    code = "TRANSCRIPT_UNINTELLIGIBLE"
+
+    def __init__(self):
+        super().__init__("未能有效识别视频内容。请换用原声清晰或有准确字幕的视频。")
+
+
 def asr_failure(error):
     code, http = error.provider_code, error.http_status
-    if code == "SUCCESS_WITH_NO_VALID_FRAGMENT":
+    if code == "SUCCESS_WITH_NO_VALID_FRAGMENT" or error.detail == "empty_transcript":
         return (
             "ASR_NO_VALID_SPEECH",
             "未检测到有效人声，无法生成报告。请更换包含清晰人声或可用字幕的视频。",

@@ -223,14 +223,14 @@ def transcribe_audio(
     audio_path: Path,
     *,
     model: str,
-    language: str = "zh",
+    language: str | None = None,
     backend: str = "mlx",
     base_url: str | None = None,
     parameters: dict | None = None,
     task_path: Path | None = None,
 ) -> AsrRun:
     if backend == "mlx":
-        return MlxWhisperBackend(model).transcribe(audio_path, language)
+        return MlxWhisperBackend(model).transcribe(audio_path, language or "zh")
     if backend == "paraformer":
         from .paraformer import ParaformerBackend
 

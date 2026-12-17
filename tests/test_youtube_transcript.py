@@ -94,7 +94,7 @@ def test_subtitle_only_uses_author_then_original_auto(
         monkeypatch.setattr(pipeline, name, unselected)
     run = pipeline.create_run(tmp_path, WATCH, transcript_mode="auto", transcript_only=True)
     config = json.loads((run / "input.json").read_text())
-    assert config["asr_model"] == "paraformer-v2" and config["asr_language"] == "zh"
+    assert config["asr_model"] == "paraformer-v2" and config["asr_language"] == "auto"
     status = pipeline.generate(run)
     assert status["state"] == "TRANSCRIPT_READY"
     assert status["transcript_source_status"]["subtitle_track"]["track_kind"] == (
@@ -127,14 +127,14 @@ def test_no_usable_youtube_subtitle_uses_paraformer_v2(tmp_path, monkeypatch):
 
     def recognize(_audio, **options):
         assert options["backend"] == "paraformer" and options["model"] == "paraformer-v2"
-        assert options["language"] == "zh"
+        assert options["language"] == "auto"
         assert options["parameters"] == {
-            "channel_id": [0], "language_hints": ["zh", "en"],
+            "channel_id": [0], "language_hints": ["zh", "en", "ja", "yue", "ko", "de", "fr", "ru"],
             "timestamp_alignment_enabled": True, "disfluency_removal_enabled": False,
         }
         return AsrRun(
             engine="paraformer", backend="paraformer", provider="dashscope",
-            model="paraformer-v2", language="zh", elapsed_ms=1, raw_result={},
+            model="paraformer-v2", language="auto", elapsed_ms=1, raw_result={},
             segments=(AsrSegment(ordinal=1, start_ms=0, end_ms=900, text="Hola"),),
         )
 

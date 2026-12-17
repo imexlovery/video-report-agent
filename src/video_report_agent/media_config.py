@@ -10,7 +10,7 @@ OCR_MODEL = "PP-OCRv6-small-onnxruntime"
 QWEN_FILETRANS_MODEL = "qwen-audio-3.1-asr-flash-filetrans"
 PARAFORMER_PARAMETERS = {
     "channel_id": [0],
-    "language_hints": ["zh", "en"],
+    "language_hints": ["zh", "en", "ja", "yue", "ko", "de", "fr", "ru"],
     "timestamp_alignment_enabled": True,
     "disfluency_removal_enabled": False,
 }
@@ -38,6 +38,18 @@ def cloud_asr_parameters(model):
     )
 
 
+def asr_language(model, parameters):
+    if model == QWEN_FILETRANS_MODEL:
+        return "auto"
+    # Runs created before multilingual support retain their frozen zh/en settings.
+    if (
+        model == "paraformer-v2"
+        and parameters.get("language_hints") == PARAFORMER_PARAMETERS["language_hints"]
+    ):
+        return "auto"
+    return "zh"
+
+
 def is_mlx_model(model):
     return "whisper" in model.lower() or os.path.isdir(model)
 
@@ -58,8 +70,7 @@ def resolve_media_config(
         MlxWhisperBackend.default_model if backend == "mlx" else ParaformerBackend.default_model
     )
     model = asr_model or os.getenv("ASR_MODEL") or default
-    if backend == "paraformer":
-        cloud_asr_parameters(model)
+    parameters = cloud_asr_parameters(model) if backend == "paraformer" else {}
     if backend == "mlx" and not is_mlx_model(model):
         raise ValueError("mlx backend requires a Whisper repository or local model directory")
     ocr = ocr_backend or os.getenv("OCR_BACKEND") or "rapidocr"
@@ -83,8 +94,8 @@ def resolve_media_config(
         "asr_backend": backend,
         "asr_provider": "local" if backend == "mlx" else "dashscope",
         "asr_model": model,
-        "asr_language": "auto" if model == QWEN_FILETRANS_MODEL else "zh",
-        "asr_parameters": {} if backend == "mlx" else cloud_asr_parameters(model),
+        "asr_language": asr_language(model, parameters),
+        "asr_parameters": parameters,
         "asr_base_url": None if backend == "mlx" else base,
         "ocr_backend": ocr,
         "ocr_model": OCR_MODEL,

@@ -12,6 +12,7 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from ..failures import UnintelligibleContent
 from ..next_report.evidence import Evidence
 from ..next_report.render import Article
 from ..trace import RunTrace
@@ -532,6 +533,10 @@ class Writer:
             "你是本次报告的唯一作者。当前任务是选择下一步。你的答复会交给报告程序，"
             "它负责执行动作并把结果发回来。下列写作要求只约束提交的正文。",
             writing,
+            '先判断材料能否支撑报告。任何语言只要能理解主旨，就用简体中文写作。'
+            '少量错词、外语或局部缺失不构成终止理由。若已读材料大面积乱码、只有标题简介可懂，'
+            '或原片音画也不足以判断主旨，立即只返回 {"action":"abort","reason":"TRANSCRIPT_UNINTELLIGIBLE"}，'
+            '不要查词、绘图或猜写。分段原片尚有可读部分时先继续阅读。',
             *(s.hints if self.attachments is s.media else []),
             "已掌握充分证据时直接交稿。若数字口径、发言人或因果不清，先用可用工具查证再落笔。"
             "关键条件有冲突时可追查别处，仍无依据就明确保留分歧。"
@@ -689,7 +694,7 @@ class Writer:
             )
         rules.extend((self.feedback, f"含本轮还可回答 {remaining} 次。"))
         if remaining == 1:
-            rules.append("最后一轮，请直接 submit 或修改后当轮提交。")
+            rules.append("最后一轮，请直接 submit 或修改后当轮提交，材料不可理解时仍须 abort。")
         elif s.verify and not s.windows:
             rules.append(f"如果要看原片，现在只回复 {media_tools} 请求，程序会提供素材。")
         return "\n".join(rules)
@@ -702,6 +707,9 @@ class Writer:
             action = json.loads(first)
         if not isinstance(action, dict) or not isinstance(action.get("action"), str):
             raise ValueError("需要一个 JSON 动作或完整正文")
+        if action == {"action": "abort", "reason": UnintelligibleContent.code} and not body.strip():
+            row.update(name="abort", status="aborted", reason=UnintelligibleContent.code)
+            raise UnintelligibleContent()
         name = action.pop("action")
         tool = self.tools.get(name)
         if not tool:

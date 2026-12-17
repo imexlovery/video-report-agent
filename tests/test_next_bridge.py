@@ -449,3 +449,74 @@ def test_authenticated_captions_keep_prepared_description(tmp_path, monkeypatch,
     store = Store(tmp_path / "state.sqlite3", initialize=False)
     assert store.run(run.name)["input"]["description"] == "<测试简介>"
     assert "&lt;测试简介&gt;" in store.html(run.name)
+
+
+@pytest.mark.parametrize("clear", [False, True])
+def test_foreign_material_or_unintelligible(tmp_path, monkeypatch, clear):
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-primary")
+    monkeypatch.setenv("VREPORT_NEXT_STRATEGY", "agent")
+    material = source()
+    line = "기차는 오전 열 시에 출발합니다." if clear else "哦的啊哦哦的啊嗯啊"
+    material["snapshot"]["sources"]["subtitle_track"]["body"][0]["content"] = line
+    calls = []
+
+    def respond(model, effort, prompt, media, limit):
+        calls.append(prompt)
+        assert line in prompt and "TRANSCRIPT_UNINTELLIGIBLE" in prompt
+        return dict(
+            model=model, status="completed",
+            text=('<h1>列车时刻</h1><p data-source-units="unit-000001">列车上午十点出发。</p>'
+                  if clear else '{"action":"abort","reason":"TRANSCRIPT_UNINTELLIGIBLE"}'),
+            usage=dict(input_tokens=100, output_tokens=8, total_tokens=108),
+        )
+
+    monkeypatch.setattr(providers.api, "responses", lambda *args, **kwargs: respond)
+    spec = config.selection("gpt-6.2-sol", "high", provider=config.RESPONSES)
+    run = pipeline.create_run(
+        tmp_path, URL, runtime_name="next", transcript_mode="auto", prepared_source=material,
+        hosted=True, model_selection=spec,
+        next_fallback=dict(spec, model="gpt-6.1-terra", thinking="medium"),
+    )
+    result = pipeline.generate(run, render_image=False)
+    assert len(calls) == 1, result
+    if clear:
+        assert result["state"] == "RENDERED", result
+        assert "列车上午十点出发" in (run / "report.html").read_text()
+    else:
+        assert result["state"] == "FAILED", result
+        assert result["error_code"] == "TRANSCRIPT_UNINTELLIGIBLE", result
+        assert result["error_category"] == "INPUT_REJECTED"
+        assert not (run / "report.html").exists()
+
+
+def test_abort_crosses_isolation_boundary(tmp_path, monkeypatch):
+    import io
+    import sys
+
+    from video_report_agent.failures import UnintelligibleContent
+    from video_report_agent.report_runtime import container
+
+    (tmp_path / "transcript.md").write_text("合成材料")
+    monkeypatch.setattr(container, "validate_route", lambda _: None)
+    monkeypatch.setattr(container, "task_settings", lambda _: {})
+    monkeypatch.setattr(container, "launch_command", lambda *a, **kw: ["--name", "test"])
+    monkeypatch.setattr(container, "wait_for_cleanup", lambda run: (run / "task-supervisor.pid").unlink())
+
+    def abort(*args):
+        raise UnintelligibleContent()
+
+    class Process:
+        pid = 123
+
+        def communicate(self, data):
+            with monkeypatch.context() as child:
+                child.chdir(tmp_path / ".next-job")
+                child.setattr(sys, "stdin", io.BytesIO(data))
+                child.setenv("HOME", str(tmp_path))
+                self.returncode = container.main()
+
+    monkeypatch.setattr(container, "generate_report", abort)
+    monkeypatch.setattr(container.subprocess, "Popen", lambda *a, **kw: Process())
+    with pytest.raises(UnintelligibleContent):
+        container.run_isolated(tmp_path, {"next_runtime": {}}, None)
+    assert not (tmp_path / ".next-job").exists()
