@@ -172,8 +172,41 @@ def test_source_pacing_does_not_assume_local_limits_on_server(movie):
     assert "bookmark" in local.instructions(True)
     assert "bookmark" not in local.instructions(True, False)
     server = Original(long, True).instructions(True)
-    assert "video_read" in server and "特稿" in server
+    assert "video_read" in server and "特稿" not in server
+    assert "特稿" in local.instructions(True)
     assert all(x not in server for x in ("movie.watch", "倍速", "excerpt", "ranges"))
+
+
+@pytest.mark.parametrize("client", [True, False])
+@pytest.mark.parametrize("seconds", [90, 3900])
+def test_video_read_standard_follows_original_order(tmp_path, movie, client, seconds):
+    from video_report_agent.next_report.evidence import Evidence
+    from video_report_agent.report_runtime.agent import Writer
+
+    s = Session(
+        tmp_path, None, config.ASTRA, "low", native=True, provider=config.RESPONSES,
+        client_video=client, strategy="agent",
+    )
+    s.original = Original(Movie(movie.path, seconds, 640, 360), True, stills=True, client=client)
+    s.media = [dict(type="original_mp4", source=s.original)]
+    writer = Writer(s, repair=True)
+    first = writer.prompt(4)
+    writer.notes = ["5 绿灯亮起"]
+    resumed = writer.prompt(3)
+    assert "5 绿灯亮起" in resumed
+    for text in (first, resumed):
+        assert "沿用原片讲述和展示的顺序" in text and "每项单独绑定" in text
+        assert "交代全片范围" in text and "具体发现和意义" not in text
+        assert "概览帧没拍清" in text and "单人自述保持第一人称视角" in text
+        assert "data-source-units" in text and "video_read" in text
+        for old in ("合并散落", "分散的解释", "按读者的问题", "连贯特稿", "接回对应问题"):
+            assert old not in text
+
+    s.brief = True
+    s.original.stills = False
+    brief = Writer(s, repair=True).prompt(3)
+    assert "本片速览" in brief and "沿用原片讲述" not in brief
+    assert "合并散落" in Evidence.writing_rules(standard=True)
 
 
 def test_review_player_is_opt_in_and_excluded_from_the_reading_copy(tmp_path, movie):
@@ -1484,6 +1517,7 @@ def test_light_original_keeps_frame_checks_and_reflows_only_embedded_images(
     article = s.run(None, video=movie.path, original=True, stills=True, attribution=ORIGIN)
     assert s.stages[0]["missing_frames"] == [5]
     prompt = (s.output / "request-1.txt").read_text()
+    assert "写出具体发现和意义" in prompt
     assert "轻量图文精读" in prompt and "still-side" in prompt and "viewpoints" not in prompt
     html = (s.output / "report.html").read_text()
     assert 'class="masthead"' in html and "原片 00:20" in html and "分钟读完" in html

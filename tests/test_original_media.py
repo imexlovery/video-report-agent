@@ -154,7 +154,10 @@ def test_segmented_upload_one_reference_per_turn(tmp_path, monkeypatch, fail):
         if fail in {"resume", "no_spare"} and events == ["upload-file-a", "read-file-a"]:
             raise httpx.RemoteProtocolError("fixture")
         text = "3 观察到红灯"
+        if key == "file-a":
+            assert "每个独立条目" in msg[0]["text"]
         if key == "file-b":
+            assert "沿用原片讲述和展示的顺序" in msg[0]["text"]
             assert text in msg[0]["text"] and "9.000000" in msg[0]["text"]
             text = '<h1>信号</h1>\n<p data-source-units="3 12">灯变了。</p>'
         media = dict(frames=[dict(timestamp_seconds=3.1)])

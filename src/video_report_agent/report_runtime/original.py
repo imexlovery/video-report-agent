@@ -436,14 +436,16 @@ class Original:
                             "长段连听，难辨处单独核实。画面没有变化就不反复采集。"
                             "也可用 every 或 at 配合 excerpt 分布试听，不推断未读的经过。"
                         )
+        chronological = self.hosted and not brief
+        if not chronological:
+            text += "标题直接写发现或动作，确有疑问才问，别连续设问。"
         text += (
-            "标题直接写发现或动作，确有疑问才问，别连续设问。"
             "用日常话讲清谁做了什么、结果怎样。换人、换对象或换轮次就点明，少用含混的代词。"
             "让否定和条件紧挨动作，写清前后状态与判断信号。"
             "难处先用原例讲清中间一步，再给术语。宁删重复，不省因果。"
             "交稿前顺读一遍，删去预告、套话和重复表态。"
         )
-        if self.movie.duration > 3600 and not brief:
+        if self.movie.duration > 3600 and not brief and not chronological:
             text += (
                 "长片写成连贯特稿。保留各条主线，把后来出现的反驳和条件接回原判断。"
                 "对谈写清各自处境和回应，少写转述套语。同一情节选最能说明问题的时刻定位。"
@@ -454,6 +456,11 @@ class Original:
             frames = sorted({int(t) for r in self.reads for t in r.get("frames", [])})
             text += f"此前有原声返回的请求区间 {merged(audio)}，取过画面的秒数 {frames}。"
         if self.stills:
+            if chronological:
+                text += (
+                    "优先取能帮读者认出对象、看清关键细节或判断前后变化的画面。"
+                    "概览帧没拍清时，回到对应时段补看。图注指出细节，正文解释意义。"
+                )
             text += (
                 "由你判断哪些画面值得读者亲眼辨认，配图数量由内容决定。"
                 "看图能辨认动作、状态、位置、读数、表情或论据时，把对应原片帧放在相关段落旁。"

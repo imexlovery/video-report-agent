@@ -72,13 +72,22 @@ class Evidence:
                 raise ValueError(f"冲突指向无效，见 {obs.id}")
 
     @staticmethod
-    def writing_rules(*, standard=False, original=False) -> str:
+    def writing_rules(*, standard=False, original=False, chronological=False) -> str:
         rules = Path(__file__).with_name("writing.txt").read_text()
         if standard:
             # Share the editorial guidance, replacing only the plain fragment contract.
             editorial, _ = rules.rsplit("\n\n", 1)
             mode = "light.txt" if original else "standard.txt"
-            rules = editorial + "\n\n" + Path(__file__).with_name(mode).read_text()
+            format_rules = Path(__file__).with_name(mode).read_text()
+            if original and chronological:
+                # Replace both thematic introductions, keep shared prose and HTML rules.
+                timeline = Path(__file__).with_name("chronological.txt").read_text().strip()
+                editorial = timeline + "\n\n" + editorial.split("\n\n", 1)[1]
+                format_rules = format_rules.split("\n\n", 1)[1]
+            if original:
+                lead = "交代全片范围" if chronological else "写出具体发现和意义"
+                format_rules = format_rules.format(lead=lead)
+            rules = editorial + "\n\n" + format_rules
         if original:
             rules += (
                 "以短段落为主，按内容选用轻量结构。同一口径多项比较用有表头的 table。"
