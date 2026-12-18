@@ -33,11 +33,12 @@ def parse(draft):
     return Article(draft, Evidence(T), imported=False, standard=True)
 
 
-@pytest.mark.parametrize("model", [config.ASTRA, "gpt-6.2-sol"])
+@pytest.mark.parametrize("model", ["gpt-6-luna", "gpt-6.2-sol", config.ASTRA])
 def test_editor_is_preloaded_and_not_the_full_template(tmp_path, model):
     s, calls = session(tmp_path, [HEAD], model=model)
     s.run(T)
     prompt = calls[0][0]
+    assert prompt.count("单人自述保持第一人称视角") == 1
     assert prompt.count(T) == 1 and "viewpoints" in prompt and "definitions" in prompt
     assert "<style>" not in prompt
     assert "只输出语义 HTML 正文片段" not in prompt
@@ -57,9 +58,11 @@ def test_review_accepts_math_variables_without_live_attributes(tmp_path):
         parse(HEAD + "<var><p>错误嵌套</p></var>")
 
 
-def test_brief_keeps_its_previous_reader(tmp_path):
-    s, calls = session(tmp_path, [HEAD], brief=True)
+@pytest.mark.parametrize("model", ["gpt-6-luna", "gpt-6.2-sol", config.ASTRA])
+def test_brief_keeps_its_previous_reader(tmp_path, model):
+    s, calls = session(tmp_path, [HEAD], brief=True, model=model)
     s.run(T)
+    assert calls[0][0].count("单人自述保持第一人称视角") == 1
     assert "viewpoints" not in calls[0][0] and "本次为速览" in calls[0][0]
     assert 'class="paper"' not in (s.output / "report.html").read_text()
 

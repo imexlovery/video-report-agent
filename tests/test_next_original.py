@@ -1615,6 +1615,7 @@ def test_original_light_components_keep_sources_and_reflow(tmp_path, movie, brie
     s.brief = brief
     result = s.run(None, video=movie.path, original=True, stills=not brief)
     prompt = (s.output / "request-1.txt").read_text()
+    assert prompt.count("单人自述保持第一人称视角") == 1
     assert "按内容选用轻量结构" in prompt
     assert ("配图数量由内容决定" in prompt) == (not brief)
     assert "少量最有解释力" not in prompt and "不要每节都配图" not in prompt
