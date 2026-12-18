@@ -199,6 +199,11 @@ def test_video_read_standard_follows_original_order(tmp_path, movie, client, sec
         assert "交代全片范围" in text and "具体发现和意义" not in text
         assert "概览帧没拍清" in text and "单人自述保持第一人称视角" in text
         assert "data-source-units" in text and "video_read" in text
+        assert "标在正文上" in text and "配图数量由内容决定" in text
+        assert "不代人自称" in text and "不把相邻发言拼成承诺或因果" in text
+        assert "倒叙" in text and "交替叙事" in text and "口述和画面有冲突" in text
+        assert "strong 加粗" in text and "画黄线" in text and "不嵌套" in text
+        assert ("每批原声合计最多 240 秒" in text) == client
         for old in ("合并散落", "分散的解释", "按读者的问题", "连贯特稿", "接回对应问题"):
             assert old not in text
 
@@ -206,7 +211,9 @@ def test_video_read_standard_follows_original_order(tmp_path, movie, client, sec
     s.original.stills = False
     brief = Writer(s, repair=True).prompt(3)
     assert "本片速览" in brief and "沿用原片讲述" not in brief
-    assert "合并散落" in Evidence.writing_rules(standard=True)
+    assert "画黄线" not in brief
+    transcript = Evidence.writing_rules(standard=True)
+    assert "合并散落" in transcript and "画黄线" not in transcript
 
 
 def test_review_player_is_opt_in_and_excluded_from_the_reading_copy(tmp_path, movie):
@@ -1629,6 +1636,42 @@ def test_original_brief_review_can_submit_without_standard_layout(tmp_path, movi
     result = s.run(None, video=movie.path, original=True)
     assert [row["status"] for row in s.stages] == ["ok", "submitted"]
     assert "绿灯亮起" in result.html and "速览争取" in (s.output / "request-1.txt").read_text()
+
+
+def test_original_body_emphasis_keeps_bold_and_marker_separate(tmp_path, movie):
+    from playwright.sync_api import sync_playwright
+
+    from video_report_agent.next_report.light import render_light
+    from video_report_agent.next_report.render import Article
+
+    draft = (
+        '<h1>如何<em>试车</em></h1><p data-source-units="5">先看指示灯。</p>'
+        '<h2>启动</h2><p data-source-units="5"><strong>指示灯。</strong>'
+        '等到<em>绿灯亮起</em>再按键。</p>'
+        '<ol><li data-source-units="9"><strong><em>松开</em></strong>开关，'
+        '<em>等到<strong>灯灭</strong></em>。</li></ol>'
+    )
+    s = session(tmp_path, [(draft, [READ])])
+    article = s.run(None, video=movie.path, original=True)
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        page = browser.new_page(offline=True)
+        for public in (True, False):
+            html = render_light(article, public=public)
+            assert Article(html, article.source, imported=True).references == article.references
+            page.set_content(html)
+            for width, theme in [(1220, "light"), (390, "dark")]:
+                page.set_viewport_size(dict(width=width, height=800))
+                page.locator("html").evaluate("(e, v) => e.dataset.reportTheme = v", theme)
+                styles = page.locator("section strong, section em").evaluate_all(
+                    """items => items.map(el => {
+                        const s = getComputedStyle(el);
+                        return [+s.fontWeight >= 600, s.backgroundImage !== 'none', s.fontStyle];
+                    })"""
+                )
+                bold = [True, False, "normal"]
+                marked = [False, True, "normal"]
+                assert styles == [bold, marked, bold, bold, marked, [False, False, "normal"]]
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
 @pytest.mark.parametrize("brief", [True, False])

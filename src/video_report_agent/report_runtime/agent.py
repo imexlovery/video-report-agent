@@ -646,12 +646,7 @@ class Writer:
                 "这是取舍参考，非配额。能更短就收笔，必要证据和条件优先。"
                 "材料齐全时直接在本轮 submit 完整成稿，不预交长稿再另起一轮压缩。"
             )
-            if chronological:
-                writing += (
-                    "导语概括全片范围。组内独立条目用具体 h3 或段首 strong 标出名称，"
-                    "每项单独绑定本段的原片秒数。"
-                )
-            elif self.long_original:
+            if self.long_original and not chronological:
                 writing += (
                     "长片按读者的问题合并线索，不按每张幻灯片或每段取材写一节。"
                     "同一章出现新的追问，可用具体 h3 过渡。对谈优先保留连贯问答，"

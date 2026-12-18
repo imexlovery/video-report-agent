@@ -54,7 +54,15 @@ h3{font-size:19px;line-height:1.55;margin:24px 0 10px;text-wrap:balance}
 a{color:var(--blue);text-underline-offset:3px}
 .still-time{margin-right:9px}
 .still-time a:after{content:' ↗'}
-strong{font-weight:650;background:linear-gradient(transparent 70%,var(--mark) 70% 94%,transparent 94%)}
+strong{font-weight:650}
+main[data-mode=brief] strong,
+main[data-mode=standard] :is(p,li,td,dd) em{
+  background:linear-gradient(transparent 70%,var(--mark) 70% 94%,transparent 94%)
+}
+main[data-mode=standard] :is(p,li,td,dd) em{font-style:normal;font-weight:400}
+/* If a writer nests emphasis, keep only the outer treatment. */
+main[data-mode=standard] :is(p,li,td,dd) :is(strong,b) em{font-weight:inherit;background:none}
+main[data-mode=standard] em :is(strong,b){font-weight:inherit}
 .keyline,blockquote{margin:26px 0 5px;font:600 22px/1.72 "Songti SC",STSong,"Noto Serif CJK SC",serif;border-left:4px solid var(--yellow);padding-left:18px}
 .scroll,pre{overflow:auto;margin:18px 0 22px}
 table{width:100%;border-collapse:collapse;font-size:16px;line-height:1.65;font-variant-numeric:tabular-nums}
