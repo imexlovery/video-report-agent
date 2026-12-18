@@ -102,6 +102,8 @@ Next 的[工具和检查方式](docs/report-runtime.md#任务权限与交付检�
 
 ## 开发与进一步阅读
 
+开发时可[启用 Git 钩子并复验 CI](docs/ci.md)，提交前检查暂存内容，推送前检查待推送版本。
+
 - [CLI 使用指南](docs/cli.md) · <a name="选择字幕与转写来源"></a>[字幕与转写来源](docs/cli.md#选择字幕与转写来源) · <a name="统一链接检查与用户电脑取材"></a>[链接检查和本机取材](docs/cli.md#统一链接检查与用户电脑取材) · <a name="抖音与小红书取材"></a>[抖音与小红书取材](docs/cli.md#抖音与小红书取材)
 - <a name="术语纠错的搜索服务配置"></a>[术语搜索配置](docs/cli.md#术语纠错的搜索服务配置) · <a name="运行与数据约定"></a>[运行与数据](docs/cli.md#运行与数据约定)
 - [Core 项目文档](docs/README.md) · [报告评测](evals/report-review/README.md)

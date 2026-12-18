@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+seen=" "
+while read -r local_ref oid remote_ref _old; do
+    [ "$local_ref" != "(delete)" ] || continue
+    commit=$(git rev-parse --verify "$oid^{commit}")
+    case "$seen" in *" $commit "*) continue ;; esac
+    seen="$seen$commit "
+    echo "Checking $remote_ref ($commit)" >&2
+    bash .githooks/check push "$commit" </dev/null
+done

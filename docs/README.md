@@ -1,5 +1,6 @@
 # Core 文档入口
 
+- [本地 Git 钩子与持续集成](ci.md)
 - [PROJECT：目标、当前能力与限制](PROJECT.md)
 - [ARCHITECTURE：模块、流程与数据](ARCHITECTURE.md)
 - [SQLite 执行存储与嵌入事务](sqlite-storage.md)

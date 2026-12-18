@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Test an isolated tree, even for partial commits or a push of a different branch.
+set -euo pipefail
+root=$(mktemp -d "${TMPDIR:-/tmp}/vreport.XXXXXXXX")
+trap 'rm -rf -- "$root"' EXIT
+mkdir "$root/agent-core"
+git archive --format=tar "$2" | tar -xf - -C "$root/agent-core"
+cd "$root/agent-core"
+if [[ ! -f scripts/check.sh ]]; then
+    echo "目标版本缺少 scripts/check.sh，无法执行该版本的检查。" >&2
+    exit 1
+fi
+env -i PATH="$PATH:$HOME/.local/bin" HOME="$HOME" \
+    LANG="${LANG:-en_US.UTF-8}" UV_OFFLINE=1 UV_NO_PROGRESS=1 \
+    bash scripts/check.sh "$1"

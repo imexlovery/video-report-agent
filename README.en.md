@@ -103,6 +103,8 @@ To prepare source material, use `preflight` to check a link or `fetch-source` to
 
 ## Development and further reading
 
+For development, [enable Git hooks and reproduce CI checks](docs/ci.md) (Chinese). Commits check staged files. Pushes check the outgoing revisions.
+
 - [CLI guide](docs/cli.en.md) · <a name="choose-subtitle-and-transcript-sources"></a>[Subtitle and transcript sources](docs/cli.en.md#choose-subtitle-and-transcript-sources) · <a name="unified-source-access"></a>[Link checks and local acquisition](docs/cli.en.md#unified-source-access) · <a name="douyin-and-xiaohongshu-acquisition"></a>[Douyin and Xiaohongshu acquisition](docs/cli.en.md#douyin-and-xiaohongshu-acquisition)
 - <a name="configure-search-for-term-correction"></a>[Search for term correction](docs/cli.en.md#configure-search-for-term-correction) · <a name="runtime-and-data"></a>[Runtime and data](docs/cli.en.md#runtime-and-data)
 - [Core documentation (Chinese)](docs/README.md) · [Report evaluation](evals/report-review/README.md)

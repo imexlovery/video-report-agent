@@ -1,0 +1,46 @@
+name: Core CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.7'
+          python-version: '3.12'
+          enable-cache: false
+      - name: Check Git hooks and test script
+        run: |
+          test -x .githooks/pre-commit
+          test -x .githooks/pre-push
+          shellcheck .githooks/* scripts/check.sh
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-cjk libgl1
+          npm install -g @earendil-works/pi-coding-agent@0.85.0
+          uv sync --locked --extra enhancement
+          uv run --no-sync playwright install --with-deps chromium
+      - name: Lint, build wheel and run tests
+        run: bash scripts/check.sh ci
