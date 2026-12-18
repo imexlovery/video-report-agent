@@ -1,12 +1,14 @@
 """One writer, issuing typed actions through any text-capable provider."""
 
 import json
+import math
 import re
 import subprocess
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from html import unescape
+from types import SimpleNamespace
 from typing import Literal
 
 import httpx
@@ -16,7 +18,7 @@ from ..failures import MissingOriginalEvidence, UnintelligibleContent
 from ..next_report.evidence import Evidence
 from ..next_report.render import Article
 from ..trace import RunTrace
-from . import media, shared_material
+from . import attempts, media, shared_material
 from .config import MODELS, RESPONSES
 from .drawing import usable_observation
 from .normalize import normalize
@@ -80,6 +82,9 @@ class Writer:
         self.repair = repair
         self.draft = ""
         self.rejected = ""
+        self.frame_targets = set()
+        self.recovery_draft = ""
+        self.recovery_shape = None
         self.pending = list(session.windows)
         self.attachments = session.media
         self.feedback = ""
@@ -363,22 +368,95 @@ class Writer:
         (s.output / "observations.json").write_text(data)
         s.source = source
 
+    def evidence_gap(self):
+        original = self.s.original
+        if not original:
+            return None
+        self.frame_targets.difference_update(original.frame_seconds())
+        return original.missing_channel() or ("画面" if self.frame_targets else None)
+
+    def missing_stills(self, article):
+        targets = set()
+        if article.standard:
+            for caption in article.body.iterfind(".//p[@class='still']"):
+                uid = caption.get("data-source-units", "")
+                if caption not in article.body or not re.fullmatch(r"unit-[0-9]+", uid):
+                    raise ValueError("图注请用顶层 p.still，只绑定一个画面秒数")
+                targets.add(int(uid[5:]))
+        return targets - self.s.original.frame_seconds()
+
+    def recovery_size(self, article):
+        # A full replacement during recovery must not silently drop the tail.
+        # The author can explicitly remove passages with an edit/revise action.
+        captions = len(article.body.findall("p[@class='still']")) if article.standard else 0
+        size = (len(article.titles), article.paragraphs - captions, article.bindings - captions)
+        if self.recovery_shape and self.s.stages[-1]["name"] not in ("edit", "revise"):
+            if any(a < b for a, b in zip(size, self.recovery_shape, strict=True)):
+                raise ValueError("补读后不能用残稿替换原稿，请用 edit 或 revise 明确修改范围")
+        return size
+
+    def preview_targets(self, text):
+        # Structure only. The timeline includes unread seconds so a missing
+        # caption can be located even outside an audio range. Neither this
+        # source nor its parsed article can enter the submission path.
+        seconds = range(math.ceil(self.s.original.movie.duration))
+        timeline = SimpleNamespace(
+            units={f"unit-{i:06d}": None for i in seconds}, observations={}
+        )
+        preview = Article(
+            normalize(text, timeline), timeline, imported=False, standard=not self.s.brief
+        )
+        return self.recovery_size(preview), self.missing_stills(preview)
+
+    def keep_unverified(self, text):
+        if not text.strip():
+            return
+        s = self.s
+        if not self.recovery_draft:
+            s.write_draft("evidence-first.txt", text)
+        s.write_draft("evidence-revision.txt", text)
+        try:
+            self.recovery_shape, self.frame_targets = self.preview_targets(text)
+        except (ValueError, RecursionError):
+            if self.recovery_draft or self.draft:
+                self.rejected = self.recovery_draft
+                return
+        self.draft = ""
+        self.recovery_draft = self.rejected = text
+        s.write_draft("evidence-draft.txt", text)
+
     def check(self, text):
+        try:
+            return self.validate(text)
+        except MissingOriginalEvidence:
+            self.keep_unverified(text)
+            raise
+        except (ValueError, RecursionError):
+            if self.recovery_draft:
+                self.rejected = self.recovery_draft
+                if text.strip():
+                    self.s.write_draft("evidence-revision.txt", text)
+            raise
+
+    def validate(self, text):
         s = self.s
         if s.original:
-            # Build the index only at validation, including reads from any recovery turn.
-            try:
-                s.source = s.original.evidence()
-            except MissingOriginalEvidence:
-                if text.strip():
-                    self.rejected = text
-                    path = s.output / "evidence-draft.txt"
-                    tmp = path.with_suffix(".tmp")
-                    tmp.write_text(self.rejected)
-                    tmp.replace(path)
-                raise
+            s.source = s.original.evidence()
         draft = normalize(text, s.source) if self.repair or s.original or s.indexed else text
-        article = Article(draft, s.source, imported=False, standard=not s.brief)
+        try:
+            article = Article(draft, s.source, imported=False, standard=not s.brief)
+        except ValueError:
+            if s.original and not s.brief and "still" in text:
+                _, targets = self.preview_targets(text)
+                if targets:
+                    raise MissingOriginalEvidence("画面") from None
+            raise
+        if self.recovery_shape:
+            self.recovery_size(article)
+        if s.original and article.standard:
+            self.frame_targets = self.missing_stills(article)
+            if self.frame_targets:
+                raise MissingOriginalEvidence("画面")
         if s.brief:
             visible = unescape(re.sub(r"<[^>]*>", "", article.html))
             if len("".join(visible.split())) - len("".join(article.titles[0].split())) > 2400:
@@ -397,8 +475,11 @@ class Writer:
         if not body:
             raise ValueError("请附完整草稿")
         self.draft, _ = self.check(body)
-        self.rejected = ""
-        (self.s.output / f"draft-{len(self.s.calls)}.txt").write_text(self.draft)
+        self.rejected = self.recovery_draft = ""
+        self.recovery_shape = None
+        self.s.write_draft("saved.txt", self.draft)
+        if not self.s.hosted:
+            (self.s.output / f"draft-{len(self.s.calls)}.txt").write_text(self.draft)
         self.feedback = "已保存，结构与来源编号有效。语义仍由你判断。"
 
     def can_offer_drawing(self, remaining):
@@ -545,7 +626,8 @@ class Writer:
             writing,
             '先判断材料能否支撑报告。任何语言只要能理解主旨，就用简体中文写作。'
             '少量错词、外语或局部缺失不构成终止理由。若已读材料大面积乱码、只有标题简介可懂，'
-            '或原片音画也不足以判断主旨，立即只返回 {"action":"abort","reason":"TRANSCRIPT_UNINTELLIGIBLE"}，'
+            '或原片音画也不足以判断主旨，立即只返回 '
+            '{"action":"abort","reason":"TRANSCRIPT_UNINTELLIGIBLE"}，'
             '不要查词、绘图或猜写。分段原片尚有可读部分时先继续阅读。',
             *(s.hints if self.attachments is s.media else []),
             "已掌握充分证据时直接交稿。若数字口径、发言人或因果不清，先用可用工具查证再落笔。"
@@ -707,11 +789,19 @@ class Writer:
         rules.extend((self.feedback, f"含本轮还可回答 {remaining} 次。"))
         if missing:
             rules.append(s.original.recovery_instruction(missing))
+            if self.frame_targets:
+                rules.append(
+                    f"图注缺少实际帧的全片秒数 {sorted(self.frame_targets)[:32]}。"
+                    "核实对应时刻，分段时换算为段内时间。无法取到或无法确认的图注须整条删除，"
+                    "不可改作无依据的正文。"
+                )
             if self.rejected:
                 rules.append('核对原稿后，如无需修改，直接回复 {"action":"submit"} 提交原稿。')
         if remaining == 1:
             if s.original and self.attachments:
-                rules.append("最后一轮，先在本轮核实音画，再 submit 或修改后提交。材料不可理解时仍须 abort。")
+                rules.append(
+                    "最后一轮，先在本轮核实音画，再 submit 或修改后提交。材料不可理解时仍须 abort。"
+                )
             else:
                 rules.append("最后一轮，请直接 submit 或修改后当轮提交，材料不可理解时仍须 abort。")
         elif s.verify and not s.windows:
@@ -766,10 +856,18 @@ class Writer:
         # Leave a call for a drawing that the author has already requested.
         reserve = int(article.body.find("p[@class='diagram']") is not None) + int(self.s.style_edit)
         reviewed = any(t["name"] == "review" and t["status"] == "ok" for t in self.s.stages)
-        if remaining <= 1 + reserve or reviewed:
+        if remaining <= 1 + reserve or reviewed or attempts.time_left() < 120:
             return False
         self.draft, self.rejected = draft, ""
-        (self.s.output / f"draft-{len(self.s.calls)}.txt").write_text(draft)
+        self.recovery_draft = ""
+        self.recovery_shape = None
+        self.s.write_draft("draft.txt", draft)
+        if self.s.original:
+            self.s.original.release_uploads()
+            if attempts.time_left() < 120:
+                return False
+        if not self.s.hosted:
+            (self.s.output / f"draft-{len(self.s.calls)}.txt").write_text(draft)
         if self.s.indexed:
             self.feedback = "\n".join(
                 [
@@ -824,10 +922,14 @@ class Writer:
             # Reserve one request per remaining file, including the final writing turn.
             reserve = len(s.original.parts) - number
             retry = ""
+            previous, stalled = None, 0
+            prompt += "\n" + part.sampling_instruction()
             while True:
+                points = part.frame_points()
                 turn = len(s.calls) + 1
                 note = s.ask(
-                    f"turn-{turn}", prompt + retry, [dict(type="original_mp4", source=part)], limit=4000
+                    f"turn-{turn}", prompt + retry,
+                    [dict(type="original_mp4", source=part)], limit=4000
                 )
                 row = dict(turn=turn, name="bookmark", status="ok")
                 s.stages.append(row)
@@ -835,7 +937,11 @@ class Writer:
                     part.require_both()
                 except MissingOriginalEvidence as exc:
                     row.update(status="failed", reason=str(exc), missing=exc.missing)
-                    if s.max_calls - len(s.calls) <= reserve:
+                    progress = points < 3 and part.frame_points() > points and "画面" in exc.missing
+                    stalled = stalled + 1 if exc.missing == previous and not progress else 0
+                    previous = exc.missing
+                    row["stalled"] = stalled
+                    if stalled >= 2 or s.max_calls - len(s.calls) <= reserve:
                         raise
                     row["status"] = "rejected"
                     retry = (
@@ -843,7 +949,16 @@ class Writer:
                         + "\n结合上次笔记重写本段笔记：\n" + note[:10000]
                     )
                     continue
-                self.bookmark(Args(), note)
+                try:
+                    self.bookmark(Args(), note.strip())
+                except ValueError as exc:
+                    row.update(status="failed", reason=str(exc))
+                    if previous == "note" or s.max_calls - len(s.calls) <= reserve:
+                        raise
+                    row["status"] = "rejected"
+                    previous = "note"
+                    retry = "\n请补交本段有效的简短时间笔记，保留全片秒数和关键事实。"
+                    continue
                 break
             part.cleanup.close()
 
@@ -852,24 +967,43 @@ class Writer:
         if s.original and len(s.original.parts) > 1:
             self.read_parts()
         submitted = None
+        stalled = 0
+        start_turn = len(s.calls)
+        active = s.original.parts[-1] if s.original and s.original.parts else s.original
         while len(s.calls) < s.max_calls:
             remaining = 1 if submitted else s.max_calls - len(s.calls)
             turn = len(s.calls) + 1
             # An invalid action between reads must not strand the writer without media.
-            missing = s.original.missing_channel() if s.original and s.calls else None
+            missing = self.evidence_gap() if len(s.calls) > start_turn else None
+            prior_targets = self.frame_targets.copy()
+            points = active.frame_points() if missing else 0
             if missing:
                 self.attachments = s.media
             attachments = self.attachments
             # Full Standard drafts include citations and reasoning in the output budget.
             limit = 16000 if not s.brief and s.provider == RESPONSES and s.model in MODELS else 6000
-            prompt = self.layout_prompt() if submitted and s.indexed else self.prompt(remaining, missing)
-            raw = s.ask(
-                f"turn-{turn}",
-                prompt,
-                attachments,
-                limit=limit,
-                retry_prompt=None if submitted else self.prompt,
+            prompt = (
+                self.layout_prompt() if submitted and s.indexed else self.prompt(remaining, missing)
             )
+            try:
+                raw = s.ask(
+                    f"turn-{turn}",
+                    prompt,
+                    attachments,
+                    limit=limit,
+                    retry_prompt=None if submitted else self.prompt,
+                    optional=bool(submitted),
+                )
+            except (
+                httpx.HTTPError, OSError, ValueError, KeyError, TypeError, AttributeError,
+                IndexError, RuntimeError, subprocess.SubprocessError,
+            ) as exc:
+                if not submitted or s.cancelled():
+                    raise
+                s.stages.append(dict(
+                    turn=turn, name="layout", status="kept_submission", reason=type(exc).__name__
+                ))
+                return submitted
             # A single author turn can have exhausted several transport attempts.
             remaining = 1 if submitted else s.max_calls - len(s.calls) + 1
             self.attachments = []
@@ -897,7 +1031,13 @@ class Writer:
                         row["status"] = "submitted"
                         return result
                     row["status"] = "ok"
-                except (ValueError, RecursionError, subprocess.SubprocessError) as exc:
+                    if gap := self.evidence_gap():
+                        raise MissingOriginalEvidence(gap)
+                except (
+                    ValueError, RecursionError, subprocess.SubprocessError, UnintelligibleContent
+                ) as exc:
+                    if isinstance(exc, UnintelligibleContent) and not submitted:
+                        raise
                     if self.pending:
                         self.offer_replay(attachments)
                     if isinstance(exc, (ValidationError, json.JSONDecodeError, RecursionError)):
@@ -909,19 +1049,35 @@ class Writer:
                     if submitted:
                         row.update(status="kept_submission", reason=reason)
                         return submitted
-                    if isinstance(exc, MissingOriginalEvidence):
-                        row.update(reason=reason, missing=exc.missing)
-                        trace.update(missing=exc.missing, reason=reason)
-                        if remaining == 1:
-                            raise
+                    gap = self.evidence_gap()
+                    if gap:
+                        if not isinstance(exc, MissingOriginalEvidence):
+                            row["action_error"] = type(exc).__name__
+                        error = MissingOriginalEvidence(gap)
+                        progressing = bool(prior_targets & s.original.frame_seconds()) or (
+                            "画面" in gap and points < 3 and active.frame_points() > points
+                            and s.original.movie.duration >= 300
+                        )
+                        stalled = stalled + 1 if gap == missing and not progressing else 0
+                        row.update(reason=str(error), missing=gap, stalled=stalled)
+                        if self.frame_targets:
+                            row["missing_frames"] = sorted(self.frame_targets)[:32]
+                        trace.update(missing=gap, stalled=stalled, reason=str(error))
+                        if remaining == 1 or stalled >= 2:
+                            row["status"] = "failed"
+                            raise error from None
                         row["status"] = "rejected"
                         continue
+                    stalled = 0
+                    row["reason"] = type(exc).__name__
                     if remaining == 1:
                         raise ValueError(f"无法提交有效报告：{reason}") from None
+                    if s.original and not raw.strip():
+                        self.attachments = s.media
                     self.feedback = "上次操作未完成：" + reason
                     if row["name"] in ("submit", "save", "review") and "<h1" in raw:
                         rejected = raw[raw.find("<h1") :]
-                        if not self.draft:
+                        if not (self.draft or self.recovery_draft):
                             self.rejected = rejected
                         else:
                             self.feedback += "\n上次未通过的修改\n" + rejected[:16000]

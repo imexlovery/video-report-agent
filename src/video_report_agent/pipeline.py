@@ -17,7 +17,7 @@ from .asr import AsrError, transcribe_audio
 from .audio import AudioExtractionError, extract_audio
 from .bilibili_subtitles import SubtitleError, fetch_subtitles, validate_sources
 from .diagram import diagram_model_config
-from .failures import MissingOriginalEvidence, UnintelligibleContent, asr_failure
+from .failures import MissingOriginalEvidence, RequestDeadline, UnintelligibleContent, asr_failure
 from .ingest import (
     BilibiliSource,
     UrlIngestError,
@@ -31,6 +31,7 @@ from .media_config import is_mlx_model, resolve_media_config
 from .paraformer import CloudAsrError
 from .pi import PI_AGENT_DIR, PiError, PiRunner, initialize_pi_config
 from .report_image import render_report_image
+from .report_runtime import DRAFT_DOCUMENTS
 from .report_runtime.bridge import NativeFailure, validate_route
 from .retention import cleanup_media
 from .reuse import (
@@ -853,13 +854,11 @@ def generate(
                         session = generate_next(run, metadata, video)
                         detail.update(runtime="next", requests=len(session.calls))
                     finally:
-                        store.capture(
-                            run,
-                            execution_id,
-                            names=("next/receipt.json", "next/observations.json",
-                                   "next/before-check.txt", "next/draft.txt", "next/final.txt",
-                                   "next/inspection.json", "next/evidence-draft.txt"),
-                        )
+                        names = ("next/receipt.json", "next/observations.json",
+                                 "next/before-check.txt", "next/inspection.json")
+                        if not (run / "cancel.requested").exists():
+                            names += DRAFT_DOCUMENTS
+                        store.capture(run, execution_id, names=names)
                 else:
                     asyncio.run(runner.run(run))
                 style_started = time.monotonic()
@@ -924,7 +923,9 @@ def generate(
             category = "IMPLEMENTATION_FAILURE"
         code, message = category, str(exc)
         diagnostics = {}
-        if isinstance(exc, MissingOriginalEvidence):
+        if isinstance(exc, RequestDeadline):
+            category = code = "EXECUTION_TIMEOUT"
+        elif isinstance(exc, MissingOriginalEvidence):
             category, code = "REPORT_INVALID", exc.code
         elif isinstance(exc, UnintelligibleContent):
             category, code = "INPUT_REJECTED", exc.code

@@ -9,6 +9,8 @@ from pathlib import Path
 
 import httpx
 
+from .attempts import request_timeout
+
 MAX_INLINE = 18 * 1024 * 1024
 BASE = "https://generativelanguage.googleapis.com/v1beta/models/"
 
@@ -131,7 +133,7 @@ def gemini(key):
             BASE + model + ":generateContent",
             json=payload,
             headers={"x-goog-api-key": key},
-            timeout=240,
+            timeout=request_timeout(240),
             follow_redirects=False,
         )
         res.raise_for_status()

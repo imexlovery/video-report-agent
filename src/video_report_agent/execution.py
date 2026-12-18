@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from .pipeline import write_json
+from .report_runtime import DRAFT_DOCUMENTS
 from .report_runtime.api import finish_uploads
 from .report_runtime.container import recover_stage
 from .retention import cleanup_cancelled_run, cleanup_original_media, cleanup_upload_scratch
@@ -98,7 +99,11 @@ def generate(
     record = store.run(run.name)
     if record["input"].get("next_runtime"):
         finish_uploads(run, record["input"])
-        names = ("next/receipt.json",) if cancelled else ("next/receipt.json", "next/evidence-draft.txt")
+        # A cancellation can arrive during wait(), just as the worker exits.
+        cancelled = cancelled or (run / "cancel.requested").exists()
+        names = ("next/receipt.json",)
+        if not cancelled:
+            names += DRAFT_DOCUMENTS
         store.capture(run, execution_id, names=names)
     status = record["result"] or record["status"]
     if cancelled:

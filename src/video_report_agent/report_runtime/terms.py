@@ -7,6 +7,7 @@ import httpx
 
 from ..report_eval.direct import auth_headers
 from . import scope
+from .attempts import request_timeout
 
 
 def search(model, effort, prompt, media, limit):
@@ -29,7 +30,7 @@ def search(model, effort, prompt, media, limit):
             ),
             input=prompt,
         ),
-        timeout=30,
+        timeout=request_timeout(30),
         follow_redirects=False,
     )
     response.raise_for_status()

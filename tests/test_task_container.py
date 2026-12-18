@@ -884,3 +884,65 @@ def test_proxy_allowlist(tmp_path, monkeypatch, next_task):
     assert env["NO_PROXY"] == "localhost"
     assert "ADMIN_TOKEN" not in env
     assert ("PI_CODING_AGENT_DIR" in env) != next_task
+
+
+@docker_test
+@pytest.mark.parametrize("recover", [True, False])
+def test_next_isolated_original_recovery_and_layout_outage(inputs, monkeypatch, recover):
+    """Real stage, subprocess, handoff and cleanup. No upload or paid provider."""
+    from video_report_agent.failures import MissingOriginalEvidence
+    from video_report_agent.report_runtime import config, container
+
+    run, _ = inputs
+    video = run / "sample.mp4"
+    video.write_bytes(b"synthetic")
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-only")
+    meta = dict(
+        report_mode="standard",
+        model_selection=config.selection(config.ASTRA, "low", provider=config.RESPONSES),
+        next_runtime=dict(
+            strategy="agent", terms=False, verify=False, public=True,
+            original=True, original_consent="upload", check_layout=True, max_calls=6,
+        ),
+    )
+    (run / "input.json").write_text(json.dumps(meta))
+    code = r'''
+import httpx, sys
+from video_report_agent.report_runtime import container, providers
+from video_report_agent.report_runtime.playback import Movie
+Movie.open = lambda path: Movie(path, 20, 640, 360)
+turn = 0
+def backend(model, effort, prompt, media, limit):
+    global turn
+    turn += 1
+    if not media:
+        raise httpx.ReadTimeout("synthetic")
+    frames = [5.1] if sys.argv[1] == "True" and turn > 1 else []
+    read = dict(status="ok", start=0, end=20, frames=frames, audio_start=0, audio=[])
+    text = '<h1>试验</h1><p data-source-units="5">试车</p><h2>过程</h2>'
+    text += ('<p data-source-units="5">' + "变化" * 95 + '</p>') * 3
+    return dict(model=model, status="completed", video_reads=[read],
+                text=text if turn == 1 else '{"action":"submit"}')
+providers.bind = lambda *a: backend
+sys.exit(container.main())
+'''
+
+    def launch(stage, config, command, deadline, **kw):
+        cmd = [command[0], "-c", code, str(recover)]
+        return task_container.launch_command(stage, config, cmd, deadline, **kw)
+
+    monkeypatch.setattr(container, "launch_command", launch)
+    if recover:
+        result = container.run_isolated(run, meta, video)
+        assert result.stages[-1]["status"] == "kept_submission"
+        assert "试车" in (run / "report.html").read_text()
+        assert (run / "next/draft.txt").exists()
+        assert not list((run / "next").glob("evidence-*.txt"))
+    else:
+        with pytest.raises(MissingOriginalEvidence, match="画面"):
+            container.run_isolated(run, meta, video)
+        assert "试车" in (run / "next/evidence-first.txt").read_text()
+        assert not (run / "report.html").exists()
+    assert not (run / ".next-job").exists()
+    receipt = json.loads((run / "next/receipt.json").read_text())
+    assert len(receipt["calls"]) == 3

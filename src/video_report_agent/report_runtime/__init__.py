@@ -8,13 +8,21 @@ from pathlib import Path
 from threading import Lock
 from typing import Protocol
 
+from ..failures import RequestDeadline
 from ..next_report.evidence import UNIT, Evidence
 from ..next_report.render import Article, render
 from ..trace import RunTrace
 from . import attempts
 from .accounting import counts, record_result
 from .config import ASTRA as ASTRA
-from .config import CODEX, DEFAULT_MAX_CALLS, RESPONSES, image_capable, media_capable, native_capable
+from .config import (
+    CODEX,
+    DEFAULT_MAX_CALLS,
+    RESPONSES,
+    image_capable,
+    media_capable,
+    native_capable,
+)
 from .normalize import normalize
 from .original import Original
 
@@ -37,6 +45,9 @@ def indexed_material(transcript):
         lines.append(line)
     return shared_material("\n".join(lines)) if seen else ""
 
+
+UNVERIFIED = ("evidence-draft.txt", "evidence-first.txt", "evidence-revision.txt", "saved.txt")
+DRAFT_DOCUMENTS = tuple("next/" + name for name in (*UNVERIFIED, "draft.txt", "final.txt"))
 
 AUXILIARY = {"style", "diagram", "check", "term-search"}
 
@@ -119,7 +130,16 @@ class Session:
             )
         )
 
-    def ask(self, name, prompt, media=None, limit=6000, *, retry_prompt=None):
+    def write_draft(self, name, text):
+        path = self.output / name
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(text)
+        tmp.replace(path)
+
+    def cancelled(self):
+        return self.trace_root is not None and (self.trace_root / "cancel.requested").exists()
+
+    def ask(self, name, prompt, media=None, limit=6000, *, retry_prompt=None, optional=False):
         from . import config, scope
         from .providers import bind
 
@@ -132,7 +152,8 @@ class Session:
                 return self._attempt(operation, prompt, media, limit, reason)
             except Exception:
                 if (
-                    not self.hosted
+                    optional
+                    or not self.hosted
                     or self.native
                     or media
                     or not (name.startswith("turn-") or name == "write")
@@ -170,8 +191,11 @@ class Session:
             raise ValueError("该路径不支持音视频")
         if media and not self.supports_media:
             raise ValueError("此模型未启用音画输入")
-        if self.trace_root and (self.trace_root / "cancel.requested").exists():
+        if self.cancelled():
             raise ValueError("任务已取消")
+        if name in AUXILIARY and attempts.time_left() < 120:
+            raise RequestDeadline()
+        attempts.request_timeout(900, original=bool(media and self.original))
         start = time.monotonic()
         record = dict(
             name=name,
@@ -218,9 +242,21 @@ class Session:
                 record["media_reads"] = len(reads)
                 record["verified_windows"] = sum(r["status"] == "ok" for r in reads)
                 self.original.record_reads(media[0]["source"], reads)
+                record["returned_frames"] = sum(len(r.get("frames", [])) for r in reads)
+                record["returned_audio"] = sum(
+                    bool(r.get("audio")) or "audio_start" in r for r in reads
+                )
                 if record.get("failure") == "cli_cancelled":
                     raise KeyboardInterrupt
-            if result["status"] != "completed" or not result["text"].strip():
+            empty_read = (
+                reading and result["status"] == "completed" and not result.get("failure")
+                and not result["text"].strip() and result.get("video_reads")
+            )
+            if empty_read:
+                # A tools-only turn is not a submission. Let the author respond
+                # within the same budget, keeping the verified media and usage.
+                record["empty_action"] = True
+            if result["status"] != "completed" or (not result["text"].strip() and not empty_read):
                 if self.provider == CODEX and record.get("failure"):
                     raise ValueError(f"订阅请求未完成（{record['failure']}）")
                 raise ValueError("未正常成稿")
@@ -469,10 +505,14 @@ class Session:
                 draft, article = Writer(self, repair=repair).run()
             else:
                 draft, article = self._workflow(filters, repair)
+            self.write_draft("draft.txt", draft)
+            if self.original:
+                self.original.release_uploads()
             if article.standard:
+                before = draft
                 draft, article = self._finish_standard(draft, article)
-            (self.output / "draft.txt").write_text(draft)
-            if article.standard:
+                if draft != before:
+                    self.write_draft("draft.txt", draft)
                 if self.style_edit:
                     from .polish import polish
 
@@ -482,9 +522,11 @@ class Session:
                         return status
 
                     self.stage("style", copy_edit)
-                    (self.output / "final.txt").write_text(draft)
+                    self.write_draft("final.txt", draft)
                 if self.original and self.original.stills:
                     self.original.illustrate(article)
+            if self.cancelled():
+                raise ValueError("任务已取消")
             article.description = self.description
             with RunTrace(self.trace_root or self.output).span("render"):
                 report = render(
@@ -497,10 +539,13 @@ class Session:
 
                     review = render_review_player(report, source_size, self.original.movie.duration)
                     (self.output / "review.html").write_text(review)
-            if self.original:
-                (self.output / "evidence-draft.txt").unlink(missing_ok=True)
+            for name in UNVERIFIED:
+                (self.output / name).unlink(missing_ok=True)
             state = "ok"
             return article
+        except RequestDeadline:
+            self.stages.append(dict(name="deadline", status="failed"))
+            raise
         finally:
             if self.original:
                 self.original.cleanup.close()
@@ -530,7 +575,9 @@ class Session:
             )
             stage = self.stages[-1] if self.stages else {}
             failure = last.get("failure_category") or "agent_error"
-            if stage.get("status") == "aborted":
+            if stage.get("name") == "deadline":
+                failure = "execution_timeout"
+            elif stage.get("status") == "aborted":
                 failure = "input_rejected"
             elif stage.get("status") == "failed" and stage.get("missing"):
                 failure = "original_evidence_incomplete"

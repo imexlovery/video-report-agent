@@ -657,7 +657,10 @@ def test_hosted_match_identity_and_returned_channels(movie):
         [call, dict(result, output="not available")],
         [call, dict(result, status="incomplete")],
     ]:
-        assert hosted_reads(items, "file-video", movie) == [dict(status="unverified")]
+        assert hosted_reads(items, "file-video", movie) == [
+            dict(status="unverified", requested=["audio", "frames"],
+                 start_seconds=4, end_seconds=10)
+        ]
     o = Original(movie, True)
     o.reads.extend(hosted_reads([call, result], "file-video", movie))
     assert "unit-000004" not in o.evidence().units
@@ -671,7 +674,10 @@ def test_hosted_match_identity_and_returned_channels(movie):
 
 @pytest.mark.parametrize(
     "failure",
-    ["none", "upload", "response", "usage", "read", "cleanup", "bytes", "bad-id", "heartbeat", "recover"],
+    [
+        "none", "upload", "response", "usage", "read", "cleanup", "bytes", "bad-id",
+        "heartbeat", "recover",
+    ],
 )
 def test_mock_hosted_mp4_full_lifecycle(tmp_path, monkeypatch, movie, failure):
     requests = []
@@ -705,6 +711,7 @@ def test_mock_hosted_mp4_full_lifecycle(tmp_path, monkeypatch, movie, failure):
         payload = json.loads(request.read())
         assert payload["store"] is False
         assert payload["tools"] == [{"type": "video_read", "execution": "server"}]
+        assert payload["tool_choice"] == "required"
         assert payload["input"][0]["content"][-1] == dict(
             type="input_video_reference", execution="server", file_id="file-video"
         )
@@ -717,7 +724,7 @@ def test_mock_hosted_mp4_full_lifecycle(tmp_path, monkeypatch, movie, failure):
         draft = DRAFT
         if failure == "recover":
             turn = requests.count(("POST", "/v1/responses"))
-            if turn < 6:
+            if turn < 3:
                 result["output"]["frames"] = []
             else:
                 del result["output"]["audio"]
@@ -766,10 +773,10 @@ def test_mock_hosted_mp4_full_lifecycle(tmp_path, monkeypatch, movie, failure):
     if failure == "recover":
         s.hosted = True
         s.run(None, video=movie.path, original=True)
-        assert len(s.calls) == s.max_calls == 6
+        assert len(s.calls) == 3 and s.max_calls == 6
         assert requests.count(("POST", "/v1/files")) == 1
         assert requests.count(("DELETE", "/v1/files/file-video")) == 1
-        assert [r["status"] for r in s.stages] == ["rejected"] * 5 + ["submitted"]
+        assert [r["status"] for r in s.stages] == ["rejected"] * 2 + ["submitted"]
         assert all(r["missing"] == "画面" for r in s.stages[:-1])
         assert "绿灯亮起" in (s.output / "report.html").read_text()
         assert not (s.output / "evidence-draft.txt").exists()
@@ -793,6 +800,7 @@ def test_mock_hosted_mp4_full_lifecycle(tmp_path, monkeypatch, movie, failure):
         assert len(requests) == 1
     if failure == "read":
         assert s.calls[0]["usage"] == USAGE
+        assert s.calls[0]["failure_category"] == "video_protocol_error"
 
 
 def test_cli_rejects_preset_sampling_before_reading(tmp_path, monkeypatch):
@@ -829,15 +837,17 @@ def test_stills_are_opt_in_and_only_embed_decoded_frames(tmp_path, movie, monkey
 
     monkeypatch.setattr(original, "frame", decode)
     shot = '<p class="still" data-source-units="5">时刻与<strong>信号灯</strong>。</p>'
-    # 7 is in the soundtrack but was never shown. Keep its caption and never read the frame.
+    # 7 exists only in the soundtrack. Require the author to remove this caption.
     other = '<p class="still" data-source-units="7">另一个时刻。</p>'
-    s = session(tmp_path, [(DRAFT + shot + other, [READ])])
+    s = session(tmp_path, [(DRAFT + shot + other, [READ]), (DRAFT + shot, [])])
     article = s.run(None, video=movie.path, original=True, stills=True)
     assert selected == pytest.approx([5.0995])
     assert "亲眼辨认" in (s.output / "request-1.txt").read_text()
     html = (s.output / "report.html").read_text()
     assert 'class="still-image"' in html and "00:05" in html
-    assert "另一个时刻" in html and html.count("data:image/jpeg;base64,") == 1
+    assert "另一个时刻" not in html and html.count("data:image/jpeg;base64,") == 1
+    assert s.stages[0]["missing_frames"] == [7]
+    assert "图注缺少实际帧的全片秒数 [7]" in (s.output / "request-2.txt").read_text()
     exported = render_standard(article, public=True, origin="音画直读")
     assert "<script" not in exported and "data:image/jpeg" not in exported and "信号灯" in exported
     restored = Article(html, article.source, imported=True)
@@ -1234,3 +1244,209 @@ def test_original_rejects_public_and_transcript_settings(tmp_path, monkeypatch):
     ]:
         with pytest.raises(ValueError, match="原片"):
             pipeline.create_run(tmp_path, "BV1qxn16yEvP", **(params | option))
+
+
+def test_long_video_needs_separated_frames_and_allows_progress(tmp_path, movie, monkeypatch):
+    long = Movie(movie.path, 2365, 640, 360)
+    monkeypatch.setattr(Movie, "open", lambda _: long)
+    sound = dict(READ, end=2365, audio=[[5, 2365]], frames=[])
+    submit = '{"action":"submit"}'
+    replies = [(DRAFT, [sound])]
+    for t in (5, 5.5, 900, 900, 2250):
+        replies.append((submit, [dict(READ, start=0, end=2365, frames=[t], audio=[])]))
+    s = session(tmp_path, replies)
+    s.max_calls = 6
+    s.run(None, video=movie.path, original=True)
+    assert [r.get("stalled") for r in s.stages] == [0, 0, 1, 0, 1, None]
+    assert len(s.calls) == 6 and (s.output / "report.html").exists()
+    assert not list(s.output.glob("evidence-*.txt"))
+
+
+@pytest.mark.parametrize("last", ["invalid", '{"action":"reopen"}', '{"action":"submit"}'])
+def test_stalled_recovery_stops_and_preserves_full_draft(tmp_path, movie, last):
+    from video_report_agent.failures import MissingOriginalEvidence
+
+    sound = [dict(READ, frames=[])]
+    partial = "<h1>半份</h1>"
+    s = session(tmp_path, [(DRAFT, sound), (partial, sound), (last, [])])
+    s.hosted = True
+    s.max_calls = 6
+    s.trace_root = tmp_path
+    with pytest.raises(MissingOriginalEvidence, match="画面"):
+        s.run(None, video=movie.path, original=True)
+    assert len(s.calls) == 3
+    assert s.stages[-1]["missing"] == "画面" and s.stages[-1]["stalled"] == 2
+    assert (s.output / "evidence-first.txt").read_text() == DRAFT
+    assert (s.output / "evidence-draft.txt").read_text() == DRAFT
+    assert (s.output / "evidence-revision.txt").read_text() == (
+        DRAFT if last.endswith('submit"}') else partial
+    )
+    event = json.loads((tmp_path / "model-attempts.jsonl").read_text().splitlines()[-1])
+    assert event["failure_category"] == "original_evidence_incomplete"
+    assert not (s.output / "report.html").exists()
+
+
+def test_still_must_match_an_observed_second(tmp_path, movie):
+    from video_report_agent.failures import MissingOriginalEvidence
+
+    draft = DRAFT + '<p class="still" data-source-units="7">信号灯变蓝。</p>'
+    s = session(tmp_path, [(draft, [READ]), ('{"action":"submit"}', [READ])])
+    s.max_calls = 2
+    with pytest.raises(MissingOriginalEvidence):
+        s.run(None, video=movie.path, original=True, stills=True)
+    assert s.stages[-1]["missing_frames"] == [7]
+    assert not (s.output / "report.html").exists()
+
+    extra = dict(READ, frames=[7.1], audio=[])
+    s = session(tmp_path / "fixed", [(draft, [READ]), ('{"action":"submit"}', [extra])])
+    s.run(None, video=movie.path, original=True)
+    assert (s.output / "report.html").is_file()
+
+
+def test_hosted_requests_distinguish_missing_and_unrequested_frames(movie):
+    call, result = hosted_media()
+    result["output"]["frames"] = None
+    call["frames"] = dict(fps=0.5, size=dict(width=320, height=180), url="private")
+    both, = hosted_reads([call, result], "file-video", movie)
+    assert both["requested"] == ["audio", "frames"] and both["frames"] == []
+    assert (both["fps"], both["width"], both["height"]) == (0.5, 320, 180)
+    assert "private" not in str(both) and "file-video" not in str(both)
+    call.update(modalities=["audio"], frames=None)
+    audio, = hosted_reads([call, result], "file-video", movie)
+    assert audio["requested"] == ["audio"] and "fps" not in audio
+
+
+def test_original_deadline_stops_before_paid_retry(tmp_path, movie, monkeypatch):
+    from video_report_agent.failures import RequestDeadline
+    from video_report_agent.report_runtime import attempts
+
+    s = session(tmp_path, [(DRAFT, [dict(READ, frames=[])])])
+    s.trace_root = tmp_path
+    monkeypatch.setattr(attempts, "time_left", lambda: 119 if s.calls else 300)
+    assert attempts.request_timeout(900, original=True) == 255
+    with pytest.raises(RequestDeadline):
+        s.run(None, video=movie.path, original=True)
+    assert len(s.calls) == 1 and (s.output / "evidence-draft.txt").read_text() == DRAFT
+    event = json.loads((tmp_path / "model-attempts.jsonl").read_text().splitlines()[-1])
+    assert event["failure_category"] == "execution_timeout"
+
+
+def test_codex_dispatch_never_counts_as_a_movie_read(movie):
+    original = Original(movie, False)
+    wrapper = dict(type="tool_call", id="dispatch", tool="exec")
+    actual = dict(
+        type="mcp_tool_call", server="movie", tool="watch", status="completed",
+        arguments=dict(start=5, end=10, at=[6]),
+        result=dict(content=[
+            dict(type="text", text=json.dumps(dict(
+                frames=[6.1], audio=[[5, 10]], speed=1, width=1600,
+            ))),
+            dict(type="audio", data="fixture"),
+            dict(type="image", data="fixture"),
+        ]),
+    )
+
+    def parse(*items):
+        events = [dict(type="item.completed", item=i) for i in items]
+        events.extend([
+            dict(type="item.completed", item=dict(type="agent_message", text="ok")),
+            dict(type="turn.completed", usage=USAGE),
+        ])
+        return codex.parse(map(json.dumps, events), config.ASTRA, [], original=original)
+
+    assert parse(wrapper)["status"] == "failed"
+    assert parse(wrapper, actual)["verified_windows"] == 1
+    assert parse(wrapper, actual)["status"] == "completed"
+    for forbidden in [dict(wrapper, command="x"), dict(wrapper, tool="other"),
+                      dict(type="command_execution")]:
+        assert parse(forbidden, actual)["status"] == "failed"
+
+
+def test_tools_only_turn_is_not_an_implicit_submission(tmp_path, movie):
+    s = session(tmp_path, [
+        (DRAFT, [dict(READ, frames=[])]),
+        ("", [dict(READ, audio=[])]),
+        ('{"action":"submit"}', []),
+    ])
+    s.run(None, video=movie.path, original=True)
+    assert s.calls[1]["empty_action"]
+    assert [r["status"] for r in s.stages] == ["rejected", "rejected", "submitted"]
+
+
+def test_original_layout_outage_keeps_delivery_and_cleans_recovery(tmp_path, movie):
+    from video_report_agent.report_runtime.container import recover_stage
+
+    draft = DRAFT + "<h2>试验</h2>" + f'<p data-source-units="5">{"变化" * 95}</p>' * 3
+    s = session(tmp_path, [
+        (draft, [dict(READ, frames=[])]),
+        ('{"action":"submit"}', [dict(READ, audio=[])]),
+    ])
+    s.hosted = True
+    s.output = tmp_path / ".next-job/next"
+    generate = s.backend
+
+    def outage(*args):
+        if len(s.calls) == 3:
+            assert (s.output / "draft.txt").is_file()
+            raise httpx.ReadTimeout("fixture")
+        return generate(*args)
+
+    s.backend = outage
+    s.run(None, video=movie.path, original=True)
+    assert s.stages[-1]["status"] == "kept_submission"
+    assert (s.output / "report.html").is_file()
+    recover_stage(tmp_path)
+    assert (tmp_path / "next/draft.txt").is_file()
+    assert not list((tmp_path / "next").glob("evidence-*.txt"))
+
+
+@pytest.mark.parametrize("partial", ["<h1>半稿</h1>", DRAFT])
+@pytest.mark.parametrize("recovered", [True, False])
+def test_recovery_never_promotes_a_truncated_replacement(tmp_path, movie, partial, recovered):
+    full = DRAFT + '\n<p data-source-units="8">保留最后一步。</p>'
+    sound = [dict(READ, frames=[])]
+    s = session(tmp_path, [
+        (full, sound),
+        (partial, [READ] if recovered else sound),
+        ('{"action":"submit"}', None if recovered else [READ]),
+    ])
+    s.run(None, video=movie.path, original=True)
+    assert "保留最后一步" in (s.output / "draft.txt").read_text()
+    assert "保留最后一步" in (s.output / "request-3.txt").read_text()
+
+
+@pytest.mark.parametrize("second", [7, 14])
+def test_missing_caption_recovery_prefers_new_submission_to_saved_draft(tmp_path, movie, second):
+    newer = DRAFT.replace("绿灯", "红灯")
+    newer += f'\n<p class="still" data-source-units="{second}">切换。</p>'
+    frame = dict(READ, start=second, end=second + 1, frames=[second + 0.1], audio=[])
+    s = session(tmp_path, [
+        ('{"action":"save"}\n' + DRAFT, [READ]),
+        (newer, None),
+        ('{"action":"submit"}', [frame]),
+    ])
+    s.run(None, video=movie.path, original=True)
+    assert s.stages[1]["missing_frames"] == [second]
+    assert "红灯" in (s.output / "request-3.txt").read_text()
+    assert "红灯" in (s.output / "draft.txt").read_text()
+    assert "切换" in (s.output / "report.html").read_text()
+
+
+def test_original_releases_upload_before_optional_review(tmp_path, movie, monkeypatch):
+    from video_report_agent.report_runtime import attempts
+
+    draft = DRAFT + "<h2>试验</h2>" + f'<p data-source-units="5">{"变化" * 95}</p>' * 3
+    s = session(tmp_path, [(draft, [READ])])
+    generate = s.backend
+    events = []
+
+    def register(*args):
+        s.original.remote.callback(events.append, "deleted")
+        s.original.cleanup.callback(events.append, "local")
+        return generate(*args)
+
+    s.backend = register
+    monkeypatch.setattr(attempts, "time_left", lambda: 100 if events else 125)
+    s.run(None, video=movie.path, original=True)
+    assert events == ["deleted", "local"]
+    assert len(s.calls) == 1 and (s.output / "report.html").exists()

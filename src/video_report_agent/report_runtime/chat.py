@@ -3,6 +3,7 @@
 import httpx
 
 from ..report_eval.direct import auth_headers
+from .attempts import request_timeout
 
 
 def usage(raw):
@@ -72,7 +73,9 @@ def chat(key, url, *, deepseek=False, token_field="max_tokens"):
                 payload["thinking"] = {"type": "disabled" if effort == "none" else "enabled"}
             if not deepseek or effort != "none":
                 payload["reasoning_effort"] = effort
-        res = httpx.post(url, json=payload, headers=headers, timeout=240, follow_redirects=False)
+        res = httpx.post(
+            url, json=payload, headers=headers, timeout=request_timeout(240), follow_redirects=False
+        )
         res.raise_for_status()
         data = res.json()
         choices = data.get("choices")

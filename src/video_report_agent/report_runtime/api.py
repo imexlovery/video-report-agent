@@ -9,7 +9,7 @@ import httpx
 
 from ..report_eval.direct import auth_headers
 from ..video_formats import FILE_LIMIT
-from .attempts import InterruptedCall
+from .attempts import InterruptedCall, request_timeout, time_left
 from .config import ASTRA
 from .original import hosted_reads
 
@@ -24,6 +24,10 @@ def _proof(headers, file_id):
 
 
 def _delete_upload(original, headers, file_id, timeout=30):
+    timeout = min(timeout, time_left() - 10)
+    if timeout <= 0:
+        original.upload.update(cleanup="unconfirmed", pending_file_id=file_id)
+        return
     try:
         response = httpx.delete(
             f"{FILES}/{file_id}", headers=headers, timeout=timeout, follow_redirects=False
@@ -57,7 +61,7 @@ def _reference(original, headers):
                 FILES,
                 headers=headers,
                 follow_redirects=False,
-                timeout=240,
+                timeout=request_timeout(240, original=True),
                 files={"file": ("source.mp4", movie, "video/mp4")},
                 data={
                     "purpose": "user_data",
@@ -70,7 +74,8 @@ def _reference(original, headers):
         file_id = uploaded.get("id")
         if not isinstance(file_id, str) or not re.fullmatch(r"file-[a-zA-Z0-9_-]{1,200}", file_id):
             raise ValueError("未返回有效的视频文件编号")
-        original.cleanup.callback(_delete_upload, original, headers, file_id)
+        original.cleanup.callback(original.remote.close)
+        original.remote.callback(_delete_upload, original, headers, file_id)
         original.file_id = file_id
         original.upload.update(
             cleanup="pending", pending_file_id=file_id, proof=_proof(headers, file_id)
@@ -166,12 +171,15 @@ def responses(key, *, shared=""):
         )
         if original:
             payload["tools"] = [{"type": "video_read", "execution": "server"}]
+            # This is the only available tool. Requiring a read does not guarantee
+            # either channel, so the writer still checks the actual tool output.
+            payload["tool_choice"] = "required"
         if effort != "default":
             payload["reasoning"] = {"effort": effort}
         if shared:
             payload["prompt_cache_options"] = {"mode": "explicit"}
         payload["stream"] = True
-        timeout = 900 if original else 240
+        timeout = request_timeout(900 if original else 240, original=bool(original))
         deadline = monotonic() + timeout
         with httpx.stream(
             "POST",
@@ -222,6 +230,7 @@ def responses(key, *, shared=""):
             except (TypeError, ValueError, KeyError, AttributeError, OverflowError):
                 # A protocol failure must not swallow the paid response's usage.
                 response.update(status="failed", video_reads=[])
+                response.setdefault("failure", "video_protocol_error")
         return response
 
     return request

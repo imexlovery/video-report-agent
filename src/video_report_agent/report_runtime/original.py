@@ -65,6 +65,23 @@ def local_read(args, meta, content, movie, receipts=None):
     )
 
 
+def _request_summary(call):
+    # Never persist provider IDs, URLs, binary content or diagnostic strings.
+    summary = {}
+    modalities = call.get("modalities")
+    if isinstance(modalities, list):
+        summary["requested"] = [m for m in ("audio", "frames") if m in modalities]
+    options = call.get("frames")
+    if isinstance(options, dict):
+        size = options.get("size")
+        for key in ("fps", "width", "height"):
+            source = options if key == "fps" else size
+            value = source.get(key) if isinstance(source, dict) else None
+            if type(value) in (int, float) and 0 < value <= 100000:
+                summary[key] = value
+    return summary
+
+
 def hosted_reads(output, file_id, movie):
     """Server outputs expose frame PTS and audio *start*, not decoded audio duration."""
     calls, results = {}, {}
@@ -90,19 +107,27 @@ def hosted_reads(output, file_id, movie):
     for key, call in calls.items():
         response = results.get(key, {})
         media = response.get("output")
+        summary = _request_summary(call)
         if (
             call.get("status") != "completed"
             or response.get("status") != "completed"
             or not isinstance(media, dict)
         ):
-            reads.append(dict(status="unverified"))
+            for name in ("start_seconds", "end_seconds"):
+                value = call.get(name)
+                if type(value) in (int, float) and 0 <= value <= movie.duration:
+                    summary[name] = value
+            reads.append(dict(status="unverified", **summary))
             continue
         a = _time(call.get("start_seconds", 0), movie.duration)
         b = _time(min(call.get("end_seconds", movie.duration), movie.duration), movie.duration)
-        frames = [_time(f["timestamp_seconds"], movie.duration) for f in media.get("frames", [])]
+        items = media.get("frames")
+        if items is not None and not isinstance(items, list):
+            raise ValueError("画面回执不是列表")
+        frames = [_time(f["timestamp_seconds"], movie.duration) for f in items or []]
         if not a < b or any(not a <= t < b for t in frames):
             raise ValueError("返回画面超出请求")
-        row = dict(start=a, end=b, frames=frames, audio=[], status="ok")
+        row = dict(start=a, end=b, frames=frames, audio=[], status="ok", **summary)
         if media.get("audio") is not None:
             start = _time(media["audio"]["start_seconds"], movie.duration)
             if not a <= start < b:
@@ -124,11 +149,17 @@ class Original:
     reads: list = field(default_factory=list)
     upload: dict = field(default_factory=dict)
     cleanup: ExitStack = field(default_factory=ExitStack)
+    remote: ExitStack = field(default_factory=ExitStack, init=False, repr=False)
     file_id: str | None = field(default=None, repr=False)
 
     checkpoint: Callable | None = field(default=None, repr=False, kw_only=True)
     offset: float = 0
     parts: list["Original"] = field(default_factory=list)
+
+    def release_uploads(self):
+        # Keep local transcodes available for stills until rendering completes.
+        for part in self.parts or [self]:
+            part.remote.close()
 
     def prepare(self, output, slots, title):
         from ..video_formats import TARGET_BYTES
@@ -186,11 +217,19 @@ class Original:
             **({"upload": self.upload} if self.hosted else {}),
         )
 
+    def frame_points(self):
+        # A burst from a single shot cannot establish sampling across a long video.
+        points = []
+        for second in sorted(self.frame_seconds()):
+            if not points or second - points[-1] >= 30:
+                points.append(second)
+        return len(points)
+
     def missing_channel(self):
         for part in self.parts:
             if missing := part.missing_channel():
                 return missing
-        frames = any(r.get("frames") for r in self.reads if r["status"] == "ok")
+        frames = self.frame_points() >= (3 if self.movie.duration >= 300 else 1)
         sound = any(
             r.get("audio") or "audio_start" in r for r in self.reads if r["status"] == "ok"
         )
@@ -202,11 +241,43 @@ class Original:
         if missing := self.missing_channel():
             raise MissingOriginalEvidence(missing)
 
+    def frame_seconds(self):
+        return {int(t) for r in self.reads if r["status"] == "ok" for t in r.get("frames", [])}
+
+    def sampling_instruction(self):
+        duration = self.movie.duration
+        text = ""
+        if duration >= 300:
+            cadence = (
+                f"全段可用 fps={10 / duration:.6f}"
+                if self.hosted else f"全段可用 every={duration / 10:.2f}"
+            )
+            text = (
+                f"先稀疏概览整段，建议均匀取 8–12 帧（{cadence}），"
+                "至少核实三个间隔不小于 30 秒的画面，兼顾前中后段。"
+            )
+        if self.hosted:
+            text += (
+                '先单独用 modalities=["frames"] 取代表性画面，再分段用 '
+                'modalities=["audio"] 听原声。不能把请求当作已返回。'
+            )
+        return text + "小字和图表在对应秒数单独取高清帧，快速动作只在短窗口提高帧率。"
+
     def recovery_instruction(self, missing):
         tool = "video_read" if self.hosted else "movie.watch"
+        hint = ""
+        if self.hosted:
+            if "画面" in missing:
+                hint += '单独请求 modalities=["frames"]，按关键时刻分开取短片段，指定 fps。'
+            if "原声" in missing:
+                hint += '单独请求 modalities=["audio"]，先核实关键语句。'
+        elif missing == "画面":
+            hint = "设 audio=false，用 at 指定关键秒数。"
+        if "画面" in missing and self.movie.duration >= 300:
+            hint += "长片至少核实三个间隔不小于 30 秒的画面，分别选取前中后段。"
         return (
             f"原片已开放，缺少{missing}。先用 {tool} 补读{missing}，核对工具实际返回结果。"
-            "只改文字不能补齐证据。"
+            + hint + "只改文字不能补齐证据。"
         )
 
     def evidence(self, *, allow_partial=False):
@@ -254,7 +325,12 @@ class Original:
                         key = f"unit-{int(absolute):06d}"
                         available.setdefault(key, set()).add((part.movie, t, absolute))
         size = 0
+        from .attempts import time_left
+
         for item in article.body.findall("p[@class='still']"):
+            if time_left() < 45:
+                self.illustrated.append(dict(status="caption_only", reason="deadline"))
+                continue
             uid = item.get("data-source-units", "")
             if len(available.get(uid, ())) != 1 or uid in article.stills:
                 self.illustrated.append(dict(status="caption_only"))
@@ -290,6 +366,9 @@ class Original:
                 "此前笔记使用全片秒数。合并接缝处重复内容，结合全部笔记交一份连贯报告。"
             )
         if reading:
+            active = self.parts[-1] if self.parts else self
+            if not active.reads:
+                text += active.sampling_instruction()
             text += (
                 f"用 {tool} 自主读取原声和画面。提交前必须确认既有原声返回，也有实际画面帧。"
                 "若只返回一种，立即补读缺少的那一种。由你选时间、密度和清晰度。"

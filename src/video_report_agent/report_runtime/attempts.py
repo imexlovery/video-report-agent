@@ -6,6 +6,20 @@ import time
 
 import httpx
 
+from ..failures import RequestDeadline
+
+
+def time_left():
+    return float(os.getenv("VIDEO_REPORT_RUN_DEADLINE", "inf")) - time.monotonic()
+
+
+def request_timeout(limit, *, original=False):
+    """Recheck after preparation/upload. Leave time to delete the file and render."""
+    left = time_left()
+    if left < (120 if original else 15):
+        raise RequestDeadline()
+    return min(limit, left - (45 if original else 10))
+
 
 class InterruptedCall(ValueError):
     """A provider stream or subprocess ended before a terminal response."""
@@ -23,7 +37,11 @@ def failure(exc, result):
             reason = "auth"
         elif code in ("content_filter", "data_inspection_failed", "content_policy_violation"):
             reason = "input_content_rejected"
-    if status in (401, 402, 403) or reason == "auth":
+    if isinstance(exc, RequestDeadline):
+        category = "execution_timeout"
+    elif reason == "video_protocol_error":
+        category = reason
+    elif status in (401, 402, 403) or reason == "auth":
         category = "auth_or_quota_failure"
     elif reason in ("input_content_rejected", "output_content_rejected"):
         category = reason
@@ -56,5 +74,4 @@ def can_switch(session, category):
         return False
     if (session.trace_root / "cancel.requested").exists():
         return False
-    deadline = os.getenv("VIDEO_REPORT_RUN_DEADLINE")
-    return not deadline or float(deadline) - time.monotonic() >= 120
+    return time_left() >= 120

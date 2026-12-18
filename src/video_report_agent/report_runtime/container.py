@@ -10,10 +10,10 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
-from ..failures import MissingOriginalEvidence, UnintelligibleContent
+from ..failures import MissingOriginalEvidence, RequestDeadline, UnintelligibleContent
 from ..report_content import _read_video_description
 from ..task_container import IMAGE_PYTHON, launch_command, wait_for_cleanup
-from . import config, scope
+from . import UNVERIFIED, config, scope
 from .bridge import NativeFailure, generate_report, validate_route
 from .playback import InvalidMovie
 
@@ -59,7 +59,7 @@ def recover_stage(run):
             "receipt.json",
             "observations.json",
             "before-check.txt",
-            "evidence-draft.txt",
+            *UNVERIFIED,
             "draft.txt",
             "final.txt",
             "inspection.json",
@@ -175,6 +175,8 @@ def run_isolated(run, metadata, video):
         expires = time.time() + max(0, deadline - time.monotonic())
         process.communicate(json.dumps([settings, expires]).encode())
         wait_for_cleanup(run)
+        if (stage / "deadline").is_file():
+            raise RequestDeadline()
         if (stage / "unintelligible").is_file():
             raise UnintelligibleContent()
         for channel in MissingOriginalEvidence.channels:
@@ -210,6 +212,9 @@ def main():
         generate_report(
             root, json.loads((root / "input.json").read_text()), video if video.exists() else None
         )
+    except RequestDeadline:
+        (root / "deadline").touch()
+        return 1
     except MissingOriginalEvidence as exc:
         (root / f"missing-{exc.missing}").touch()
         return 1

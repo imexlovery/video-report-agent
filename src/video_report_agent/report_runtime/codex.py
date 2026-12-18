@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 
+from .attempts import request_timeout
+
 
 def environment():
     keep = (
@@ -107,6 +109,7 @@ def parse(lines, model, media, *, original=None, receipts=None, interrupted=None
     reconnects = 0
     reads = 0
     history = []
+    wrapped = False
     for line in lines.splitlines() if isinstance(lines, str) else lines:
         try:
             ev = json.loads(line)
@@ -142,7 +145,15 @@ def parse(lines, model, media, *, original=None, receipts=None, interrupted=None
             continue
         item = ev["item"]
         if item["type"] == "agent_message":
-            text = item["text"]
+            if item.get("phase") != "commentary":
+                text = item["text"]
+        elif (
+            original and item["type"] == "tool_call" and item.get("tool") == "exec"
+            and set(item) == {"type", "id", "tool"}
+        ):
+            # Recent CLI builds wrap MCP dispatch in a metadata-only exec event.
+            # It grants no evidence. Require an actual verified movie.watch below.
+            wrapped = True
         elif original and item["type"] == "mcp_tool_call":
             from .original import local_read
 
@@ -199,6 +210,7 @@ def parse(lines, model, media, *, original=None, receipts=None, interrupted=None
             problem = problem or "unexpected_item"
     if (
         not usage
+        or (wrapped and not any(r["status"] == "ok" for r in history))
         or not text
         or text.strip() == "UNAVAILABLE"
         or len(opened) != len(media)
@@ -375,7 +387,7 @@ def codex(model, effort, prompt, media, limit):
                     stderr=subprocess.DEVNULL,
                     text=True,
                     input=rules + "\n" + prompt,
-                    timeout=900,
+                    timeout=request_timeout(900, original=bool(original)),
                 )
                 if result.returncode:
                     interrupted = "cli_exit"

@@ -489,21 +489,29 @@ def test_foreign_material_or_unintelligible(tmp_path, monkeypatch, clear):
         assert not (run / "report.html").exists()
 
 
-@pytest.mark.parametrize("missing", [False, True])
+@pytest.mark.parametrize("missing", [False, True, "deadline"])
 def test_abort_crosses_isolation_boundary(tmp_path, monkeypatch, missing):
     import io
     import sys
 
-    from video_report_agent.failures import MissingOriginalEvidence, UnintelligibleContent
+    from video_report_agent.failures import (
+        MissingOriginalEvidence,
+        RequestDeadline,
+        UnintelligibleContent,
+    )
     from video_report_agent.report_runtime import container
 
     (tmp_path / "transcript.md").write_text("合成材料")
     monkeypatch.setattr(container, "validate_route", lambda _: None)
     monkeypatch.setattr(container, "task_settings", lambda _: {})
     monkeypatch.setattr(container, "launch_command", lambda *a, **kw: ["--name", "test"])
-    monkeypatch.setattr(container, "wait_for_cleanup", lambda run: (run / "task-supervisor.pid").unlink())
+    monkeypatch.setattr(
+        container, "wait_for_cleanup", lambda run: (run / "task-supervisor.pid").unlink()
+    )
 
     def abort(run, *args):
+        if missing == "deadline":
+            raise RequestDeadline()
         if missing:
             (run / "next").mkdir()
             (run / "next/evidence-draft.txt").write_text("合成草稿")
@@ -523,9 +531,12 @@ def test_abort_crosses_isolation_boundary(tmp_path, monkeypatch, missing):
 
     monkeypatch.setattr(container, "generate_report", abort)
     monkeypatch.setattr(container.subprocess, "Popen", lambda *a, **kw: Process())
-    with pytest.raises(MissingOriginalEvidence if missing else UnintelligibleContent):
+    error = {
+        True: MissingOriginalEvidence, False: UnintelligibleContent, "deadline": RequestDeadline
+    }
+    with pytest.raises(error[missing]):
         container.run_isolated(tmp_path, {"next_runtime": {}}, None)
     assert not (tmp_path / ".next-job").exists()
-    if missing:
+    if missing is True:
         assert (tmp_path / "next/evidence-draft.txt").read_text() == "合成草稿"
         assert not (tmp_path / "next/answer-1.txt").exists()

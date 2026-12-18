@@ -711,3 +711,45 @@ def test_brief_description_refresh_preserves_single_disclosure(tmp_path):
     metadata.write_text("{}")
     fill_video_description(report, tmp_path)
     assert "<dt>视频简介" not in report.read_text() and "<dt>视频来源" in report.read_text()
+
+
+@pytest.mark.parametrize("failure", ["timeout", "503", "abort", "cancel"])
+def test_layout_transport_cannot_lose_valid_manuscript(tmp_path, failure):
+    import httpx
+
+    draft = START + "\n" + long_blocks()
+
+    def fail(prompt, parts):
+        assert (s.output / "draft.txt").read_text() == draft
+        if failure == "abort":
+            return act("abort", reason="TRANSCRIPT_UNINTELLIGIBLE").strip()
+        if failure == "cancel":
+            (tmp_path / "cancel.requested").touch()
+        if failure == "503":
+            httpx.Response(503, request=httpx.Request("POST", "https://example.invalid")).raise_for_status()
+        raise httpx.ReadTimeout("fixture")
+
+    s, calls = session(tmp_path, [draft, fail], hosted=True, trace_root=tmp_path)
+    s.fallback = {"model": "unused"}
+    if failure == "cancel":
+        with pytest.raises(httpx.ReadTimeout):
+            s.run(T, check_layout=True)
+        assert not (s.output / "report.html").exists()
+        return
+    s.run(T, check_layout=True)
+    assert len(calls) == 2 and s.fallback
+    assert s.stages[-1]["status"] == "kept_submission"
+    assert (s.output / "draft.txt").read_text() == draft
+    assert (s.output / "report.html").is_file()
+    assert not list(s.output.glob("answer-*.txt"))
+
+
+def test_deadline_skips_optional_layout_and_polish(tmp_path, monkeypatch):
+    from video_report_agent.report_runtime import attempts
+
+    monkeypatch.setattr(attempts, "time_left", lambda: 45)
+    draft = START + "\n" + long_blocks()
+    s, calls = session(tmp_path, [draft], style_edit=True)
+    s.run(T, check_layout=True)
+    assert len(calls) == 1
+    assert (s.output / "final.txt").read_text() == draft

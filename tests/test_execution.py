@@ -91,11 +91,16 @@ def test_worker_loss_recovers_evidence_draft(tmp_path, monkeypatch):
         output = run / ".next-job/next"
         output.mkdir(parents=True)
         (output / "evidence-draft.txt").write_text("待核验原稿")
+        (output / "draft.txt").write_text("已验稿")
+        (output / "draft.tmp").write_text("中断写入")
         return original([sys.executable, "-c", "raise SystemExit(1)"], cwd=run, **kwargs)
 
     monkeypatch.setattr(execution.subprocess, "Popen", launch)
     assert execution.generate(run, timeout=5)["state"] == "FAILED"
     assert store.documents(run.name)["next/evidence-draft.txt"] == "待核验原稿"
+    assert store.documents(run.name)["next/draft.txt"] == "已验稿"
+    assert "next/draft.tmp" not in store.documents(run.name)
+    assert not store.html(run.name)
     assert not (run / ".next-job").exists()
 
 
@@ -162,3 +167,30 @@ def test_worker_registration_failure_still_terminates_launched_process(tmp_path,
     assert processes[0].poll() is not None
     time.sleep(1.1)
     assert not (run / "survived").exists()
+
+
+def test_cancel_during_final_wait_skips_next_draft_capture(tmp_path, monkeypatch):
+    run = create_run(tmp_path, "BV1aTtb6uE7d")
+    store = Store(tmp_path / "state.sqlite3", initialize=False)
+    store.metadata(run.name, dict(store.run(run.name)["input"], next_runtime={"original": True}))
+
+    class Worker:
+        pid = 99999999
+        returncode = None
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, timeout=None):
+            if self.returncode is None:
+                (run / "next").mkdir()
+                (run / "next/draft.txt").write_text("不应保留")
+                (run / "cancel.requested").touch()
+                self.returncode = 0
+            return self.returncode
+
+    monkeypatch.setattr(execution.subprocess, "Popen", lambda *a, **kw: Worker())
+    monkeypatch.setattr(execution.os, "killpg", lambda *a: None)
+    assert execution.generate(run, timeout=5)["state"] == "CANCELLED"
+    assert "next/draft.txt" not in store.documents(run.name)
+    assert not (run / "next/draft.txt").exists()

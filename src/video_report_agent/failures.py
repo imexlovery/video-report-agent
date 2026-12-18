@@ -1,6 +1,13 @@
 """Stable failure codes and safe, actionable public descriptions."""
 
 
+class RequestDeadline(ValueError):
+    """There is no safe window for another provider call and local delivery."""
+
+    def __init__(self):
+        super().__init__("剩余时间不足以再次请求模型，已停止生成。")
+
+
 class MissingOriginalEvidence(ValueError):
     code = "ORIGINAL_EVIDENCE_INCOMPLETE"
     channels = ("画面", "原声", "原声和画面")
@@ -46,7 +53,7 @@ def failure_group(status):
         return "input"
     if category == "EXTERNAL_API_FAILURE":
         return "external"
-    if category in {"ENVIRONMENT_FAILURE", "SERVER_INTERRUPTED"}:
+    if category in {"ENVIRONMENT_FAILURE", "SERVER_INTERRUPTED", "EXECUTION_TIMEOUT"}:
         return "runtime"
     if category in {
         "IMPLEMENTATION_FAILURE",

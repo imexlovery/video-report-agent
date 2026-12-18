@@ -205,7 +205,9 @@ def test_segmented_upload_one_reference_per_turn(tmp_path, monkeypatch, fail):
         return
     if fail == "recover":
         assert [r["turn"] for r in s.stages] == [1, 2, 3]
-        assert events[:5] == ["upload-file-a", "read-file-a", "read-file-a", "delete-file-a", "upload-file-b"]
+        assert events[:5] == [
+            "upload-file-a", "read-file-a", "read-file-a", "delete-file-a", "upload-file-b"
+        ]
     else:
         assert events[:4] == ["upload-file-a", "read-file-a", "delete-file-a", "upload-file-b"]
     assert events.count("delete-file-b") == int(fail != "second")
@@ -225,3 +227,45 @@ def test_mixed_codecs_keep_high_resolution_before_downgrading():
         track["filesize"] = 800_000_000
     tracks.append(dict(candidate(720, 405), acodec="aac", vcodec="hvc1", format_id="hevc"))
     assert choose_format(info).spec == "hevc"
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_last_part_has_its_own_progress_and_empty_notes_retry(tmp_path, monkeypatch, empty):
+    from video_report_agent.report_runtime.original import Original
+
+    source = tmp_path / "synthetic.mp4"
+    source.touch()
+    master = Movie(source, 800, 640, 360)
+    monkeypatch.setattr(Movie, "open", lambda _: master)
+
+    def prepare(original, *args):
+        original.parts = [
+            Original(Movie(source, 400, 640, 360), True, offset=t) for t in (0, 400)
+        ]
+
+    monkeypatch.setattr(Original, "prepare", prepare)
+    count = 0
+
+    def read(model, effort, prompt, media, limit):
+        nonlocal count
+        part = media[0]["source"]
+        if part.offset == 0:
+            count += 1
+            text = "" if empty and count == 1 else "5 信号"
+            frames = [5, 80, 180]
+        else:
+            assert "5 信号" in prompt
+            text = '<h1>变灯</h1><p data-source-units="5 410">切换。</p>'
+            frames = [[], [10], [100], [200]][len(part.reads)]
+        receipt = dict(status="ok", start=0, end=400, audio=[], audio_start=0, frames=frames)
+        return dict(model=model, status="completed", text=text, video_reads=[receipt])
+
+    s = Session(
+        tmp_path / "out", read, config.ASTRA, "low", provider=config.RESPONSES,
+        native=True, strategy="agent", max_calls=6,
+    )
+    s.run(None, video=source, original=True)
+    assert len(s.calls) == 5 + int(empty)
+    assert s.stages[0]["status"] == ("rejected" if empty else "ok")
+    assert all(row.get("stalled", 0) == 0 for row in s.stages)
+    assert (s.output / "report.html").exists()
