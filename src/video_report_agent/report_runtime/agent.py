@@ -401,7 +401,9 @@ class Writer:
         # source nor its parsed article can enter the submission path.
         seconds = range(math.ceil(self.s.original.movie.duration))
         timeline = SimpleNamespace(
-            units={f"unit-{i:06d}": None for i in seconds}, observations={}
+            units={f"unit-{i:06d}": None for i in seconds},
+            observations={},
+            original_duration=self.s.original.movie.duration,
         )
         preview = Article(
             normalize(text, timeline), timeline, imported=False, standard=not self.s.brief
@@ -618,7 +620,14 @@ class Writer:
             )
         else:
             self.tools.pop("reopen", None)
-        writing = Evidence.writing_rules(standard=not s.brief)
+        writing = Evidence.writing_rules(standard=not s.brief, original=bool(s.original))
+        if s.original and not s.brief:
+            # Roughly one third of the runtime at 350 Chinese characters/minute.
+            target = max(100, round(s.original.movie.duration * 2 / 100) * 100)
+            writing += (
+                f"本片正文连图注争取在 {target} 个汉字以内，标签和来源编号不计。"
+                "这是取舍参考，非配额。能更短就收笔，必要证据和条件优先。"
+            )
         rules = [
             "" if s.original else s.indexed or s.shared or shared_material(s.source.transcript),
             "你是本次报告的唯一作者。当前任务是选择下一步。你的答复会交给报告程序，"

@@ -33,14 +33,16 @@ def parse(draft):
     return Article(draft, Evidence(T), imported=False, standard=True)
 
 
-def test_editor_is_preloaded_and_not_the_full_template(tmp_path):
-    s, calls = session(tmp_path, [HEAD])
+@pytest.mark.parametrize("model", [config.ASTRA, "gpt-6.2-sol"])
+def test_editor_is_preloaded_and_not_the_full_template(tmp_path, model):
+    s, calls = session(tmp_path, [HEAD], model=model)
     s.run(T)
     prompt = calls[0][0]
     assert prompt.count(T) == 1 and "viewpoints" in prompt and "definitions" in prompt
     assert "<style>" not in prompt
     assert "只输出语义 HTML 正文片段" not in prompt
     page = (s.output / "report.html").read_text()
+    assert 'class="masthead"' not in page and "轻量图文精读" not in prompt
     assert 'class="paper"' in page and "{{BODY}}" not in page and "{{TITLE}}" not in page
 
 

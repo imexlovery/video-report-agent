@@ -8,7 +8,7 @@ from xml.etree import ElementTree as ET
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..next_report.render import Article
+from ..next_report.render import MEDIA_CLASSES, Article
 
 BINDING = re.compile(r'data-source-units="(unit-\d+(?: unit-\d+)*)"')
 PROMPT = (
@@ -42,7 +42,7 @@ def eligible(text):
         return False
     return not any(
         part.tag in {"h1", "h2", "h3", "h4", "pre", "code"}
-        or {"diagram", "still"}.intersection(part.get("class", "").split())
+        or MEDIA_CLASSES.intersection(part.get("class", "").split())
         for part in node.iter()
     )
 

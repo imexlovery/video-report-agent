@@ -304,6 +304,7 @@ class Original:
             end = math.ceil(min(i + 1, self.movie.duration) * 1000) / 1000
             lines.append(f"[unit-{i:06d} | {i}–{end:.3f}s] {detail}")
         source = Evidence("\n".join(lines))
+        source.original_duration = self.movie.duration
         source.origin_note = (
             "音频覆盖时长未知，章节定位仅按有返回的请求与画面时间整理。"
             if self.hosted
@@ -340,7 +341,7 @@ class Original:
                 # Re-decode at presentation size. A seek rounding to a different frame
                 # must never silently substitute a different observation.
                 actual, data = frame(
-                    movie.path, max(0, local - 0.0005), min(movie.width, 1280)
+                    movie.path, max(0, local - 0.0005), min(movie.width, 960)
                 )
                 if abs(actual - local) > 0.002 or size + len(data) > 6 * 1024 * 1024:
                     raise ValueError("未取得可交付的已读画面")
@@ -432,6 +433,10 @@ class Original:
                 "一句独立可读的具体说明</p>，程序配图。每处只填一个已看到画面的原片秒数，"
                 "截去小数，不能用只有声音的位置。放在解释该处问题的正文旁。"
                 "自行决定是否需要精看。先看清图表标题、单位和基准，口述与图上口径分开。"
-                "不配纯口播头像、装饰或与文章重复的截图。"
+                "不配纯口播头像、装饰或与文章重复的截图。图注指出该看哪里，离开配图也能理解。"
+                "按画面选择类名。人物、动作、实物等主体清楚时，优先用"
+                '<p class="still-side" data-source-units="秒数">图注</p> 与前一两段短文并排。'
+                "局部特写用 still-compact 居中，密集图表、读数用 still 通栏。"
+                "窄屏图片会移到段后，不写左右方位指代版面。"
             )
         return text

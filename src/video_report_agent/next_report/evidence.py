@@ -31,6 +31,7 @@ def _ms(seconds: str) -> int:
 
 class Evidence:
     def __init__(self, transcript: str, observations: str = "[]"):
+        self.original_duration: float | None = None
         self.header = []
         self.units = {}
         self.observations = {}
@@ -71,13 +72,14 @@ class Evidence:
                 raise ValueError(f"冲突指向无效，见 {obs.id}")
 
     @staticmethod
-    def writing_rules(*, standard=False) -> str:
+    def writing_rules(*, standard=False, original=False) -> str:
         rules = Path(__file__).with_name("writing.txt").read_text()
         if not standard:
             return rules
         # Share the editorial guidance, replacing only the plain fragment contract.
         editorial, _ = rules.rsplit("\n\n", 1)
-        return editorial + "\n\n" + Path(__file__).with_name("standard.txt").read_text()
+        mode = "light.txt" if original else "standard.txt"
+        return editorial + "\n\n" + Path(__file__).with_name(mode).read_text()
 
     def prompt(self) -> str:
         return self.writing_rules() + "\n" + self.material()

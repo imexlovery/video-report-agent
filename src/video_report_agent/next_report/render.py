@@ -18,6 +18,8 @@ BINDABLE = set("h3 article p li div tr th td pre blockquote dd dt table ol ul fi
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
         "param", "source", "track", "wbr"}
 DECORATION = {"meta", "section-time", "num"}
+STILL_LAYOUTS = {"still-side": "side", "still-compact": "compact"}
+MEDIA_CLASSES = {"diagram", "still", *STILL_LAYOUTS}
 COMPONENTS = {"callout", "keyline", "stat", "value", "mapping-row", "mapping-arrow"}
 PARENTS = {
     "colgroup": {"table"}, "col": {"colgroup", "table"},
@@ -173,6 +175,12 @@ class Article(HTMLParser):
             from .standard import component_for
 
             component = component_for(tag, classes)
+            if tag == "p" and self.source.original_duration is not None:
+                for name, layout in STILL_LAYOUTS.items():
+                    if name in classes:
+                        component = "still"
+                        attributes += f' data-layout="{layout}"'
+                        break
             if component:
                 attributes += f' class="{component}"'
         if self.document and (classes & COMPONENTS):

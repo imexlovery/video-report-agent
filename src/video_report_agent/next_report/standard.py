@@ -1,5 +1,6 @@
 """The Next author provides relations. Only trusted code supplies the Standard layout."""
 
+import math
 import re
 import unicodedata
 from copy import deepcopy
@@ -168,6 +169,7 @@ def validate_layout_edit(original, revised, *, headings_only=False):
 
 def layout_notes(article):
     """Layout feedback is meaningful even when the source contains no transcript."""
+    light = article.source.original_duration is not None
     lines = []
     # Flag runs for a human or the same writer to inspect. Short prose is still legitimate.
     prose = []
@@ -177,7 +179,8 @@ def layout_notes(article):
             if len(prose) == 3:
                 lines.append(
                     f"从「{prose[0][:22]}」起有连续正文。短叙事可以保留，"
-                    "如为密集说明，请只改这一处，让映射、路线或对照直接承载信息。"
+                    + ("合并重复铺垫，保留改变判断的细节。" if light else
+                       "如为密集说明，请只改这一处，让映射、路线或对照直接承载信息。")
                 )
         elif node.tag not in ("h3", "h4"):
             prose.clear()
@@ -191,7 +194,7 @@ def layout_notes(article):
     if crowded:
         lines.append("以下组件单项可能过密。将展开说明移至相邻通栏正文，不删信息。")
         lines.extend(f"{n} 字 · {title}…" for n, title in sorted(crowded, reverse=True)[:6])
-    if not any(
+    if not light and not any(
         n.tag in ("table", "dl", "ol", "ul") or n.get("class") in ("callout", "keyline")
         for n in article.body.iter()
     ):
@@ -339,7 +342,7 @@ def _stamp(nodes, source):
     return f'<span class="section-time">{label}</span>'
 
 
-def _sections(body, source):
+def _sections(body, source, *, light=False):
     groups, preamble = [], []
     for el in body:
         if el.tag == "h2":
@@ -352,7 +355,7 @@ def _sections(body, source):
     for index, (heading, children) in enumerate(groups, 1):
         label = escape("".join(heading.itertext()).strip())
         num = ""
-        if len(groups) > 1:
+        if len(groups) > 1 and not light:
             nav.append(f'<a href="#s{index}">{label}</a>')
             num = f'<span class="num">{index}</span>'
         sections.append(
@@ -397,6 +400,7 @@ def _place_stills(body, article, public):
         item.attrib.pop("class")
         uid = item.get("data-source-units", "")
         if public or item not in body or uid not in article.stills or uid in placed:
+            item.attrib.pop("data-layout", None)
             continue
         placed.add(uid)
         pts, jpeg = article.stills[uid]
@@ -453,11 +457,103 @@ def render_review_player(report, size, duration):
     )
 
 
+def _pair_stills(body):
+    """Keep the reading order intact. Only pair nearby short prose with an actual image."""
+    blocks = []
+    reverse = False
+    for node in body:
+        if node.get("data-layout") == "side":
+            paragraphs = []
+            length = 0
+            for prev in blocks[-2:][::-1]:
+                if prev.tag != "p" or prev.get("class"):
+                    break
+                length += len("".join(prev.itertext()))
+                if length > 160:
+                    break
+                paragraphs.insert(0, prev)
+            if paragraphs:
+                del blocks[-len(paragraphs):]
+                pair = _element("div", "split reverse" if reverse else "split")
+                ET.SubElement(pair, "div").extend(paragraphs)
+                pair.append(node)
+                node = pair
+                reverse = not reverse
+        blocks.append(node)
+    body[:] = blocks
+
+
+def _light_header(article, template, public):
+    seconds = round(article.source.original_duration)
+    minutes, sec = divmod(seconds, 60)
+    hours = f"{minutes // 60:02}:" if minutes >= 60 else ""
+    words = re.findall(r"[a-zA-Z0-9]+|[^\s\x00-\x7f]", "".join(article.body.itertext()))
+    theme = ""
+    if not public:
+        # Share the standalone theme preference script with Standard.
+        theme = template.partition("</title>")[2].partition("<style>")[0]
+    return {
+        "TITLE": escape(article.titles[0]),
+        "THEME": theme,
+        "DURATION": f"{hours}{minutes % 60:02}:{sec:02}",
+        "MINUTES": str(max(1, math.ceil(len(words) / 350))),
+    }
+
+
 def render_standard(article, *, origin="精读", public=False, allow_stills=False):
     """Assemble the trusted template without passing its scripts or styles to the model."""
     template = (
         Path(__file__).parents[1] / "skills/video-report/assets/report-template.html"
     ).read_text()
+    light = origin == "音画直读" and article.source.original_duration is not None
+    viewer = ""
+    if not public and article.diagram_url:
+        viewer = Path(__file__).with_name("zoom.html").read_text()
+    body = deepcopy(article.body)
+    for parent in list(body.iter()):
+        for pos, child in enumerate(parent):
+            if child.tag == "ol" and child.get("class") == "route":
+                child.set("class", "steps steps-route")
+            if child.tag == "ul" and child.get("class") == "branches":
+                wrapper = _element("div", child.attrib.pop("class"))
+                wrapper.append(child)
+                parent[pos] = wrapper
+    for group in list(body.iter("dl")):
+        _format_group(group)
+    _place_diagram(body, article)
+    if _place_stills(body, article, public and not (allow_stills and origin == "音画直读")):
+        viewer += Path(__file__).with_name("stills.html").read_text()
+        if not public:
+            controls = Path(__file__).with_name("stills.js").read_text()
+            viewer += f"<script>\n{controls}\nbindStillGallery(document);\n</script>"
+
+    title = body[0]
+    body.remove(title)
+    if light and len(article.titles[0]) > 20:
+        title.set("class", "long-title")
+    intro = _html(title)
+    if len(body) and body[0].tag == "p" and not body[0].get("class"):
+        lead = body[0]
+        body.remove(lead)
+        lead.set("class", "lead")
+        intro += _html(lead)
+    credit = _attribution(article.source)
+    if credit:
+        credit = f'<p class="meta">{credit}</p>'
+    notes = _source_notes(article.source, origin)
+    description = (
+        _render_video_description(article.description) if article.description.strip() else ""
+    )
+    notes += "章节时间表示引用材料的最早起点和最晚终点，中间可能不连续。"
+    if light:
+        _pair_stills(body)
+        fields = _light_header(article, template, public)
+        fields.update(
+            INTRO=intro, BODY=_sections(body, article.source, light=True),
+            CREDIT=credit, DESCRIPTION=description, NOTES=notes, VIEWER=viewer,
+        )
+        page = Path(__file__).with_name("light.html").read_text()
+        return re.sub(r"\{\{(\w+)\}\}", lambda match: fields[match[1]], page)
     before, marker, rest = template.partition('<header class="intro">')
     _, footer, after = rest.partition("<footer>")
     if not marker or not footer or "{{BODY}}" not in rest:
@@ -475,47 +571,11 @@ def render_standard(article, *, origin="精读", public=False, allow_stills=Fals
     before = before.replace("</style>", css + "</style>").replace(
         "{{TITLE}}", escape(article.titles[0])
     )
-    if not public and article.diagram_url:
-        zoom = Path(__file__).with_name("zoom.html").read_text()
-        after = after.replace("</body>", zoom + "</body>")
-    body = deepcopy(article.body)
-    for parent in list(body.iter()):
-        for pos, child in enumerate(parent):
-            if child.tag == "ol" and child.get("class") == "route":
-                child.set("class", "steps steps-route")
-            if child.tag == "ul" and child.get("class") == "branches":
-                wrapper = _element("div", child.attrib.pop("class"))
-                wrapper.append(child)
-                parent[pos] = wrapper
-    for group in list(body.iter("dl")):
-        _format_group(group)
-    _place_diagram(body, article)
-    if _place_stills(body, article, public and not (allow_stills and origin == "音画直读")):
-        viewer = Path(__file__).with_name("stills.html").read_text()
-        if not public:
-            controls = Path(__file__).with_name("stills.js").read_text()
-            viewer += f"<script>\n{controls}\nbindStillGallery(document);\n</script>"
-        after = after.replace("</body>", viewer + "</body>")
-    title = body[0]
-    body.remove(title)
-    intro = _html(title)
-    if len(body) and body[0].tag == "p" and not body[0].get("class"):
-        lead = body[0]
-        body.remove(lead)
-        lead.set("class", "lead")
-        intro += _html(lead)
-    credit = _attribution(article.source)
-    if credit:
-        intro += f'<p class="meta">{credit}</p>'
-    notes = _source_notes(article.source, origin)
-    description = (
-        _render_video_description(article.description) if article.description.strip() else ""
-    )
-    notes += "章节时间表示引用材料的最早起点和最晚终点，中间可能不连续。"
     return (
         before
         + marker
         + intro
+        + credit
         + "</header>"
         + description
         + _sections(body, article.source)
@@ -523,5 +583,5 @@ def render_standard(article, *, origin="精读", public=False, allow_stills=Fals
         + notes
         + "</details>"
         + footer
-        + after
+        + after.replace("</body>", viewer + "</body>")
     )

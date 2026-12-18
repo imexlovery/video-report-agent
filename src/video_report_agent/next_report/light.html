@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{TITLE}}｜Video Report</title>
+{{THEME}}
+<style>
+:root{
+  color-scheme:light;--ink:#131c31;--heading:var(--ink);--paper:#fff;--blue:#2951cf;
+  --line:#e0e5ed;--muted:#57637a;--lead:#38445a;--yellow:#ffda54;--mark:#ffe78e;
+  --blue-wash:#edf2ff;--mono:"SFMono-Regular",Consolas,monospace
+}
+@media screen {
+  :root[data-report-theme="dark"]{
+    color-scheme:dark;--paper:#191e29;--ink:#e5e9f3;--blue:#99bbff;--line:#394356;
+    --muted:#adb9ce;--lead:#ccd5e6;--mark:#705821;--yellow:#dfb94c;--blue-wash:#253550
+  }
+  [data-report-theme="dark"] main.paper{box-shadow:none}
+}
+*{box-sizing:border-box}
+body{
+  margin:0;background:var(--paper);color:var(--ink);overflow-wrap:anywhere;
+  font:17px/1.83 "PingFang SC","Microsoft YaHei",system-ui,sans-serif;-webkit-font-smoothing:antialiased
+}
+.masthead,main{margin:auto;width:min(768px,89%)}
+.masthead,.brand{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.masthead{padding:24px 0 19px;border-bottom:1px solid var(--line);font-size:13px;color:var(--muted)}
+.brand{font:750 19px/1.2 -apple-system,Arial,sans-serif;color:var(--ink);letter-spacing:-.6px;gap:9px;white-space:nowrap}
+.brand svg{width:26px;color:var(--blue)}
+.duration{font-variant-numeric:tabular-nums;text-align:right;text-wrap:balance}
+.duration span{white-space:nowrap}
+main{padding-bottom:36px;container-type:inline-size}
+h1{font-size:clamp(30px,5.24vw,44px);letter-spacing:-.04em;line-height:1.35;margin:34px 0 16px;font-weight:750;text-wrap:balance}
+h1 em{
+  font-style:normal;box-decoration-break:clone;-webkit-box-decoration-break:clone;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 10' preserveAspectRatio='none'%3E%3Cpath fill='%23ffda54' d='M2 5Q90 -2 198 4Q202 6 197 8Q102 4 4 10Q-1 9 2 5Z'/%3E%3C/svg%3E") bottom/100% .17em no-repeat
+}
+p{margin:0 0 15px;text-wrap:pretty;letter-spacing:.012em}
+.lead{font-size:19px;color:var(--lead);margin-bottom:28px;line-height:1.75}
+section{padding:28px 0 16px;border-top:1px solid var(--line)}
+h2{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 14px;font-size:25px;letter-spacing:-.02em;margin:0 0 14px;line-height:1.45}
+.section-title{flex:1 1 15em;min-width:0;text-wrap:balance}
+.section-time,.still-time{display:inline-block;color:var(--blue);font:600 12px/1.65 var(--mono);white-space:nowrap;letter-spacing:0}
+.section-time{color:var(--muted);font-weight:400}
+a{color:var(--blue);text-underline-offset:3px}
+.still-time{margin-right:9px}
+.still-time a:after{content:' ↗'}
+strong{font-weight:650;background:linear-gradient(transparent 70%,var(--mark) 70% 94%,transparent 94%)}
+.keyline,blockquote{margin:26px 0 5px;font:600 22px/1.72 "Songti SC",STSong,"Noto Serif CJK SC",serif;border-left:4px solid var(--yellow);padding-left:18px}
+.scroll,pre{overflow:auto;margin:18px 0 22px}
+table{width:100%;border-collapse:collapse;font-size:16px}
+th,td{padding:9px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line);min-width:5em}
+th,dt{font-weight:650}
+dd{margin:0 0 12px}
+ol,ul{padding-left:1.6em}
+li::marker{color:var(--blue)}
+img{display:block;width:100%;height:auto}
+.moment,figure{margin:18px 0 22px}
+.still-image{border-radius:9px;box-shadow:0 0 0 1px #1a285617}
+.still-image[role=button],.next-diagram[role=button]{cursor:zoom-in}
+.still-caption,figcaption{font-size:13px;line-height:1.65;margin:9px 0 0;color:var(--muted)}
+.moment[data-layout=compact]{max-width:570px;margin-inline:auto}
+.report-figure.zoom{overflow:auto}
+.report-figure.zoom img{width:175%;cursor:zoom-out}
+@container (min-width:650px){
+  .split{display:grid;grid-template-columns:minmax(0,1fr) 47%;align-items:center;gap:26px;margin:22px 0 16px}
+  .split .moment,.split>div:first-child>p:last-child{margin:0}
+  .split.reverse{grid-template-columns:47% minmax(0,1fr)}
+  .reverse .moment{order:-1}
+}
+.meta,footer{color:var(--muted);font-size:13px;line-height:1.8}
+.meta,footer:not(.meta + footer){border-top:1px solid var(--line);padding-top:18px;margin-top:16px}
+footer{padding-bottom:18px}
+summary,button{cursor:pointer}
+.meta,.video-description-text{white-space:pre-line;margin-bottom:10px}
+.report-theme-toggle{padding:0;width:32px;height:32px;border:0;background:transparent;color:var(--ink);flex:none}
+.report-theme-toggle::before{content:"";display:block;margin:auto;width:16px;height:16px;border:2px solid currentColor;border-radius:50%;background:linear-gradient(90deg,currentColor 50%,transparent 50%)}
+.masthead .duration{margin-left:auto}
+:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+::selection{background:var(--mark)}
+.still-viewer{background:#101729;color:white;padding:0;border:0;margin:auto;border-radius:10px;width:min(1060px,96vw);max-width:96vw;max-height:95dvh}
+.still-viewer::backdrop{background:#080f20db}
+.still-toolbar{display:flex;align-items:center;gap:7px;padding:6px 16px;font-size:14px}
+.still-index{margin-right:auto}
+.still-toolbar button{color:inherit;background:none;border:none;min-width:42px;min-height:42px;font:inherit}
+.still-viewport{overflow:auto;max-height:70dvh}
+.still-viewport img{object-fit:contain;max-height:70dvh;cursor:zoom-in}
+.still-viewport img.zoom{width:175%;min-width:960px;max-height:none;cursor:zoom-out}
+.still-viewer p{padding:12px 16px;margin:0;font-size:14px;--blue:#a6c4ff}
+body:has(dialog[open]){overflow:hidden}
+@media(max-width:730px){
+  .masthead,main{width:min(89%,570px)}
+  .masthead{padding:18px 0 14px;font-size:12px;gap:7px}
+  .brand{font-size:16px;gap:6px}
+  .brand svg{width:22px}
+  h1{font-size:clamp(27px,8.35vw,40px);margin:24px 0 15px}
+  h1.long-title{font-size:clamp(25px,6.85vw,36px)}
+  .lead{font-size:17px;margin-bottom:22px}
+  h2{font-size:22px;line-height:1.5;margin-bottom:12px}
+  section{padding:20px 0 9px}
+  .moment,figure{margin:16px 0 17px}
+  .keyline,blockquote{font-size:20px;padding-left:14px}
+}
+@media(max-width:370px){body{font-size:16px}.masthead{font-size:11px}.brand{font-size:15px}h2{font-size:20px}}
+@media print{
+  .report-theme-toggle,dialog{display:none}
+  .moment,figure,.split{break-inside:avoid}
+  h2{break-after:avoid}
+  body{font-size:12pt}
+  section{padding:12px 0 8px}
+  main,.masthead{width:100%}
+}
+</style>
+</head>
+<body>
+<header class="masthead">
+  <div class="brand"><svg viewBox="0 0 30 26" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" fill="none" aria-hidden="true"><path d="M7 2H2v22h5M23 2h5v22h-5M9 11v4m5-9v14m5-12v10"/></svg>Video Report</div>
+  <div class="duration"><span>原片 {{DURATION}}</span>　<span>约 {{MINUTES}} 分钟读完</span></div>
+  <button class="report-theme-toggle" type="button" aria-label="深色模式" aria-pressed="false" title="切换浅色或深色" hidden></button>
+</header>
+<main class="paper">
+<header class="intro">{{INTRO}}</header>
+{{BODY}}
+{{CREDIT}}
+<footer>{{DESCRIPTION}}<details><summary>来源说明</summary>{{NOTES}}</details></footer>
+</main>
+{{VIEWER}}
+</body>
+</html>

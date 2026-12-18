@@ -6,7 +6,7 @@ import subprocess
 
 import httpx
 
-from ..next_report.render import Article
+from ..next_report.render import MEDIA_CLASSES, Article
 from ..style_edit import _Document, merge_style_change
 
 PROMPT = """你是独立中文校订。只处理确有问题的文风，直接说具体的人、动作和结果。
@@ -24,8 +24,7 @@ def editable(draft):
     for i, slot in enumerate(doc.slots):
         if not slot["writable"] or not slot["text"].strip():
             continue
-        marker = doc.blocks[slot["group"]]["marker"]
-        if not re.search(r"""class\s*=\s*['"](?:diagram|still)['"]""", marker):
+        if MEDIA_CLASSES.isdisjoint(doc.blocks[slot["group"]]["classes"]):
             slots[i] = slot
     return slots
 
@@ -92,8 +91,8 @@ def polish(session, draft, original):
         article = Article(revised, session.source, imported=False, standard=True)
         for kind in ("diagram", "still"):
             selector = f"p[@class='{kind}']"
-            if [n.text for n in article.body.findall(selector)] != [
-                n.text for n in original.body.findall(selector)
+            if ["".join(n.itertext()) for n in article.body.findall(selector)] != [
+                "".join(n.itertext()) for n in original.body.findall(selector)
             ]:
                 raise ValueError("图注不能改动")
         article.diagram_url = original.diagram_url

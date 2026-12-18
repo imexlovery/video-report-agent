@@ -1163,6 +1163,7 @@ def test_original_url_does_not_transcribe(tmp_path, movie, mode, monkeypatch, ho
     store = Store(tmp_path / "state.sqlite3", initialize=False)
     html = store.html(run.name)
     assert "绿灯亮起" in html
+    assert ('class="masthead"' in html) == (mode == "standard")
     assert ("data:image/jpeg" in html) == (mode == "standard")
     assert ("player.bilibili.com" in html) == (mode == "standard")
     if hosted:
@@ -1461,3 +1462,48 @@ def test_original_releases_upload_before_optional_review(tmp_path, movie, monkey
     s.run(None, video=movie.path, original=True)
     assert events == ["deleted", "local"]
     assert len(s.calls) == 1 and (s.output / "report.html").exists()
+
+
+def test_light_original_keeps_frame_checks_and_reflows_only_embedded_images(
+    tmp_path, movie, monkeypatch
+):
+    from video_report_agent.next_report.render import Article
+    from video_report_agent.next_report.standard import render_standard
+    from video_report_agent.report_runtime import original
+
+    monkeypatch.setattr(original, "frame", lambda path, t, w: (t + 0.0005, b"synthetic"))
+    draft = (
+        DRAFT.replace("试车", "如何<em>试车</em>？")
+        + '\n<h2>路口</h2>\n<p data-source-units="5">看指示灯。</p>\n'
+        + '<p class="still-side" data-source-units="5">左侧亮起。</p>\n'
+        + '<h2>过街</h2>\n<p class="still-compact" data-source-units="9">灯灭。</p>'
+    )
+    # A side-by-side caption still needs a frame, including during draft recovery.
+    s = session(tmp_path, [(draft, [dict(READ, frames=[9.2])]), ('{"action":"submit"}', [READ])])
+    article = s.run(None, video=movie.path, original=True, stills=True, attribution=ORIGIN)
+    assert s.stages[0]["missing_frames"] == [5]
+    prompt = (s.output / "request-1.txt").read_text()
+    assert "轻量图文精读" in prompt and "still-side" in prompt and "viewpoints" not in prompt
+    html = (s.output / "report.html").read_text()
+    assert 'class="masthead"' in html and "原片 00:20" in html and "分钟读完" in html
+    assert "<em>试车</em>" in html and "<nav" not in html and "<audio" not in html
+    assert 'class="split"' in html and 'data-layout="compact"' in html
+    assert Article(html, article.source, imported=True).references == article.references
+    wrong = s.original.evidence()
+    wrong.header = [ORIGIN.replace("BV1qxn16yEvP", "BV2222222222")]
+    with pytest.raises(ValueError, match="视频链接不一致"):
+        Article(html, wrong, imported=True)
+    hosted = render_standard(article, public=True, origin="音画直读", allow_stills=True)
+    assert "<script" not in hosted and hosted.count('class="still-image"') == 2
+    assert 'class="split"' in hosted and "player.bilibili.com" in hosted
+    plain = render_standard(article, public=True, origin="音画直读")
+    assert 'class="split"' not in plain and "data:image/jpeg" not in plain and "左侧亮起" in plain
+
+
+@pytest.mark.parametrize("kind", ["still", "still-side", "still-compact ", "still still-side"])
+def test_still_layouts_protect_captions_during_text_edits(kind):
+    from video_report_agent.report_runtime import factcheck, polish
+
+    line = f'<p class="{kind}" data-source-units="unit-000005">亮起<strong>绿灯</strong>。</p>'
+    assert not factcheck.eligible(line)
+    assert not polish.editable(line)

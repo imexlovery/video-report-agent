@@ -114,6 +114,7 @@ class _Document(HTMLParser):
                 if item["meta"]:
                     item["after_break"] = True
                     break
+        classes = dict(attrs).get("class") or ""
         group = None
         if tag in _BLOCK:
             group = self.block_count
@@ -124,9 +125,8 @@ class _Document(HTMLParser):
                 self.blocks[parent]["has_child"] = True
             self.blocks.append({"tag": tag, "start": start, "end": None,
                                 "parent": parent, "has_child": False,
-                                "marker": self.get_starttag_text(),
+                                "marker": self.get_starttag_text(), "classes": classes.split(),
                                 "protected": any(item["protected"] for item in self.stack)})
-        classes = dict(attrs).get("class") or ""
         if tag not in _VOID:
             self.stack.append({"tag": tag, "group": group,
                                "protected": tag in _PROTECTED or bool(re.search(
