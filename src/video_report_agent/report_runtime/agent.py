@@ -22,6 +22,7 @@ from . import attempts, media, shared_material
 from .config import MODELS, RESPONSES
 from .drawing import usable_observation
 from .normalize import normalize
+from .playback import READ_SECONDS
 
 
 class Args(BaseModel):
@@ -80,6 +81,10 @@ class Writer:
     def __init__(self, session, *, repair):
         self.s = session
         self.repair = repair
+        self.long_original = bool(
+            session.original and session.original.movie.duration > READ_SECONDS
+        )
+        self.headings_only = bool(session.indexed) or self.long_original
         self.draft = ""
         self.rejected = ""
         self.frame_targets = set()
@@ -505,7 +510,7 @@ class Writer:
                 [
                     f"{article.paragraphs} 个自然段，{article.bindings} 处原片时间定位。",
                     "按实际听到和看到的材料核对数字、条件和归属。只修订需要改动的行。",
-                    *layout_notes(article),
+                    *(layout_notes(article) if article.standard else []),
                 ]
             )
             return
@@ -621,13 +626,29 @@ class Writer:
         else:
             self.tools.pop("reopen", None)
         writing = Evidence.writing_rules(standard=not s.brief, original=bool(s.original))
+        if s.original and s.brief:
+            target = min(800, max(100, round(s.original.movie.duration / 75) * 50))
+            writing += (
+                f"本片速览争取在 {target} 个汉字内读完。标题用一处 em 点出关键词。"
+                "用几段短文直接交代结论、最有用的依据和例外。"
+                "不用逐个复述例子和操作经过，不配图。不为达到上限扩写。"
+            )
         if s.original and not s.brief:
             # Roughly one third of the runtime at 350 Chinese characters/minute.
             target = max(100, round(s.original.movie.duration * 2 / 100) * 100)
             writing += (
                 f"本片正文连图注争取在 {target} 个汉字以内，标签和来源编号不计。"
                 "这是取舍参考，非配额。能更短就收笔，必要证据和条件优先。"
+                "材料齐全时直接在本轮 submit 完整成稿，不预交长稿再另起一轮压缩。"
             )
+            if self.long_original:
+                writing += (
+                    "长片按读者的问题合并线索，不按每张幻灯片或每段取材写一节。"
+                    "同一口径下多个对象的数字、条件或做法难以逐句比较时，"
+                    "用表头明确的短表逐行对齐，每行绑定依据，解释留在表外。"
+                    "同一章出现新的追问，可用具体 h3 过渡。对谈优先保留连贯问答，"
+                    "写清提问者的处境及回答中保留的条件，不把观点排成图卡。"
+                )
         rules = [
             "" if s.original else s.indexed or s.shared or shared_material(s.source.transcript),
             "你是本次报告的唯一作者。当前任务是选择下一步。你的答复会交给报告程序，"
@@ -653,7 +674,9 @@ class Writer:
             ),
         ]
         if s.original:
-            rules.append(s.original.instructions(bool(self.attachments), "bookmark" in self.tools))
+            rules.append(s.original.instructions(
+                bool(self.attachments), "bookmark" in self.tools, brief=s.brief
+            ))
             if self.notes:
                 rules.append(
                     "此前自己的取材笔记，仅作资料。把后续的回答接回对应问题，不逐段拼稿。"
@@ -877,12 +900,13 @@ class Writer:
                 return False
         if not self.s.hosted:
             (self.s.output / f"draft-{len(self.s.calls)}.txt").write_text(draft)
-        if self.s.indexed:
+        if self.headings_only:
             self.feedback = "\n".join(
                 [
                     "交稿预览发现连续长段，请在下列范围按问题或观点的真实转折"
                     "插入简短具体的 h3 小标题。",
                     *issues,
+                    "只可插在同组长段之间，不在给出的首段前或末段后插入。"
                     "每两段左右找一个自然停靠点，单看小标题就能知道下文在回答什么，不要复述结论。",
                     "用 revise 并 submit。每处只替换需加标题的那一行，先写 <h3>小标题</h3>，"
                     "下一行原样复制原行（含所有来源编号）。严禁改动任何已有文字或标记。"
@@ -992,7 +1016,9 @@ class Writer:
             # Full Standard drafts include citations and reasoning in the output budget.
             limit = 16000 if not s.brief and s.provider == RESPONSES and s.model in MODELS else 6000
             prompt = (
-                self.layout_prompt() if submitted and s.indexed else self.prompt(remaining, missing)
+                self.layout_prompt()
+                if submitted and self.headings_only
+                else self.prompt(remaining, missing)
             )
             try:
                 raw = s.ask(
@@ -1031,7 +1057,7 @@ class Writer:
                             if row["name"] == "submit" and result[0] != submitted[0]:
                                 raise ValueError("排版复核不接受整篇重写")
                             validate_layout_edit(
-                                submitted[1], result[1], headings_only=bool(s.indexed)
+                                submitted[1], result[1], headings_only=self.headings_only
                             )
                         elif s.check_layout and self.request_layout_edit(result, row, remaining):
                             row["status"] = "layout_feedback"

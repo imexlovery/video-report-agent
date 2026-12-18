@@ -352,7 +352,7 @@ class Original:
             self.illustrated.append(dict(status="embedded", pts=pts))
             size += len(data)
 
-    def instructions(self, reading, can_continue=True):
+    def instructions(self, reading, can_continue=True, *, brief=False):
         tool = "video_read" if self.hosted else "movie.watch"
         text = (
             f"原片总长 {self.movie.duration:.3f} 秒，无转写。"
@@ -414,7 +414,7 @@ class Original:
             "对比项写短，连续长段要在交稿前按内容改成方便扫读的形式。讲操作时分清动作前后的状态，"
             "保留使人改变做法的程度词与判断信号。前后说法抵触时，不靠常规做法补出过程。"
         )
-        if self.movie.duration > 3600:
+        if self.movie.duration > 3600 and not brief:
             text += (
                 "长片写成读者能一口气读完的深度特稿。沿最值得追问的问题，把后来的反驳、"
                 "条件和回答放回它所改变的判断旁。独立的线索都要有交代，删去不改变理解的生平、"
@@ -429,14 +429,16 @@ class Original:
         if self.stills:
             text += (
                 "读者若需要亲眼辨认图上位置、读数或操作变化，可选少量最有解释力的原片画面。"
-                '用单独一行顶层 <p class="still" data-source-units="实际帧所在整数秒">'
-                "一句独立可读的具体说明</p>，程序配图。每处只填一个已看到画面的原片秒数，"
+                "图注单独一行放在顶层，按画面用途选择类名。"
+                '动作、实物、表情与相邻短文互相解释时用 <p class="still-side" '
+                'data-source-units="实际帧所在整数秒">一句独立可读的具体说明</p>。'
+                "需要单独辨认的特写改用 still-compact 居中，图表、读数或细小文字用 still 通栏。"
+                "程序配图。每处只填一个已看到画面的原片秒数，"
                 "截去小数，不能用只有声音的位置。放在解释该处问题的正文旁。"
                 "自行决定是否需要精看。先看清图表标题、单位和基准，口述与图上口径分开。"
                 "不配纯口播头像、装饰或与文章重复的截图。图注指出该看哪里，离开配图也能理解。"
-                "按画面选择类名。人物、动作、实物等主体清楚时，优先用"
-                '<p class="still-side" data-source-units="秒数">图注</p> 与前一两段短文并排。'
-                "局部特写用 still-compact 居中，密集图表、读数用 still 通栏。"
+                "同一画面只选最清楚的一次。不要每节都配图，长对谈可全用文字。"
+                "并排时画面要缩小到半栏，确认主体仍看得清。"
                 "窄屏图片会移到段后，不写左右方位指代版面。"
             )
         return text

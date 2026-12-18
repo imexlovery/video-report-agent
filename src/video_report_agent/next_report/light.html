@@ -41,6 +41,9 @@ p{margin:0 0 15px;text-wrap:pretty;letter-spacing:.012em}
 .lead{font-size:19px;color:var(--lead);margin-bottom:28px;line-height:1.75}
 section{padding:28px 0 16px;border-top:1px solid var(--line)}
 h2{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 14px;font-size:25px;letter-spacing:-.02em;margin:0 0 14px;line-height:1.45}
+main[data-mode=brief] h2{display:block;padding-top:20px;border-top:1px solid var(--line);margin-top:24px}
+main[data-mode=brief] h1{font-size:clamp(26px,6.6vw,40px)}
+h3{font-size:19px;line-height:1.55;margin:24px 0 10px;text-wrap:balance}
 .section-title{flex:1 1 15em;min-width:0;text-wrap:balance}
 .section-time,.still-time{display:inline-block;color:var(--blue);font:600 12px/1.65 var(--mono);white-space:nowrap;letter-spacing:0}
 .section-time{color:var(--muted);font-weight:400}
@@ -120,8 +123,8 @@ body:has(dialog[open]){overflow:hidden}
   <div class="duration"><span>原片 {{DURATION}}</span>　<span>约 {{MINUTES}} 分钟读完</span></div>
   <button class="report-theme-toggle" type="button" aria-label="深色模式" aria-pressed="false" title="切换浅色或深色" hidden></button>
 </header>
-<main class="paper">
-<header class="intro">{{INTRO}}</header>
+<main class="paper" data-mode="{{MODE}}">
+{{INTRO}}
 {{BODY}}
 {{CREDIT}}
 <footer>{{DESCRIPTION}}<details><summary>来源说明</summary>{{NOTES}}</details></footer>

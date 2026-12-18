@@ -1,0 +1,51 @@
+<meta name="video-report-theme" content="local">
+<script>
+(() => {
+  const root = document.documentElement;
+  const key = "video-report-theme";
+  const system = matchMedia("(prefers-color-scheme: dark)");
+  const setting = document.querySelector('meta[name="video-report-theme"]').content;
+  const local = setting === "local";
+  let choice = setting;
+  if (local) {
+    try { choice = localStorage.getItem(key); } catch {}
+  }
+  function apply() {
+    const dark = choice === "dark" || (choice !== "light" && system.matches);
+    root.dataset.reportTheme = dark ? "dark" : "light";
+    document.querySelector(".report-theme-toggle")?.setAttribute("aria-pressed", String(dark));
+  }
+  apply();
+  system.addEventListener("change", apply);
+  document.addEventListener("DOMContentLoaded", () => {
+    const button = document.querySelector(".report-theme-toggle");
+    button.hidden = false;
+    apply();
+    const prefix = "#report-theme-restore=";
+    if (!local && location.hash.startsWith(prefix)) {
+      const state = new URLSearchParams(location.hash.slice(prefix.length));
+      window.addEventListener("load", () => {
+        const url = new URL(location.href);
+        url.hash = state.get("hash") || "";
+        history.replaceState(history.state, "", url.href);
+        scrollTo({top: Number(state.get("top")), behavior: "instant"});
+        if (state.get("focus") === "true") button.focus({preventScroll: true});
+      }, { once: true });
+    }
+    button.onclick = event => {
+      choice = root.dataset.reportTheme === "dark" ? "light" : "dark";
+      if (!local) {
+        const url = new URL(location.href);
+        url.searchParams.set("report_theme", choice);
+        url.hash = prefix + new URLSearchParams({
+          top: String(scrollY), hash: location.hash, focus: String(event.detail === 0)
+        });
+        location.replace(url.href);
+        return;
+      }
+      try { localStorage.setItem(key, choice); } catch {}
+      apply();
+    };
+  });
+})();
+</script>

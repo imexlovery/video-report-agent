@@ -180,15 +180,14 @@ def generate_report(run: Path, metadata: dict, video=None):
         raise NativeFailure(f"Next 生成失败（{type(exc).__name__}）") from None
     html = (dest / "report.html").read_text()
     if options["public"]:
-        if article.standard:
+        if original:
+            from ..next_report.light import render_light
+
+            html = render_light(article, public=True, allow_stills=stills)
+        elif article.standard:
             from ..next_report.standard import render_standard
 
-            html = render_standard(
-                article,
-                public=True,
-                origin="音画直读" if original else "精读",
-                allow_stills=stills,
-            )
+            html = render_standard(article, public=True)
         else:
             html = html.partition("<script>")[0] + "</body></html>"
         if 'id="sources"' in html or "<script" in html:

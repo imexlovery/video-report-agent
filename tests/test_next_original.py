@@ -1163,7 +1163,8 @@ def test_original_url_does_not_transcribe(tmp_path, movie, mode, monkeypatch, ho
     store = Store(tmp_path / "state.sqlite3", initialize=False)
     html = store.html(run.name)
     assert "绿灯亮起" in html
-    assert ('class="masthead"' in html) == (mode == "standard")
+    assert 'class="masthead"' in html and f'data-mode="{mode}"' in html
+    assert "<nav" not in html and "report-nav" not in html
     assert ("data:image/jpeg" in html) == (mode == "standard")
     assert ("player.bilibili.com" in html) == (mode == "standard")
     if hosted:
@@ -1507,3 +1508,89 @@ def test_still_layouts_protect_captions_during_text_edits(kind):
     line = f'<p class="{kind}" data-source-units="unit-000005">亮起<strong>绿灯</strong>。</p>'
     assert not factcheck.eligible(line)
     assert not polish.editable(line)
+
+
+@pytest.mark.parametrize("brief", [True, False])
+def test_original_is_independent_of_legacy_template_files(tmp_path, movie, monkeypatch, brief):
+    from pathlib import Path
+
+    from video_report_agent.next_report.light import render_light
+
+    original_read = Path.read_text
+
+    def read(path, *args, **kwargs):
+        assert path.name not in (
+            "standard.css", "standard.txt", "reader.html", "reader.js", "report-template.html",
+        )
+        return original_read(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read)
+    s = session(tmp_path, [(DRAFT.replace("试车", "试车{{BODY}}"), [READ])])
+    s.brief = brief
+    result = s.run(None, video=movie.path, original=True)
+    assert len(s.calls) == 1
+    page = (s.output / "report.html").read_text()
+    assert "试车{{BODY}}" in page and 'class="masthead"' in page
+    assert ("<script>" in page) == (not brief)
+    assert "<script" not in render_light(result, public=True)
+
+
+def test_long_original_preserves_frames_without_repeated_columns(tmp_path, movie, monkeypatch):
+    from video_report_agent.next_report.render import Article
+    from video_report_agent.report_runtime import original
+
+    long = Movie(movie.path, 3900, 640, 360)
+    monkeypatch.setattr(Movie, "open", lambda path: long)
+    monkeypatch.setattr(original, "frame", lambda path, t, w: (t + 0.0005, b"frame"))
+    seconds = [5, 300, 900, 1300, 1900, 3100, 3800]
+    draft = DRAFT
+    for i, sec in enumerate(seconds):
+        if i in (0, 3, 4, 5, 6):
+            draft += f"<h2>工序{i}</h2>"
+        text = "操作" * (110 if i == 6 else 10)
+        draft += (
+            f'<p data-source-units="{sec}">{text}</p>'
+            f'<p class="still-side" data-source-units="{sec}">画面{i}</p>'
+        )
+    reads = [dict(READ, end=3900, frames=seconds, audio=[[0, 3900]])]
+    s = session(tmp_path, [(draft, reads)])
+    result = s.run(None, video=movie.path, original=True, stills=True)
+    html = (s.output / "report.html").read_text()
+    assert "原片 01:05:00" in html and "长片按读者" in (s.output / "request-1.txt").read_text()
+    assert html.count('class="moment"') == len(seconds)
+    assert html.count('class="split') == 3
+    assert html.count('class="split reverse"') == 1
+    assert html.count('data-layout="compact"') == 4
+    assert Article(html, result.source, imported=True).references == result.references
+
+
+@pytest.mark.parametrize("change", ["fact", "time", "heading"])
+def test_long_original_layout_preserves_every_paragraph(tmp_path, movie, monkeypatch, change):
+    long = Movie(movie.path, 3000, 640, 360)
+    monkeypatch.setattr(Movie, "open", lambda path: long)
+    paragraphs = [
+        f'<p data-source-units="{t}">{i} {"试车时亮起绿灯。" * 22}</p>'
+        for i, t in enumerate((5, 600, 1800, 2900))
+    ]
+    draft = DRAFT + "\n<h2>信号</h2>\n" + "\n".join(paragraphs)
+    reads = [dict(READ, end=3000, frames=[5.1, 601, 2900], audio=[[0, 3000]])]
+    line = paragraphs[2].replace("绿灯", "红灯") if change == "fact" else paragraphs[2]
+    attr = ' data-source-units="12"' if change == "time" else ""
+    reply = '{"action":"revise","submit":true}\n@@ 6-6\n' + f'<h3{attr}>后来呢？</h3>\n' + line
+    s = session(tmp_path, [(draft, reads), (reply, None)])
+    result = s.run(None, video=movie.path, original=True)
+    assert "严禁改动" in (s.output / "request-2.txt").read_text()
+    assert ("<h3" in result.html) == (change == "heading")
+    assert "unit-000012" not in result.html
+    assert result.html.count("绿灯") == draft.count("绿灯")
+    assert "红灯" not in result.html
+
+
+def test_original_brief_review_can_submit_without_standard_layout(tmp_path, movie):
+    s = session(tmp_path, [
+        ('{"action":"review"}\n' + DRAFT, [READ]), ('{"action":"submit"}', None)
+    ])
+    s.brief = True
+    result = s.run(None, video=movie.path, original=True)
+    assert [row["status"] for row in s.stages] == ["ok", "submitted"]
+    assert "绿灯亮起" in result.html and "速览争取" in (s.output / "request-1.txt").read_text()

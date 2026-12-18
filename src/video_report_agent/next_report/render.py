@@ -274,6 +274,10 @@ def _attribution(source):
 
 
 def render(article: Article, *, origin: str) -> str:
+    if article.source.original_duration is not None:
+        from .light import render_light
+
+        return render_light(article)
     if article.standard:
         from .standard import render_standard
 
