@@ -198,6 +198,8 @@ def test_video_read_standard_follows_original_order(tmp_path, movie, client, sec
         assert "沿用原片讲述和展示的顺序" in text and "每项单独绑定" in text
         assert "交代全片范围" in text and "具体发现和意义" not in text
         assert "概览帧没拍清" in text and "单人自述保持第一人称视角" in text
+        assert "候选配图另记全片整数秒" in text and "与字幕和解说分开" in text
+        assert "图注只写该帧可见" in text and "仍无把握就舍图" in text
         assert "data-source-units" in text and "video_read" in text
         assert "标在正文上" in text and "配图数量由内容决定" in text
         assert "不代人自称" in text and "不把相邻发言拼成承诺或因果" in text
@@ -211,6 +213,7 @@ def test_video_read_standard_follows_original_order(tmp_path, movie, client, sec
     s.original.stills = False
     brief = Writer(s, repair=True).prompt(3)
     assert "本片速览" in brief and "沿用原片讲述" not in brief
+    assert "候选配图" not in brief and "同秒画面笔记" not in brief
     assert "画黄线" not in brief
     transcript = Evidence.writing_rules(standard=True)
     assert "合并散落" in transcript and "画黄线" not in transcript
@@ -893,7 +896,8 @@ def test_stills_are_opt_in_and_only_embed_decoded_frames(tmp_path, movie, monkey
     s = session(tmp_path, [(DRAFT + shot + other, [READ]), (DRAFT + shot, [])])
     article = s.run(None, video=movie.path, original=True, stills=True)
     assert selected == pytest.approx([5.0995])
-    assert "亲眼辨认" in (s.output / "request-1.txt").read_text()
+    prompt = (s.output / "request-1.txt").read_text()
+    assert "亲眼辨认" in prompt and "图注只写该帧可见" in prompt
     html = (s.output / "report.html").read_text()
     assert 'class="still-image"' in html and "00:05" in html
     assert "另一个时刻" not in html and html.count("data:image/jpeg;base64,") == 1
@@ -1080,6 +1084,28 @@ def test_ambiguous_same_second_never_embeds_the_wrong_frame(tmp_path, movie, mon
     s.run(None, video=movie.path, original=True, stills=True)
     assert s.original.illustrated == [dict(status="caption_only")]
     assert "data:image/jpeg" not in (s.output / "report.html").read_text()
+
+
+@pytest.mark.parametrize(
+    ("full", "crop", "embed"),
+    [([], 5.8, False), ([5.1], 5.8, False), ([5.1], 5.1, True)],
+)
+def test_cropped_frame_never_selects_a_different_full_frame(
+    tmp_path, movie, monkeypatch, full, crop, embed
+):
+    from video_report_agent.report_runtime import original
+
+    def decode(path, t, width):
+        assert embed and t == pytest.approx(5.0995)
+        return 5.1, b"frame"
+
+    monkeypatch.setattr(original, "frame", decode)
+    draft = DRAFT + '<p class="still" data-source-units="5">灯光变化。</p>'
+    reads = [dict(READ, frames=full), dict(READ, frames=[crop], cropped=True)]
+    s = session(tmp_path, [(draft, reads)])
+    s.run(None, video=movie.path, original=True, stills=True)
+    html = (s.output / "report.html").read_text()
+    assert ("data:image/jpeg" in html) == embed and "灯光变化。" in html
 
 
 def test_review_original_keeps_density_feedback_and_skips_transcript_lookup(tmp_path, movie):

@@ -336,16 +336,19 @@ class Original:
     def illustrate(self, article):
         """Resolve an opt-in still from an already returned frame, never from prompt URLs."""
         available = {}
+        full_frames = set()
         for part in self.parts or [self]:
             for read in part.reads:
-                # A crop never authorizes publishing the unobserved rest of a frame.
-                if read.get("cropped"):
+                if read["status"] != "ok":
                     continue
                 for t in read.get("frames", []):
                     absolute = part.offset + t
                     if absolute < self.movie.duration:
                         key = f"unit-{int(absolute):06d}"
+                        # Crops count for ambiguity but never authorize a full frame.
                         available.setdefault(key, set()).add((part.movie, t, absolute))
+                        if not read.get("cropped"):
+                            full_frames.add(key)
         size = 0
         from .attempts import time_left
 
@@ -354,7 +357,7 @@ class Original:
                 self.illustrated.append(dict(status="caption_only", reason="deadline"))
                 continue
             uid = item.get("data-source-units", "")
-            if len(available.get(uid, ())) != 1 or uid in article.stills:
+            if uid not in full_frames or len(available[uid]) != 1 or uid in article.stills:
                 self.illustrated.append(dict(status="caption_only"))
                 continue
             ((movie, local, pts),) = available[uid]
@@ -453,15 +456,14 @@ class Original:
         if self.reads:
             audio = [pair for r in self.reads for pair in r.get("audio", [])]
             audio += [[r["audio_start"], r["end"]] for r in self.reads if "audio_start" in r]
-            frames = sorted({int(t) for r in self.reads for t in r.get("frames", [])})
+            frames = sorted(self.frame_seconds())
             text += f"此前有原声返回的请求区间 {merged(audio)}，取过画面的秒数 {frames}。"
         if self.stills:
-            if chronological:
-                text += (
-                    "优先取能帮读者认出对象、看清关键细节或判断前后变化的画面。"
-                    "概览帧没拍清时，回到对应时段补看。图注指出细节，正文解释意义。"
-                )
             text += (
+                "图注只写该帧可见的主体和细节。字幕、旁白或相邻镜头提到的人和动作，"
+                "不等于这一帧拍到了。背景和推断放正文。"
+                "逐张对照原帧或同秒画面笔记，不能只凭秒数配图。"
+                "概览帧没拍清或笔记不足时，能回看就补看，仍无把握就舍图。"
                 "由你判断哪些画面值得读者亲眼辨认，配图数量由内容决定。"
                 "看图能辨认动作、状态、位置、读数、表情或论据时，把对应原片帧放在相关段落旁。"
                 "同一过程中的不同阶段若各有判断价值，可以分别配图。"

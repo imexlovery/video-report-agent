@@ -156,6 +156,7 @@ def test_segmented_upload_one_reference_per_turn(tmp_path, monkeypatch, fail):
         text = "3 观察到红灯"
         if key == "file-a":
             assert "每个独立条目" in msg[0]["text"]
+            assert "与字幕和解说分开" in msg[0]["text"]
         if key == "file-b":
             assert "沿用原片讲述和展示的顺序" in msg[0]["text"]
             assert text in msg[0]["text"] and "9.000000" in msg[0]["text"]
@@ -200,7 +201,7 @@ def test_segmented_upload_one_reference_per_turn(tmp_path, monkeypatch, fail):
     )
 
     def run():
-        s.run(None, video=source, video_title="代码", original=True)
+        s.run(None, video=source, video_title="代码", original=True, stills=True)
 
     if fail in {"none", "recover", "resume"}:
         run()
