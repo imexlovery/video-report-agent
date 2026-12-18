@@ -65,11 +65,17 @@ def test_standard_theme_follows_system_until_reader_selects(tmp_path):
         assert toggle.get_attribute("aria-pressed") == "false"
         page.reload()
         assert toggle.get_attribute("aria-pressed") == "false"
-        assert page.locator(".paper").evaluate("element => getComputedStyle(element).backgroundColor") == "rgb(255, 255, 255)"
+        assert (
+            page.locator(".paper").evaluate("element => getComputedStyle(element).backgroundColor")
+            == "rgb(255, 255, 255)"
+        )
         toggle.click()
         page.emulate_media(media="print")
         assert not toggle.is_visible()
-        assert page.locator(".paper").evaluate("element => getComputedStyle(element).backgroundColor") == "rgb(255, 255, 255)"
+        assert (
+            page.locator(".paper").evaluate("element => getComputedStyle(element).backgroundColor")
+            == "rgb(255, 255, 255)"
+        )
 
 
 def test_standard_navigation_lives_outside_paper_and_hides_for_long_image():
@@ -101,14 +107,16 @@ def test_standard_table_keeps_short_groups_together_in_data_columns():
         groups = page.locator("td .table-keep").evaluate_all("""groups => groups.map(group => ({
             fragments: group.getClientRects().length,
             wrap: getComputedStyle(group).whiteSpace,
-            fits: group.getBoundingClientRect().right <= group.closest('td').getBoundingClientRect().right
+            fits: group.getBoundingClientRect().right <=
+                group.closest('td').getBoundingClientRect().right
         }))""")
         assert groups == [{"fragments": 1, "wrap": "nowrap", "fits": True}] * 2
         assert page.locator("tbody td").last.evaluate(
             """cell => {
                 const content = document.createRange();
                 content.selectNodeContents(cell);
-                return content.getBoundingClientRect().height > parseFloat(getComputedStyle(cell).lineHeight);
+                return content.getBoundingClientRect().height >
+                    parseFloat(getComputedStyle(cell).lineHeight);
             }"""
         )
 

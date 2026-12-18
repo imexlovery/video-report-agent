@@ -61,7 +61,10 @@ class RunTrace:
                 stage,
                 elapsed_ms=round((time.monotonic() - started) * 1000, 3),
                 status="error",
-                error={"type": type(exc).__name__, **({} if redact_error else {"message": str(exc)})},
+                error={
+                    "type": type(exc).__name__,
+                    **({} if redact_error else {"message": str(exc)}),
+                },
                 **output,
             )
             raise

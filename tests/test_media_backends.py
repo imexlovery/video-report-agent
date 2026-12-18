@@ -98,7 +98,16 @@ def service(mode="ok", model="paraformer-v2", usage=None, text="测试"):
                 assert payload["parameters"] == {"channel_id": [0], "language_hints": ["zh"]}
             else:
                 assert payload["parameters"]["timestamp_alignment_enabled"] is True
-                assert payload["parameters"]["language_hints"] == ["zh", "en", "ja", "yue", "ko", "de", "fr", "ru"]
+                assert payload["parameters"]["language_hints"] == [
+                    "zh",
+                    "en",
+                    "ja",
+                    "yue",
+                    "ko",
+                    "de",
+                    "fr",
+                    "ru",
+                ]
             assert request.headers["X-DashScope-OssResourceResolve"] == "enable"
             if mode == "submit_timeout":
                 raise httpx.ReadTimeout("secret URL https://host/?signature=secret")

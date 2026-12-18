@@ -10,10 +10,13 @@ TEMPLATE = (
 
 
 def test_desktop_full_page_and_cached_image(tmp_path):
-    (tmp_path / "report.html").write_text('''<!doctype html><style>
+    (tmp_path / "report.html").write_text(
+        """<!doctype html><style>
       body {margin:0; height:3200px; background:#fff}
       @media(max-width:900px) {body {height:100px}}
-    </style><dialog class="still-viewer"><img alt=""></dialog><h1>桌面长图</h1><p style="position:absolute;top:3100px">页面底部</p>''')
+    </style><dialog class="still-viewer"><img alt=""></dialog>"""
+        """<h1>桌面长图</h1><p style="position:absolute;top:3100px">页面底部</p>"""
+    )
     output = render_report_image(tmp_path)
     content = output.read_bytes()
     assert content[:8] == b"\x89PNG\r\n\x1a\n"
