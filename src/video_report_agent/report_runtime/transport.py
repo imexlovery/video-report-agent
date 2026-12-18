@@ -111,6 +111,7 @@ class ObservedStream(httpx.AsyncByteStream):
 
     async def __aiter__(self):
         async for chunk in self.stream:
+            self.info["bytes_received"] += len(chunk)
             if chunk and "first_byte_at" not in self.info:
                 self.info["first_byte_at"] = time.time()
                 checkpoint()
@@ -120,8 +121,36 @@ class ObservedStream(httpx.AsyncByteStream):
         await self.stream.aclose()
 
 
+async def _lines(response):
+    # HTTPX aiter_lines strips delimiters, including on an unfinished final line.
+    # Keep that distinction so bad complete JSON never authorizes a new request.
+    pending = []
+    async for chunk in response.aiter_text():
+        *lines, tail = chunk.replace("\r", "\n").split("\n")
+        for line in lines:
+            pending.append(line)
+            yield "".join(pending), True
+            pending.clear()
+        if tail:
+            pending.append(tail)
+    if pending:
+        yield "".join(pending), False
+
+
+def _provider_error(event):
+    if event["type"] in ("error", "response.refusal.delta", "response.refusal.done"):
+        return True
+    part, item = event.get("part"), event.get("item")
+    if isinstance(part, dict) and part.get("type") == "refusal":
+        return True
+    content = item.get("content") if isinstance(item, dict) else None
+    return isinstance(content, list) and any(
+        isinstance(p, dict) and p.get("type") == "refusal" for p in content
+    )
+
+
 async def read_response(headers, payload, timeout, original):
-    info = dict(started_at=time.time())
+    info = dict(started_at=time.time(), bytes_received=0, events_received=0)
     checkpoint(response_stream=info)
     async with bounded(timeout, "responses", original) as client:
         async with client.stream("POST", RESPONSES_URL, json=payload, headers=headers) as result:
@@ -132,14 +161,22 @@ async def read_response(headers, payload, timeout, original):
                 await result.aread()
                 result.raise_for_status()
             saved = 0
-            async for line in result.aiter_lines():
+            async for line, terminated in _lines(result):
                 if not line.startswith("data:"):
                     continue
                 body = line[5:].lstrip()
                 if not body.startswith("{"):
                     continue
-                event = json.loads(body)
+                try:
+                    event = json.loads(body)
+                except json.JSONDecodeError:
+                    if terminated or not original:
+                        raise
+                    raise InterruptedCall("响应流在事件中途结束，费用未知") from None
                 kind = event["type"]
+                info["events_received"] += 1
+                if _provider_error(event):
+                    info["provider_error"] = True
                 info.update(
                     last_event_at=time.time(),
                     last_event=(

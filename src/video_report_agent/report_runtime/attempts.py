@@ -128,6 +128,45 @@ def emit(session, kind, **fields):
         stream.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
+def interrupted_stream(exc, record):
+    stream = record.get("response_stream")
+    return (
+        stream
+        and isinstance(exc, (httpx.RemoteProtocolError, httpx.ReadError, InterruptedCall))
+        and stream.get("http_status") in (None, 200)
+        and not record.get("timeout_phase")
+        and not stream.get("provider_error")
+        and stream.get("last_event")
+        not in ("response.completed", "response.incomplete", "response.failed")
+    )
+
+
+def can_resume_original(session, name, media, reserve):
+    """Only replay an interrupted read of an already acknowledged file, once per job."""
+    if not (
+        session.hosted
+        and session.original
+        and session.trace_root
+        and name.startswith("turn-")
+        and media
+        and media[0].get("type") == "original_mp4"
+        and session.calls
+    ):
+        return False
+    source = media[0]["source"]
+    last = session.calls[-1]
+    return (
+        last["name"] == name
+        and last.get("stream_interrupted")
+        and source.file_id is not None
+        and source.upload.get("cleanup") == "pending"
+        and not any("retry_of" in call for call in session.calls)
+        and session.max_calls - len(session.calls) > reserve
+        and time_left() >= 120 * (1 + reserve)
+        and not session.cancelled()
+    )
+
+
 def can_switch(session, category):
     if not (session.fallback or session.standby) or category != "transient_provider_failure":
         return False

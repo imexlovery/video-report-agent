@@ -140,7 +140,17 @@ class Session:
     def cancelled(self):
         return self.trace_root is not None and (self.trace_root / "cancel.requested").exists()
 
-    def ask(self, name, prompt, media=None, limit=6000, *, retry_prompt=None, optional=False):
+    def ask(
+        self,
+        name,
+        prompt,
+        media=None,
+        limit=6000,
+        *,
+        retry_prompt=None,
+        optional=False,
+        reserve_calls=0,
+    ):
         from . import config, scope
         from .providers import bind
 
@@ -152,6 +162,17 @@ class Session:
             try:
                 return self._attempt(operation, prompt, media, limit, reason)
             except Exception:
+                if (
+                    not optional
+                    and self.provider == RESPONSES
+                    and attempts.can_resume_original(self, operation, media, reserve_calls)
+                ):
+                    previous = len(self.calls)
+                    if retry_prompt is not None:
+                        prompt = retry_prompt(self.max_calls - previous)
+                    return self._attempt(
+                        f"turn-{previous + 1}", prompt, media, limit, retry_of=previous
+                    )
                 if (
                     optional
                     or not self.hosted
@@ -183,7 +204,9 @@ class Session:
             if retry_prompt is not None:
                 prompt = retry_prompt(self.max_calls - len(self.calls))
 
-    def _attempt(self, name, prompt, media, limit, switch_reason=None, *, backend=None):
+    def _attempt(
+        self, name, prompt, media, limit, switch_reason=None, *, backend=None, retry_of=None
+    ):
         if (
             media
             and not self.supports_native
@@ -216,6 +239,8 @@ class Session:
             thinking=effort,
             requested_output_limit=limit,
         )
+        if retry_of is not None:
+            record["retry_of"] = retry_of
         with self._io:
             if len(self.calls) >= self.max_calls or any(c["name"] == name for c in self.calls):
                 raise ValueError("请求超额或重复")
@@ -235,7 +260,10 @@ class Session:
             operation=name,
             agent_role="auxiliary" if name in AUXILIARY else "main",
             requested_at=record["started_at"],
-            recovery_action="switch_model" if switch_reason else None,
+            recovery_action=(
+                "retry_model" if retry_of else ("switch_model" if switch_reason else None)
+            ),
+            **({"retry_of": retry_of} if retry_of else {}),
             switch_reason=switch_reason,
         )
         result = None
@@ -283,7 +311,9 @@ class Session:
             return result["text"]
         except Exception as exc:
             record.update(attempts.failure(exc, result))
-            if record.get("timeout_phase"):
+            if attempts.interrupted_stream(exc, record):
+                record["stream_interrupted"] = type(exc).__name__
+            if record.get("timeout_phase") or record.get("stream_interrupted"):
                 record.update(usage=None, pricing_status="unknown")
             raise
         finally:
@@ -313,6 +343,7 @@ class Session:
                             "timeout_phase",
                             "pricing_status",
                             "failure_reason",
+                            "stream_interrupted",
                         )
                         if key in record
                     },

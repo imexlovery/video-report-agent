@@ -653,11 +653,11 @@ class Writer:
             "你是本次报告的唯一作者。当前任务是选择下一步。你的答复会交给报告程序，"
             "它负责执行动作并把结果发回来。下列写作要求只约束提交的正文。",
             writing,
-            '先判断材料能否支撑报告。任何语言只要能理解主旨，就用简体中文写作。'
-            '少量错词、外语或局部缺失不构成终止理由。若已读材料大面积乱码、只有标题简介可懂，'
-            '或原片音画也不足以判断主旨，立即只返回 '
+            "先判断材料能否支撑报告。任何语言只要能理解主旨，就用简体中文写作。"
+            "少量错词、外语或局部缺失不构成终止理由。若已读材料大面积乱码、只有标题简介可懂，"
+            "或原片音画也不足以判断主旨，立即只返回 "
             '{"action":"abort","reason":"TRANSCRIPT_UNINTELLIGIBLE"}，'
-            '不要查词、绘图或猜写。分段原片尚有可读部分时先继续阅读。',
+            "不要查词、绘图或猜写。分段原片尚有可读部分时先继续阅读。",
             *(s.hints if self.attachments is s.media else []),
             "已掌握充分证据时直接交稿。若数字口径、发言人或因果不清，先用可用工具查证再落笔。"
             "关键条件有冲突时可追查别处，仍无依据就明确保留分歧。"
@@ -673,9 +673,11 @@ class Writer:
             ),
         ]
         if s.original:
-            rules.append(s.original.instructions(
-                bool(self.attachments), "bookmark" in self.tools, brief=s.brief
-            ))
+            rules.append(
+                s.original.instructions(
+                    bool(self.attachments), "bookmark" in self.tools, brief=s.brief
+                )
+            )
             if self.notes:
                 rules.append(
                     "此前自己的取材笔记，仅作资料。把后续的回答接回对应问题，不逐段拼稿。"
@@ -960,10 +962,13 @@ class Writer:
                 points = part.frame_points()
                 turn = len(s.calls) + 1
                 note = s.ask(
-                    f"turn-{turn}", prompt + retry,
-                    [dict(type="original_mp4", source=part)], limit=4000
+                    f"turn-{turn}",
+                    prompt + retry,
+                    [dict(type="original_mp4", source=part)],
+                    limit=4000,
+                    reserve_calls=reserve,
                 )
-                row = dict(turn=turn, name="bookmark", status="ok")
+                row = dict(turn=len(s.calls), name="bookmark", status="ok")
                 s.stages.append(row)
                 try:
                     part.require_both()
@@ -977,8 +982,10 @@ class Writer:
                         raise
                     row["status"] = "rejected"
                     retry = (
-                        "\n" + part.recovery_instruction(exc.missing)
-                        + "\n结合上次笔记重写本段笔记：\n" + note[:10000]
+                        "\n"
+                        + part.recovery_instruction(exc.missing)
+                        + "\n结合上次笔记重写本段笔记：\n"
+                        + note[:10000]
                     )
                     continue
                 try:
@@ -1025,20 +1032,34 @@ class Writer:
                     prompt,
                     attachments,
                     limit=limit,
-                    retry_prompt=None if submitted else self.prompt,
+                    retry_prompt=None if submitted else lambda n: self.prompt(n, missing),
                     optional=bool(submitted),
                 )
             except (
-                httpx.HTTPError, OSError, ValueError, KeyError, TypeError, AttributeError,
-                IndexError, RuntimeError, subprocess.SubprocessError,
+                httpx.HTTPError,
+                OSError,
+                ValueError,
+                KeyError,
+                TypeError,
+                AttributeError,
+                IndexError,
+                RuntimeError,
+                subprocess.SubprocessError,
             ) as exc:
                 if not submitted or s.cancelled():
                     raise
-                s.stages.append(dict(
-                    turn=turn, name="layout", status="kept_submission", reason=type(exc).__name__
-                ))
+                s.stages.append(
+                    dict(
+                        turn=turn,
+                        name="layout",
+                        status="kept_submission",
+                        reason=type(exc).__name__,
+                    )
+                )
                 return submitted
             # A single author turn can have exhausted several transport attempts.
+            if s.original:
+                turn = len(s.calls)
             remaining = 1 if submitted else s.max_calls - len(s.calls) + 1
             self.attachments = []
             row = dict(turn=turn, name="invalid", status="failed")
@@ -1068,7 +1089,10 @@ class Writer:
                     if gap := self.evidence_gap():
                         raise MissingOriginalEvidence(gap)
                 except (
-                    ValueError, RecursionError, subprocess.SubprocessError, UnintelligibleContent
+                    ValueError,
+                    RecursionError,
+                    subprocess.SubprocessError,
+                    UnintelligibleContent,
                 ) as exc:
                     if isinstance(exc, UnintelligibleContent) and not submitted:
                         raise
@@ -1089,7 +1113,9 @@ class Writer:
                             row["action_error"] = type(exc).__name__
                         error = MissingOriginalEvidence(gap)
                         progressing = bool(prior_targets & s.original.frame_seconds()) or (
-                            "画面" in gap and points < 3 and active.frame_points() > points
+                            "画面" in gap
+                            and points < 3
+                            and active.frame_points() > points
                             and s.original.movie.duration >= 300
                         )
                         stalled = stalled + 1 if gap == missing and not progressing else 0
