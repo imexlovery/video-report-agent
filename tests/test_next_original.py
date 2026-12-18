@@ -1198,6 +1198,7 @@ def test_original_url_does_not_transcribe(tmp_path, movie, mode, monkeypatch, ho
     assert "绿灯亮起" in html
     assert 'class="masthead"' in html and f'data-mode="{mode}"' in html
     assert "<nav" not in html and "report-nav" not in html
+    assert html.count('href="https://vreport.tri4t.xyz"') == 1
     assert ("data:image/jpeg" in html) == (mode == "standard")
     assert ("player.bilibili.com" in html) == (mode == "standard")
     if hosted:
@@ -1663,6 +1664,12 @@ def test_original_light_components_keep_sources_and_reflow(tmp_path, movie, brie
         for width in (320, 1360):
             page.set_viewport_size(dict(width=width, height=780))
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            site = page.locator("footer").get_by_role("link", name="vreport.tri4t.xyz")
+            assert site.is_visible() and site.get_attribute("href") == "https://vreport.tri4t.xyz"
+            assert site.get_attribute("rel") == "noopener noreferrer"
+            page.locator("footer summary").click()
+            assert site.is_visible() and page.locator("footer details[open]").count() == 1
+            page.locator("footer summary").click()
             assert page.locator("ol").get_attribute("start") == "3"
             assert page.locator("table th").first.inner_text() == "时间"
             dt, dd = [page.locator(tag).first.bounding_box() for tag in ("dt", "dd")]

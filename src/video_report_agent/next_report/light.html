@@ -97,6 +97,8 @@ img{display:block;width:100%;height:auto}
 .meta,footer{color:var(--muted);font-size:13px;line-height:1.8}
 .meta,footer:not(.meta + footer){border-top:1px solid var(--line);padding-top:18px;margin-top:16px}
 footer{padding-bottom:18px}
+.site-link{float:right;margin-left:12px;color:inherit;text-decoration:none;font-weight:550}
+.site-link:is(:hover,:focus-visible){color:var(--blue);text-decoration:underline}
 summary,button{cursor:pointer}
 .meta,.video-description-text{white-space:pre-line;margin-bottom:10px}
 .report-theme-toggle{padding:0;width:32px;height:32px;border:0;background:transparent;color:var(--ink);flex:none}
@@ -148,7 +150,10 @@ body:has(dialog[open]){overflow:hidden}
 {{INTRO}}
 {{BODY}}
 {{CREDIT}}
-<footer>{{DESCRIPTION}}<details><summary>来源说明</summary>{{NOTES}}</details></footer>
+<footer>{{DESCRIPTION}}
+  <a class="site-link" href="https://vreport.tri4t.xyz" target="_blank" rel="noopener noreferrer">vreport.tri4t.xyz</a>
+  <details><summary>来源说明</summary>{{NOTES}}</details>
+</footer>
 </main>
 {{VIEWER}}
 </body>

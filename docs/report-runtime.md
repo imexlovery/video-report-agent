@@ -232,7 +232,7 @@ URL 任务的 Next agent 只有同时开启术语纠正和 `VREPORT_TERM_SEARCH=
 
 独立模块及 URL 入口在选用 Next、agent、精读时自动使用 Standard。转写和原生音画共用事实边界与结构校验。速览、旧 workflow、离线导入与默认 Pi 生成保持原有入口。排版本身无需模型调用。
 
-Astra 自主读原片（`--mp4` 或 URL 的 `original_video=True`）的精读与速览均使用[独立渲染器](../src/video_report_agent/next_report/light.py)和[轻量模板](../src/video_report_agent/next_report/light.html)。按原片取证路径选择，页面不读取常规精读或速览模板。来源、截图、时间链接沿用已有校验。精读共用[轻量正文格式](../src/video_report_agent/next_report/light.txt)，Responses 按[原片时序](../src/video_report_agent/next_report/chronological.txt)组织，Codex 保留按问题合并线索的写法。材料齐全时可首轮提交。按约三分之一片长读完取舍，图注不计入正文建议篇幅。作者自主决定哪些已读帧值得配图，保留章节和截图时间。速览保留无图、浅色和原有正文上限，以更短的篇幅直接交代结论和例外。两种模式均可按需使用表格、短标签对照和编号步骤。写作篇幅建议不截断正文。页面按每分钟约 350 字估算阅读时间，视频来源及简介放在文末。
+Astra 自主读原片（`--mp4` 或 URL 的 `original_video=True`）的精读与速览均使用[独立渲染器](../src/video_report_agent/next_report/light.py)和[轻量模板](../src/video_report_agent/next_report/light.html)。按原片取证路径选择，页面不读取常规精读或速览模板。来源、截图、时间链接沿用已有校验。两种模式的页脚均在来源说明旁显示 `vreport.tri4t.xyz` 主页链接。精读共用[轻量正文格式](../src/video_report_agent/next_report/light.txt)，Responses 按[原片时序](../src/video_report_agent/next_report/chronological.txt)组织，Codex 保留按问题合并线索的写法。材料齐全时可首轮提交。按约三分之一片长读完取舍，图注不计入正文建议篇幅。作者自主决定哪些已读帧值得配图，保留章节和截图时间。速览保留无图、浅色和原有正文上限，以更短的篇幅直接交代结论和例外。两种模式均可按需使用表格、短标签对照和编号步骤。写作篇幅建议不截断正文。页面按每分钟约 350 字估算阅读时间，视频来源及简介放在文末。
 
 Astra 读转写、实验性 `--native` 分段取材及其他模型继续使用原模板。下文的完整组件库和目录适用于常规 Standard。
 
