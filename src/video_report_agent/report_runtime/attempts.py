@@ -63,9 +63,18 @@ PROVIDER_CODES = (
 )
 
 
+class SocketRejection(ValueError):
+    def __init__(self, message, status=None, code=None):
+        super().__init__(message)
+        self.status = status if type(status) is int and 400 <= status < 600 else None
+        self.code = code if code in PROVIDER_CODES else None
+
+
 def failure(exc, result):
     status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
     reason = (result or {}).get("failure")
+    if isinstance(exc, SocketRejection):
+        status, reason = exc.status, exc.code
     code = reason if reason in PROVIDER_CODES else None
     if isinstance(exc, httpx.HTTPStatusError):
         try:

@@ -11,7 +11,8 @@ from .original import request_summary
 from .playback import MAX_FRAMES, Player
 
 VIDEO_ID = "source"
-MAX_READ_SECONDS = 540
+MAX_READ_SECONDS = 240
+MAX_BATCH_BYTES = 2560 * 1024
 MAX_CONTEXT_SECONDS = 1080
 MAX_CONTEXT_FRAMES = 64
 MAX_CONTEXT_BYTES = 16 * 1024 * 1024
@@ -69,7 +70,7 @@ def _plan(call, movie):
         raise Rejected("Invalid interval or modalities.")
     audio = "audio" in modes
     if audio and not 0.1 <= end - start <= MAX_READ_SECONDS:
-        raise Rejected("Request between 0.1 and 540 seconds of audio per call.")
+        raise Rejected("Request between 0.1 and 240 seconds of audio per call.")
     args = dict(start=start, end=end, audio=audio, replay=True, at=[])
     transform = None
     details = dict(start=start, end=end, requested=sorted(set(modes)))
@@ -95,6 +96,7 @@ class ClientTurn:
     def __init__(self, session, name, prompt):
         self.session = session
         self.name = name
+        self.socket = None
         self.player = Player(session.original.movie, byte_limit=MAX_CONTEXT_BYTES)
         self.player.remaining = MAX_CONTEXT_SECONDS
         self.history = [
@@ -110,6 +112,7 @@ class ClientTurn:
         self.pending = []
         self.steps = 0
         self.frames = 0
+        self.batch_audio = 0
         self.empty_batches = 0
         self.closed = False
         self.more = False
@@ -143,6 +146,8 @@ class ClientTurn:
                 has_audio=True,
             ), None
         args, transform, details = _plan(call, movie)
+        if args["audio"] and self.batch_audio + args["end"] - args["start"] > MAX_READ_SECONDS:
+            raise Rejected("This batch allows 240 seconds of audio in total. Continue next step.")
         if self.player.sent >= MAX_CONTEXT_BYTES:
             raise Rejected("Media budget reached. Save a bookmark and continue next turn.")
         if self.frames + len(args["at"]) > MAX_CONTEXT_FRAMES or (
@@ -168,6 +173,8 @@ class ClientTurn:
                 )
         if frames:
             output["frames"] = frames
+        if args["audio"]:
+            self.batch_audio += args["end"] - args["start"]
         self.frames += len(frames)
         read = dict(**details, status="ok", frames=meta["frames"], audio=meta["audio"])
         return output, read
@@ -196,7 +203,10 @@ class ClientTurn:
                     else ("Cannot decode. Try a shorter interval, smaller frames or lower fps.")
                 )
                 row.update(status="rejected", reason=output)
-            span.update({k: v for k, v in row.items() if k != "status"}, outcome=row["status"])
+            span.update(
+                {k: v for k, v in row.items() if k not in ("type", "status")},
+                tool_type=row["type"], outcome=row["status"],
+            )
         record["client_video"]["tools"].append(row)
         reply = dict(
             type=call["type"] + "_output",
@@ -237,6 +247,8 @@ class ClientTurn:
         if not calls:
             return
         self.history.extend(output)
+        self.batch_audio = 0
+        self.player.byte_limit = min(MAX_CONTEXT_BYTES, self.player.sent + MAX_BATCH_BYTES)
         for call in calls:
             self.history.append(self._fulfill(call, record))
         if self.pending:
@@ -267,6 +279,17 @@ class ClientTurn:
             )
 
     def run(self, prompt, media, limit):
+        if self.session.video_transport == "websocket":
+            from .video_socket import ResponseSocket
+
+            self.socket = ResponseSocket()
+        try:
+            return self._run(prompt, media, limit)
+        finally:
+            if self.socket:
+                self.socket.close()
+
+    def _run(self, prompt, media, limit):
         s = self.session
         batch = [dict(media[0], client_turn=self)]
         retry_of = None

@@ -82,6 +82,7 @@ def session(tmp_path, monkeypatch, calls=6):
         chosen,
         native=True,
         client_video=True,
+        video_transport='http',
         strategy="agent",
         max_calls=calls,
         trace_root=tmp_path,

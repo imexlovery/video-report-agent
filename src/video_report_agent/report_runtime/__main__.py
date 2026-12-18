@@ -22,6 +22,7 @@ from .config import (
     provider_name,
     selection,
     video_execution,
+    video_transport,
 )
 from .media import direct_video
 from .plugins import select, verify
@@ -128,6 +129,7 @@ def main(argv=None):
             a.mp4 is not None and provider == RESPONSES
             and (a.video_execution or video_execution()) == "client"
         )
+        mode = video_transport() if client_video else None
     except ValueError as exc:
         p.error(str(exc))
     capable = media_capable(config["provider"], config["model"])
@@ -217,6 +219,7 @@ def main(argv=None):
         screen_ocr=a.screen_ocr,
         native=bool(a.native),
         client_video=client_video,
+        video_transport=mode,
         max_calls=a.max_calls,
         brief=a.brief,
         diagrams=not a.no_diagrams,

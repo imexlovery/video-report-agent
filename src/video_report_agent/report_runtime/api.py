@@ -174,7 +174,10 @@ def responses(key, *, shared=""):
             payload["prompt_cache_options"] = {"mode": "explicit"}
         payload["stream"] = True
         timeout = request_timeout(900 if original else 240, original=bool(original))
-        data = transport.run(transport.read_response(headers, payload, timeout, bool(original)))
+        if client and client.socket:
+            data = client.socket.request(headers, payload, timeout)
+        else:
+            data = transport.run(transport.read_response(headers, payload, timeout, bool(original)))
         text = _answer(data.get("output") or [])
         response = dict(
             model=data["model"], usage=data.get("usage"), text=text, status=data["status"]

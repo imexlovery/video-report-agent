@@ -212,10 +212,12 @@ def create_run(
             native["next_runtime"]["standby"] = next_standby
         if original_video:
             from .report_runtime.bridge import require_original
-            from .report_runtime.config import RESPONSES, video_execution
+            from .report_runtime.config import RESPONSES, video_execution, video_transport
 
             if model_selection["provider"] == RESPONSES:
                 native["next_runtime"]["video_execution"] = video_execution()
+                if native["next_runtime"]["video_execution"] == "client":
+                    native["next_runtime"]["video_transport"] = video_transport()
 
             if hosted:
                 native["next_runtime"]["original_consent"] = original_consent

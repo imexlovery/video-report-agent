@@ -8,6 +8,7 @@ import threading
 import time
 from concurrent.futures import Future
 from contextlib import asynccontextmanager
+from uuid import uuid4
 
 import httpx
 
@@ -185,11 +186,55 @@ def _video_event(info, event, size):
     items.append(row)
 
 
+def record_event(info, event, size, original):
+    kind = event["type"]
+    info["events_received"] += 1
+    if _provider_error(event):
+        info["provider_error"] = True
+    info.update(
+        last_event_at=time.time(),
+        last_event=(
+            kind
+            if isinstance(kind, str) and re.fullmatch(r"[a-z0-9_.-]{1,96}", kind)
+            else "unknown"
+        ),
+    )
+    if original:
+        _video_event(info, event, size)
+    return kind
+
+
 async def read_response(headers, payload, timeout, original):
-    info = dict(started_at=time.time(), bytes_received=0, events_received=0)
+    info = dict(
+        started_at=time.time(),
+        bytes_received=0,
+        events_received=0,
+        transport="http",
+        client_request_id=uuid4().hex,
+        phase="connect",
+    )
+    headers = {**headers, "X-Client-Request-Id": info["client_request_id"]}
+
+    async def trace(name, details):
+        # httpcore also emits events for the proxy CONNECT. Count only the POST.
+        if name.endswith(".send_request_headers.started"):
+            request = details["request"]
+            if request.method == b"POST":
+                info.update(
+                    send_started_at=time.time(),
+                    phase="sending",
+                    request_bytes=int(dict(request.headers).get(b"Content-Length", 0)),
+                )
+        elif name.endswith(".send_request_body.complete") and "send_started_at" in info:
+            info.update(sent_at=time.time(), phase="waiting_headers")
+            checkpoint()
+
     checkpoint(response_stream=info)
     async with bounded(timeout, "responses", original) as client:
-        async with client.stream("POST", RESPONSES_URL, json=payload, headers=headers) as result:
+        async with client.stream(
+            "POST", RESPONSES_URL, json=payload, headers=headers, extensions={"trace": trace}
+        ) as result:
+            info["phase"] = "receiving"
             headers_received(result, info)
             result.stream = ObservedStream(result.stream, info)
             if not result.is_success:
@@ -209,21 +254,11 @@ async def read_response(headers, payload, timeout, original):
                     if terminated or not original:
                         raise
                     raise InterruptedCall("响应流在事件中途结束，费用未知") from None
-                kind = event["type"]
-                info["events_received"] += 1
-                if _provider_error(event):
-                    info["provider_error"] = True
-                info.update(
-                    last_event_at=time.time(),
-                    last_event=(
-                        kind
-                        if isinstance(kind, str) and re.fullmatch(r"[a-z0-9_.-]{1,96}", kind)
-                        else "unknown"
-                    ),
+                kind = record_event(
+                    info, event, len(body) if body.isascii() else len(body.encode()), original
                 )
-                if original:
-                    _video_event(info, event, len(body) if body.isascii() else len(body.encode()))
                 if kind in ("response.completed", "response.incomplete", "response.failed"):
+                    info["phase"] = "terminal"
                     return event["response"]
                 if time.monotonic() - saved >= PROGRESS_INTERVAL:
                     checkpoint()

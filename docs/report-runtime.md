@@ -12,6 +12,7 @@ Next 使用一个写作 Agent。用户先选择输入模式，模型决定如何
 | `VREPORT_MODEL` 或 `--model` | 供应商的模型 ID。通用 Chat 必填，可包含组织名前缀 |
 | `VREPORT_THINKING` 或 `--thinking` | 兼容别名 `--effort`。API 的 default 表示不发送思考参数。档位可用性也取决于具体模型 |
 | `VREPORT_MAX_CALLS` | 1 到 6，默认 6。独立 CLI 可用 --max-calls 覆盖。客户端读片另计工具往返 |
+| `VREPORT_VIDEO_TRANSPORT` | 仅客户端读片，默认 websocket，显式 http 可使用无状态 HTTP。任务受理时冻结，旧客户端任务保持 HTTP |
 | `VREPORT_VIDEO_EXECUTION` | Astra Responses 原片默认 server，选 client 使用本地播放器。独立 CLI 的 --video-execution 优先 |
 
 单次命令参数优先于进程环境，最后读执行目录的 .env。模型与档位独立解析，切换供应商时检查这两个值是否仍适用。用 `--doctor` 检查当前配置和凭据来源，不请求付费模型，不验证远端模型权限。
@@ -19,7 +20,7 @@ Next 使用一个写作 Agent。用户先选择输入模式，模型决定如何
 | Provider | 认证、协议和能力 | 用量处理 |
 |---|---|---|
 | `openai-codex` | [Codex 的 ChatGPT 登录](https://developers.openai.com/codex/auth/)，仅接受订阅会话。受限临时目录，禁用 shell 和委派，纯文本关闭插件和应用。按本机模型目录选择思考档位 | 每次 exec 的 turn.completed 只计一次，美元为 API 等价估算，不计入 API 支出 |
-| `openai-responses` | `OPENAI_API_KEY`，官方 Responses 流式接口，store=false。按模型目录选择思考档位 | 按实际返回的模型及输入、命中、两类写入和输出估算标准价；推理已包含在输出中 |
+| `openai-responses` | `OPENAI_API_KEY`，官方 Responses 接口，store=false。按模型目录选择思考档位 | 按实际返回的模型及输入、命中、两类写入和输出估算标准价；推理已包含在输出中 |
 | `openai-chat` | `VREPORT_CHAT_BASE_URL` 与 `VREPORT_CHAT_API_KEY`，OpenAI 兼容 Chat Completions，非流式文字和图片。默认只发 model、messages、max_tokens | 识别 prompt_tokens、completion_tokens 和可选缓存明细。即使与 GPT 同名也不借用官方价格 |
 | `deepseek` | `DEEPSEEK_API_KEY`，固定官方 [Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/)，默认 deepseek-flash。none 关闭思考，low、high、max 显式启用，default 由服务端决定 | 识别 prompt_cache_hit_tokens、prompt_cache_miss_tokens 和完成量，按已识别型号估算分时美元费用 |
 | `gemini` | `GEMINI_API_KEY`，Google 原生 generateContent。支持目录中列出的图像与原生视频，思考强度默认交给模型 | 识别输入、音频、缓存、生成和推理，计入可确定的费用 |
@@ -140,12 +141,12 @@ uv run video-report-next --provider openai-codex --model gpt-6.3-astra --thinkin
 
 使用 `VREPORT_VIDEO_EXECUTION=client` 或独立命令的 `--video-execution client`。嵌入式调用在 `build_session` 设置 `client_video=True`。仅适用于 Astra Responses 的原片 agent，任务在创建时记录 `next_runtime.video_execution`，无此字段的既有 Responses 任务保持 server。两种方式都使用 API Key，客户端不会调用 Files 或切换为上传、订阅或转写。
 
-按 [OpenAI 客户端读片协议](https://developers.openai.com/api/docs/guides/tools-video-understanding)提供单一视频引用。Astra 选择音画和时段，本机或隔离任务容器中的 FFmpeg 只执行通过校验的请求。可查询元数据，先裁剪再缩放 JPEG，按实际时间戳交付，原声为单段 M4A。若指定秒数只有局部裁剪画面，报告仅保留图注，避免展示未查看的区域。区间含起点、不含终点。一次最多 540 秒音频、48 帧，帧边长至多 1920，总计至多 3200 万像素，沿用播放器单次 15 MiB 编码数据限制。无效选窗返回简短原因，供模型缩小范围。文件标识错误、调用编号重复或单批超过八个工具请求时停止。
+按 [OpenAI 客户端读片协议](https://developers.openai.com/api/docs/guides/tools-video-understanding)提供单一视频引用。Astra 选择音画和时段，本机或隔离任务容器中的 FFmpeg 只执行通过校验的请求。可查询元数据，先裁剪再缩放 JPEG，按实际时间戳交付，原声为单段 M4A。若指定秒数只有局部裁剪画面，报告仅保留图注，避免展示未查看的区域。区间含起点、不含终点。每批工具结果合计最多 240 秒音频及 2.5 MiB 编码媒体，单次最多 48 帧，帧边长至多 1920，总计至多 3200 万像素，沿用播放器单次 15 MiB 编码数据限制。无效选窗返回简短原因，供模型缩小范围。文件标识错误、调用编号重复或单批超过八个工具请求时停止。
 
-- 每轮内使用 `store=false`，在内存按顺序重放前文、加密推理项、工具调用和结果。每轮最多 1080 秒音频、64 帧、16 MiB 编码媒体。最多六批工具请求，连续两批读不到有效音画也会关闭本轮工具，让作者交稿或用 bookmark 写时间笔记。下一轮保留笔记与已核验时间，不重新发送历史音画。整片可回看，仍需满足声画证据要求。
+- 使用 `store=false`。默认通过 [Responses WebSocket](https://developers.openai.com/api/docs/guides/websocket-mode) 在同一轮复用连接。每 15 秒发送心跳，等待心跳响应最多 30 秒，心跳不延长单次请求时限。连接仍有效时用上一响应编号只送新增结果，减少重复传输，不保证减少计费。重连时按顺序重放本轮前文、加密推理项、工具调用和结果。HTTP 模式每次均重放本轮历史。2.5 MiB 限制针对一批新增媒体，不涵盖重放、协议及文本开销。每轮最多 1080 秒音频、64 帧、16 MiB 编码媒体。最多六批工具请求，连续两批读不到有效音画也会关闭本轮工具，让作者交稿或用 bookmark 写时间笔记。下一轮保留笔记与已核验时间，不重新发送历史音画。整片可回看，仍需满足声画证据要求。
 - 设 `VREPORT_MAX_CALLS=N` 时，写作、校订等共 N 轮，另有全任务共享的 3N 次工具往返和断流接续，最多 4N 次 Responses 请求，默认 24 次。每次请求独立记录用量与计价，重放也可能产生输入费用。回执的 `video_budget` 可核对预算。仍受任务总期限限制。
-- 托管任务在同一进程内断流时最多补发一次当前请求，复用已解码的结果，不重复执行已完成的工具。超时、拒绝、取消、余额不足和进程退出均不自动重试。未收到后续成功响应的结果不进入 `playback.reads`。独立 CLI 不补发。
-- `run.trace.jsonl` 记录 video_read 时间与安全摘要，`calls[].client_video` 和 `model-attempts.jsonl` 记录所属轮、工具步、历史媒体大小、调用结果和拒绝原因。不会把媒体、原始推理项或文件路径写入这些诊断。音频区间只能证明材料已提供，不能证明模型理解了全部内容。
+- 托管任务在同一进程内断流或连接上下文失效时，全任务最多补发一次当前请求，复用已解码的结果，不重复执行已完成的工具。超时、拒绝、取消、余额不足和进程退出均不自动重试。未收到后续成功响应的结果不进入 `playback.reads`。独立 CLI 不补发。
+- `run.trace.jsonl` 记录 video_read 时间与安全摘要，`calls[].client_video` 和 `model-attempts.jsonl` 记录所属轮、工具步、历史媒体大小、调用结果和拒绝原因。`response_stream` 标明传输方式、客户端关联编号、发送阶段、请求字节数和本地发送完成时间。WebSocket 另记是否增量、可见的关闭码和心跳延迟。同一连接的请求共用握手关联编号。HTTP 的本地写完不能证明对端收到全部内容。不会把媒体、原始推理项或文件路径写入这些诊断。音频区间只能证明材料已提供，不能证明模型理解了全部内容。
 
 ## 两种输入，共用一个作者
 

@@ -39,6 +39,7 @@ def require_original(chosen, options):
     execution = options.get("video_execution", "server")
     if (
         execution not in ("client", "server")
+        or options.get("video_transport", "http") not in ("websocket", "http")
         or (execution == "client" and chosen["provider"] != RESPONSES)
         or chosen["model"] != ASTRA
         or chosen["provider"] not in (CODEX, RESPONSES)
@@ -140,6 +141,7 @@ def generate_report(run: Path, metadata: dict, video=None):
             description=_read_video_description(run) or "",
             native=original,
             client_video=original and options.get("video_execution") == "client",
+            video_transport=options.get("video_transport", "http"),
             terms=options["terms"],
             verify=options["verify"],
             screen_ocr=options.get("screen_ocr") is True,

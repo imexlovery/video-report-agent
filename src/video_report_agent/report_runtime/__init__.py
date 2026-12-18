@@ -82,6 +82,7 @@ class Session:
     trace_root: Path | None = None
     hosted: bool = field(default=False, kw_only=True)
     client_video: bool = field(default=False, kw_only=True)
+    video_transport: str = field(default='websocket', kw_only=True)
 
     fallback: dict | None = field(default=None, kw_only=True)
     standby: dict | None = field(default=None, kw_only=True)
@@ -124,6 +125,7 @@ class Session:
         if self.original:
             data["playback"] = self.original.summary()
             if self.client_video:
+                data["playback"]["transport"] = self.video_transport
                 data["video_budget"] = dict(turns_used=self.turns_used, max_turns=self.max_calls,
                                             extra_remaining=self.video_extras_left,
                                             max_requests=4 * self.max_calls)
@@ -711,6 +713,7 @@ def build_session(
     screen_ocr=False,
     native=False,
     client_video=False,
+    video_transport=None,
     max_calls=DEFAULT_MAX_CALLS,
     brief=False,
     trace_root=None,
@@ -727,6 +730,13 @@ def build_session(
     if set(chosen) != {"provider", "model", "thinking"} or any(not v for v in chosen.values()):
         raise ValueError("缺少冻结的 Provider、Model 或 Thinking")
     chosen = selection(**chosen, defaults=False)
+    if client_video:
+        from . import config
+
+        if video_transport is None:
+            video_transport = config.video_transport()
+        if video_transport not in ("websocket", "http"):
+            raise ValueError("不支持的原片传输方式")
     if native and not native_capable(chosen["provider"], chosen["model"]):
         raise ValueError("当前模型不支持直读")
     if verify and not media_capable(chosen["provider"], chosen["model"]):
@@ -751,6 +761,7 @@ def build_session(
         indexed=view,
         native=native,
         client_video=client_video,
+        video_transport=video_transport,
         brief=brief,
         trace_root=trace_root,
         strategy=strategy,

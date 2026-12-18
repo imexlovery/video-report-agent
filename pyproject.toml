@@ -15,6 +15,7 @@ dependencies = [
     "pydantic>=2.13.4",
     "pysubs2>=1.9.0",
     "python-dotenv>=1.2.3",
+    "websockets>=16,<18",
     "yt-dlp>=2026.8.19",
 ]
 

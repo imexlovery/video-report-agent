@@ -198,6 +198,13 @@ def next_strategy(value=None):
     return choice
 
 
+def video_transport():
+    mode = os.getenv("VREPORT_VIDEO_TRANSPORT", "websocket")
+    if mode not in ("websocket", "http"):
+        raise ValueError("VREPORT_VIDEO_TRANSPORT 仅支持 websocket 或 http")
+    return mode
+
+
 def video_execution():
     mode = os.getenv("VREPORT_VIDEO_EXECUTION", "server")
     if mode not in ("server", "client"):
