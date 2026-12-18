@@ -1594,3 +1594,47 @@ def test_original_brief_review_can_submit_without_standard_layout(tmp_path, movi
     result = s.run(None, video=movie.path, original=True)
     assert [row["status"] for row in s.stages] == ["ok", "submitted"]
     assert "绿灯亮起" in result.html and "速览争取" in (s.output / "request-1.txt").read_text()
+
+
+@pytest.mark.parametrize("brief", [True, False])
+def test_original_light_components_keep_sources_and_reflow(tmp_path, movie, brief):
+    from playwright.sync_api import sync_playwright
+
+    from video_report_agent.next_report.light import render_light
+    from video_report_agent.next_report.render import Article
+
+    draft = (
+        DRAFT + '<dl><div data-source-units="5"><dt>启动前</dt><dd>灯灭。</dd></div>'
+        '<div data-source-units="9"><dt>启动后</dt><dd>绿灯亮起。</dd></div></dl>'
+        '<ol start="3"><li data-source-units="5">转动钥匙。</li>'
+        '<li data-source-units="9">检查仪表。</li></ol>'
+        '<table><thead><tr><th>时间</th><th>颜色</th></tr></thead>'
+        '<tbody><tr data-source-units="9"><td>9 秒</td><td>绿色</td></tr></tbody></table>'
+    )
+    s = session(tmp_path, [(draft, [READ])])
+    s.brief = brief
+    result = s.run(None, video=movie.path, original=True, stills=not brief)
+    prompt = (s.output / "request-1.txt").read_text()
+    assert "按内容选用轻量结构" in prompt
+    assert ("配图数量由内容决定" in prompt) == (not brief)
+    assert "少量最有解释力" not in prompt and "不要每节都配图" not in prompt
+    assert result.references == [[f"unit-{sec:06}"] for sec in (5, 5, 9, 5, 9, 9)]
+    html = render_light(result, public=True, allow_stills=True)
+    assert "<script" not in html and 'class="still-image"' not in html
+    assert Article(html, result.source, imported=True).references == result.references
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        page = browser.new_page(offline=True)
+        page.set_content(html)
+        for width in (320, 1360):
+            page.set_viewport_size(dict(width=width, height=780))
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            assert page.locator("ol").get_attribute("start") == "3"
+            assert page.locator("table th").first.inner_text() == "时间"
+            dt, dd = [page.locator(tag).first.bounding_box() for tag in ("dt", "dd")]
+            if width == 320:
+                assert dt["y"] < dd["y"]
+            else:
+                assert dt["x"] < dd["x"]
+            if brief:
+                lead = page.locator("h1+p")
+                assert lead.evaluate("p=>getComputedStyle(p).borderLeftWidth") == "4px"

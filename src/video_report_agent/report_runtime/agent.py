@@ -630,22 +630,21 @@ class Writer:
             target = min(800, max(100, round(s.original.movie.duration / 75) * 50))
             writing += (
                 f"本片速览争取在 {target} 个汉字内读完。标题用一处 em 点出关键词。"
-                "用几段短文直接交代结论、最有用的依据和例外。"
-                "不用逐个复述例子和操作经过，不配图。不为达到上限扩写。"
+                "标题后紧接一段 p，开门见山讲清最值得记住的发现。用 strong 标出关键判断。"
+                "把依据和例外紧贴结论，按需要用小标题或对照让人一眼看出区别。"
+                "不配图，不为达到上限扩写。"
             )
         if s.original and not s.brief:
             # Roughly one third of the runtime at 350 Chinese characters/minute.
             target = max(100, round(s.original.movie.duration * 2 / 100) * 100)
             writing += (
-                f"本片正文连图注争取在 {target} 个汉字以内，标签和来源编号不计。"
+                f"本片正文争取在 {target} 个汉字以内，图注、标签和来源编号不计。"
                 "这是取舍参考，非配额。能更短就收笔，必要证据和条件优先。"
                 "材料齐全时直接在本轮 submit 完整成稿，不预交长稿再另起一轮压缩。"
             )
             if self.long_original:
                 writing += (
                     "长片按读者的问题合并线索，不按每张幻灯片或每段取材写一节。"
-                    "同一口径下多个对象的数字、条件或做法难以逐句比较时，"
-                    "用表头明确的短表逐行对齐，每行绑定依据，解释留在表外。"
                     "同一章出现新的追问，可用具体 h3 过渡。对谈优先保留连贯问答，"
                     "写清提问者的处境及回答中保留的条件，不把观点排成图卡。"
                 )

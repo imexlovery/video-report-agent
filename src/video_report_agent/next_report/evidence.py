@@ -74,12 +74,20 @@ class Evidence:
     @staticmethod
     def writing_rules(*, standard=False, original=False) -> str:
         rules = Path(__file__).with_name("writing.txt").read_text()
-        if not standard:
-            return rules
-        # Share the editorial guidance, replacing only the plain fragment contract.
-        editorial, _ = rules.rsplit("\n\n", 1)
-        mode = "light.txt" if original else "standard.txt"
-        return editorial + "\n\n" + Path(__file__).with_name(mode).read_text()
+        if standard:
+            # Share the editorial guidance, replacing only the plain fragment contract.
+            editorial, _ = rules.rsplit("\n\n", 1)
+            mode = "light.txt" if original else "standard.txt"
+            rules = editorial + "\n\n" + Path(__file__).with_name(mode).read_text()
+        if original:
+            rules += (
+                "以短段落为主，按内容选用轻量结构。同一口径多项比较用有表头的 table。"
+                "两种做法、立场或前后变化可用 dl 对照，每项写成"
+                '<div data-source-units="秒数"><dt>短标签</dt><dd>差异与条件</dd></div>。'
+                "有先后依赖的操作用 ol，每个 li 写清动作和判断信号。"
+                "每个表格数据行、对照项或步骤各自绑定依据。已经说清的内容不在段落里重复。"
+            )
+        return rules
 
     def prompt(self) -> str:
         return self.writing_rules() + "\n" + self.material()
