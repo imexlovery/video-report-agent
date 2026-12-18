@@ -4,6 +4,7 @@ from pathlib import Path
 
 import httpx
 
+from ..failures import MissingOriginalEvidence
 from ..report_content import _read_video_description
 from ..usage import read_object
 from . import build_session, scope
@@ -169,6 +170,8 @@ def generate_report(run: Path, metadata: dict, video=None):
             stills=stills,
             attribution=" ".join(metadata.get("attribution", "").split()) if original else "",
         )
+    except MissingOriginalEvidence:
+        raise
     except InvalidMovie as exc:
         from ..ingest import UrlIngestError
 

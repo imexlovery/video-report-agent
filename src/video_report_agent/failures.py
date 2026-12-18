@@ -1,6 +1,15 @@
 """Stable failure codes and safe, actionable public descriptions."""
 
 
+class MissingOriginalEvidence(ValueError):
+    code = "ORIGINAL_EVIDENCE_INCOMPLETE"
+    channels = ("画面", "原声", "原声和画面")
+
+    def __init__(self, missing):
+        self.missing = missing
+        super().__init__(f"原片没有同时返回可核对的原声和画面，缺少{missing}。")
+
+
 class UnintelligibleContent(RuntimeError):
     code = "TRANSCRIPT_UNINTELLIGIBLE"
 

@@ -134,6 +134,35 @@ def test_original_can_disable_layout_feedback(tmp_path, movie):
     assert not r["check_layout"] and len(r["calls"]) == 1
 
 
+@pytest.mark.parametrize("reads,missing", [([], "原声和画面"), ([dict(READ, audio=[])], "原声")])
+def test_original_retry_checks_both_and_then_validates_references(tmp_path, movie, reads, missing):
+    s = session(tmp_path, [
+        (DRAFT.replace('"5"', '"15"'), reads),
+        ('{"action":"submit"}', [READ]),
+        ('{"action":"edit","start":2,"end":2,"submit":true}\n' + DRAFT.splitlines()[1], None),
+    ])
+    s.run(None, video=movie.path, original=True)
+    assert f"补读{missing}" in (s.output / "request-2.txt").read_text()
+    assert "第 2 行" in (s.output / "request-3.txt").read_text()
+    assert [row["status"] for row in s.stages] == ["rejected", "rejected", "submitted"]
+
+
+@pytest.mark.parametrize("invalid", ['{"action":"reopen"}', 'not json'])
+def test_recovery_after_invalid_action_retains_media_and_complete_draft(tmp_path, movie, invalid):
+    draft = "<article>" + DRAFT.replace("h1", "H1") + "</article>"
+    sound = [dict(READ, frames=[])]
+    s = session(tmp_path, [
+        (draft, sound), (invalid, sound), ('{"action":"submit"}', [dict(READ, audio=[])]),
+    ])
+    s.brief = True
+    s.max_calls = 3
+    s.run(None, video=movie.path, original=True, check_layout=False)
+    prompt = (s.output / "request-3.txt").read_text()
+    assert "补读画面" in prompt and "<article><H1>试车</H1>" in prompt
+    assert "绿灯亮起" in (s.output / "report.html").read_text()
+    assert [r["status"] for r in s.stages] == ["rejected", "rejected", "submitted"]
+
+
 def test_source_pacing_does_not_assume_local_limits_on_server(movie):
     short = Original(movie, False).instructions(True)
     assert "优先原速" in short and "倍速和回看位置由你选" in short
@@ -642,7 +671,7 @@ def test_hosted_match_identity_and_returned_channels(movie):
 
 @pytest.mark.parametrize(
     "failure",
-    ["none", "upload", "response", "usage", "read", "cleanup", "bytes", "bad-id", "heartbeat"],
+    ["none", "upload", "response", "usage", "read", "cleanup", "bytes", "bad-id", "heartbeat", "recover"],
 )
 def test_mock_hosted_mp4_full_lifecycle(tmp_path, monkeypatch, movie, failure):
     requests = []
@@ -685,6 +714,18 @@ def test_mock_hosted_mp4_full_lifecycle(tmp_path, monkeypatch, movie, failure):
         if failure == "heartbeat":
             return httpx.Response(200, request=request, text=": heartbeat\n\n" * 3)
         call, result = hosted_media()
+        draft = DRAFT
+        if failure == "recover":
+            turn = requests.count(("POST", "/v1/responses"))
+            if turn < 6:
+                result["output"]["frames"] = []
+            else:
+                del result["output"]["audio"]
+            if turn > 1:
+                prompt = payload["input"][0]["content"][0]["text"]
+                assert "绿灯亮起" in prompt and "先用 video_read 补读画面" in prompt
+                assert '"action":"reopen"' not in prompt
+                draft = '{"action":"submit"}'
         if failure == "read":
             result["call_id"] = "invalid"
         output = [
@@ -699,8 +740,8 @@ def test_mock_hosted_mp4_full_lifecycle(tmp_path, monkeypatch, movie, failure):
                 type="message",
                 phase="final_answer",
                 content=[
-                    dict(type="output_text", text=DRAFT[:12]),
-                    dict(type="output_text", text=DRAFT[12:]),
+                    dict(type="output_text", text=draft[:12]),
+                    dict(type="output_text", text=draft[12:]),
                 ],
             ),
         ]
@@ -722,7 +763,18 @@ def test_mock_hosted_mp4_full_lifecycle(tmp_path, monkeypatch, movie, failure):
         monkeypatch.setattr("video_report_agent.report_runtime.api.monotonic", lambda: next(clock))
     chosen = config.selection(config.ASTRA, "low", provider=config.RESPONSES)
     s = build_session(tmp_path / "hosted", chosen, strategy="agent", native=True)
-    if failure in ("none", "cleanup", "usage"):
+    if failure == "recover":
+        s.hosted = True
+        s.run(None, video=movie.path, original=True)
+        assert len(s.calls) == s.max_calls == 6
+        assert requests.count(("POST", "/v1/files")) == 1
+        assert requests.count(("DELETE", "/v1/files/file-video")) == 1
+        assert [r["status"] for r in s.stages] == ["rejected"] * 5 + ["submitted"]
+        assert all(r["missing"] == "画面" for r in s.stages[:-1])
+        assert "绿灯亮起" in (s.output / "report.html").read_text()
+        assert not (s.output / "evidence-draft.txt").exists()
+        assert not list(s.output.glob("answer-*.txt"))
+    elif failure in ("none", "cleanup", "usage"):
         s.run(None, video=movie.path, original=True)
         assert (s.output / "answer-1.txt").read_text() == DRAFT and len(s.calls) == 1
         assert ("cost" in s.calls[0]) == (failure != "usage")
@@ -1098,6 +1150,51 @@ def test_original_url_does_not_transcribe(tmp_path, movie, mode, monkeypatch, ho
             mode == "standard"
         )
     assert not status["asr_performed"]
+
+
+def test_failed_original_keeps_only_internal_draft_and_specific_error(tmp_path, movie, monkeypatch):
+    from types import SimpleNamespace
+
+    from video_report_agent import pipeline
+    from video_report_agent.report_runtime import providers
+    from video_report_agent.storage import Store
+
+    monkeypatch.delenv("VREPORT_MAX_CALLS", raising=False)
+    assert config.max_calls() == 6
+    monkeypatch.setenv("VREPORT_MAX_CALLS", "2")
+    monkeypatch.setattr(config, "login", lambda: "test")
+    reads = [dict(READ, frames=[])]
+    writer = session(tmp_path, [
+        (DRAFT, reads),
+        ('{"action":"revise","submit":true}\n@@ 1-1\n<h1>改稿</h1>', reads),
+    ])
+    monkeypatch.setattr(providers, "codex", writer.backend)
+
+    def download(source, run):
+        path = run / "download/source.mp4"
+        path.parent.mkdir()
+        path.write_bytes(b"fixture")
+        return SimpleNamespace(media_path=path, title="试车", uploader="甲", attribution=ORIGIN)
+
+    monkeypatch.setattr(pipeline, "download_original_video", download)
+    run = pipeline.create_run(
+        tmp_path, "BV1qxn16yEvP", runtime_name="next", original_video=True,
+        hosted=True, original_consent="playback", transcript_mode="auto",
+        model_selection=dict(provider=config.CODEX, model=config.ASTRA, thinking="low"),
+    )
+    status = pipeline.generate(run, render_image=False)
+    assert status["error_code"] == "ORIGINAL_EVIDENCE_INCOMPLETE", status
+    assert status["error_category"] == "REPORT_INVALID" and "缺少画面" in status["error"]
+    store = Store(tmp_path / "state.sqlite3", initialize=False)
+    docs = store.documents(run.name)
+    assert docs["next/evidence-draft.txt"] == DRAFT.replace("试车", "改稿")
+    receipt = json.loads(docs["next/receipt.json"])
+    assert receipt["status"] == "failed" and len(receipt["calls"]) == 2
+    assert [row["status"] for row in receipt["stages"]] == ["rejected", "failed"]
+    assert all("缺少画面" in row["reason"] for row in receipt["stages"])
+    assert not (run / "report.html").exists() and not (run / "download/source.mp4").exists()
+    trace = (run / "run.trace.jsonl").read_text()
+    assert "缺少画面" in trace and "绿灯亮起" not in trace
 
 
 def test_download_limits_original_before_read(tmp_path, monkeypatch):

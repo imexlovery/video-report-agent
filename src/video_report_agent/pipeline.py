@@ -17,7 +17,7 @@ from .asr import AsrError, transcribe_audio
 from .audio import AudioExtractionError, extract_audio
 from .bilibili_subtitles import SubtitleError, fetch_subtitles, validate_sources
 from .diagram import diagram_model_config
-from .failures import UnintelligibleContent, asr_failure
+from .failures import MissingOriginalEvidence, UnintelligibleContent, asr_failure
 from .ingest import (
     BilibiliSource,
     UrlIngestError,
@@ -858,7 +858,7 @@ def generate(
                             execution_id,
                             names=("next/receipt.json", "next/observations.json",
                                    "next/before-check.txt", "next/draft.txt", "next/final.txt",
-                                   "next/inspection.json"),
+                                   "next/inspection.json", "next/evidence-draft.txt"),
                         )
                 else:
                     asyncio.run(runner.run(run))
@@ -924,7 +924,9 @@ def generate(
             category = "IMPLEMENTATION_FAILURE"
         code, message = category, str(exc)
         diagnostics = {}
-        if isinstance(exc, UnintelligibleContent):
+        if isinstance(exc, MissingOriginalEvidence):
+            category, code = "REPORT_INVALID", exc.code
+        elif isinstance(exc, UnintelligibleContent):
             category, code = "INPUT_REJECTED", exc.code
         elif isinstance(exc, CloudAsrError):
             code, message = asr_failure(exc)

@@ -12,6 +12,7 @@ from . import scope
 from .catalog import info
 from .codex import login
 
+DEFAULT_MAX_CALLS = 6
 CODEX = "openai-codex"
 RESPONSES = "openai-responses"
 CHAT = "openai-chat"
@@ -199,7 +200,7 @@ def next_strategy(value=None):
 
 def max_calls():
     try:
-        limit = int(os.getenv("VREPORT_MAX_CALLS", "4"))
+        limit = int(os.getenv("VREPORT_MAX_CALLS", str(DEFAULT_MAX_CALLS)))
     except ValueError:
         raise ValueError("VREPORT_MAX_CALLS 需要整数") from None
     if not 1 <= limit <= 6:

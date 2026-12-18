@@ -106,7 +106,7 @@ def test_real_segment_and_compression(tmp_path, monkeypatch):
     assert path.exists()
 
 
-@pytest.mark.parametrize("fail", ["none", "second", "missing"])
+@pytest.mark.parametrize("fail", ["none", "second", "missing", "recover", "reserve"])
 def test_segmented_upload_one_reference_per_turn(tmp_path, monkeypatch, fail):
     source = tmp_path / "file.mp4"
     source.write_bytes(b"original-" + b"x" * 20)
@@ -115,7 +115,7 @@ def test_segmented_upload_one_reference_per_turn(tmp_path, monkeypatch, fail):
     monkeypatch.setattr(video_formats, "TARGET_BYTES", 20)
 
     def split(movie, folder, slots, title):
-        assert slots == 2 and title == "代码"
+        assert slots == (3 if fail == "recover" else 2) and title == "代码"
         for i, start in enumerate([0, 9]):
             path = folder / f"part-{i}.mp4"
             path.write_bytes(bytes([i + 65]) * 10)
@@ -153,6 +153,12 @@ def test_segmented_upload_one_reference_per_turn(tmp_path, monkeypatch, fail):
         media = dict(frames=[dict(timestamp_seconds=3.1)])
         if fail != "missing" or key == "file-a":
             media["audio"] = dict(start_seconds=3)
+        if key == "file-a" and fail in {"recover", "reserve"}:
+            if events.count("read-file-a") == 1:
+                media["frames"] = []
+            else:
+                assert "补读画面" in msg[0]["text"]
+                del media["audio"]
         common = dict(execution="server", call_id="call", status="completed")
         output = [
             dict(type="video_read_call", file_id=key, start_seconds=3, end_seconds=4, **common),
@@ -176,7 +182,7 @@ def test_segmented_upload_one_reference_per_turn(tmp_path, monkeypatch, fail):
         config.ASTRA,
         "low",
         provider=config.RESPONSES,
-        max_calls=2,
+        max_calls=3 if fail == "recover" else 2,
         native=True,
         strategy="agent",
     )
@@ -184,7 +190,7 @@ def test_segmented_upload_one_reference_per_turn(tmp_path, monkeypatch, fail):
     def run():
         s.run(None, video=source, video_title="代码", original=True)
 
-    if fail == "none":
+    if fail in {"none", "recover"}:
         run()
         assert s.original.reads[-1]["frames"] == [12.1]
         assert s.original.reads[-1]["audio_start"] == 12
@@ -193,7 +199,15 @@ def test_segmented_upload_one_reference_per_turn(tmp_path, monkeypatch, fail):
         with pytest.raises((httpx.HTTPStatusError, ValueError)):
             run()
         assert not (s.output / "report.html").exists()
-    assert events[:4] == ["upload-file-a", "read-file-a", "delete-file-a", "upload-file-b"]
+    if fail == "reserve":
+        assert events == ["upload-file-a", "read-file-a", "delete-file-a"]
+        assert s.stages[0]["missing"] == "画面"
+        return
+    if fail == "recover":
+        assert [r["turn"] for r in s.stages] == [1, 2, 3]
+        assert events[:5] == ["upload-file-a", "read-file-a", "read-file-a", "delete-file-a", "upload-file-b"]
+    else:
+        assert events[:4] == ["upload-file-a", "read-file-a", "delete-file-a", "upload-file-b"]
     assert events.count("delete-file-b") == int(fail != "second")
     assert source.exists() and not list(s.output.glob(".astra-*"))
 

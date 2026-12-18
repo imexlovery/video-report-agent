@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
-from ..failures import UnintelligibleContent
+from ..failures import MissingOriginalEvidence, UnintelligibleContent
 from ..report_content import _read_video_description
 from ..task_container import IMAGE_PYTHON, launch_command, wait_for_cleanup
 from . import config, scope
@@ -59,6 +59,7 @@ def recover_stage(run):
             "receipt.json",
             "observations.json",
             "before-check.txt",
+            "evidence-draft.txt",
             "draft.txt",
             "final.txt",
             "inspection.json",
@@ -176,6 +177,9 @@ def run_isolated(run, metadata, video):
         wait_for_cleanup(run)
         if (stage / "unintelligible").is_file():
             raise UnintelligibleContent()
+        for channel in MissingOriginalEvidence.channels:
+            if (stage / f"missing-{channel}").is_file():
+                raise MissingOriginalEvidence(channel)
         if (stage / "invalid-movie").is_file():
             from ..ingest import UrlIngestError
 
@@ -206,6 +210,9 @@ def main():
         generate_report(
             root, json.loads((root / "input.json").read_text()), video if video.exists() else None
         )
+    except MissingOriginalEvidence as exc:
+        (root / f"missing-{exc.missing}").touch()
+        return 1
     except UnintelligibleContent:
         (root / "unintelligible").touch()
         return 1

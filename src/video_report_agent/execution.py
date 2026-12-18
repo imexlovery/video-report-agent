@@ -98,7 +98,8 @@ def generate(
     record = store.run(run.name)
     if record["input"].get("next_runtime"):
         finish_uploads(run, record["input"])
-        store.capture(run, execution_id, names=("next/receipt.json",))
+        names = ("next/receipt.json",) if cancelled else ("next/receipt.json", "next/evidence-draft.txt")
+        store.capture(run, execution_id, names=names)
     status = record["result"] or record["status"]
     if cancelled:
         status.update(state="CANCELLED", stage="CANCELLED", finished_at=time.time())

@@ -14,7 +14,7 @@ from ..trace import RunTrace
 from . import attempts
 from .accounting import counts, record_result
 from .config import ASTRA as ASTRA
-from .config import CODEX, RESPONSES, image_capable, media_capable, native_capable
+from .config import CODEX, DEFAULT_MAX_CALLS, RESPONSES, image_capable, media_capable, native_capable
 from .normalize import normalize
 from .original import Original
 
@@ -51,7 +51,7 @@ class Session:
     backend: Backend
     model: str
     effort: str
-    max_calls: int = 3
+    max_calls: int = DEFAULT_MAX_CALLS
     provider: str = field(kw_only=True)
     _io: Lock = field(default_factory=Lock, init=False, repr=False, compare=False)
     calls: list = field(default_factory=list, init=False)
@@ -497,6 +497,8 @@ class Session:
 
                     review = render_review_player(report, source_size, self.original.movie.duration)
                     (self.output / "review.html").write_text(review)
+            if self.original:
+                (self.output / "evidence-draft.txt").unlink(missing_ok=True)
             state = "ok"
             return article
         finally:
@@ -526,17 +528,19 @@ class Session:
                 (c for c in reversed(self.calls) if c["name"] not in AUXILIARY),
                 {},
             )
+            stage = self.stages[-1] if self.stages else {}
+            failure = last.get("failure_category") or "agent_error"
+            if stage.get("status") == "aborted":
+                failure = "input_rejected"
+            elif stage.get("status") == "failed" and stage.get("missing"):
+                failure = "original_evidence_incomplete"
             attempts.emit(
                 self,
                 "task_result",
                 success=state == "ok",
                 final_provider=self.provider,
                 final_model=last.get("model") or self.model,
-                failure_category=None
-                if state == "ok"
-                else "input_rejected"
-                if self.stages and self.stages[-1].get("status") == "aborted"
-                else last.get("failure_category") or "agent_error",
+                failure_category=None if state == "ok" else failure,
             )
 
 
@@ -549,7 +553,7 @@ def build_session(
     verify=False,
     screen_ocr=False,
     native=False,
-    max_calls=4,
+    max_calls=DEFAULT_MAX_CALLS,
     brief=False,
     trace_root=None,
     strategy="workflow",

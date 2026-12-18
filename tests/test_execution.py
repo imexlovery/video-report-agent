@@ -81,6 +81,24 @@ def test_timeout_restores_interrupted_style_before_capturing_documents(tmp_path,
     assert documents["style/delivered.html"] == '<html>before</html>'
 
 
+def test_worker_loss_recovers_evidence_draft(tmp_path, monkeypatch):
+    run = create_run(tmp_path, "BV1aTtb6uE7d")
+    store = Store(tmp_path / "state.sqlite3", initialize=False)
+    store.metadata(run.name, dict(store.run(run.name)["input"], next_runtime={"original": True}))
+    original = subprocess.Popen
+
+    def launch(_command, **kwargs):
+        output = run / ".next-job/next"
+        output.mkdir(parents=True)
+        (output / "evidence-draft.txt").write_text("待核验原稿")
+        return original([sys.executable, "-c", "raise SystemExit(1)"], cwd=run, **kwargs)
+
+    monkeypatch.setattr(execution.subprocess, "Popen", launch)
+    assert execution.generate(run, timeout=5)["state"] == "FAILED"
+    assert store.documents(run.name)["next/evidence-draft.txt"] == "待核验原稿"
+    assert not (run / ".next-job").exists()
+
+
 def test_cancel_stops_worker_and_child(tmp_path, monkeypatch):
     import threading
 

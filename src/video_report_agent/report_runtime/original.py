@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from ..failures import MissingOriginalEvidence
 from ..next_report.evidence import Evidence
 from .playback import PLAYBACK_SECONDS, READ_SECONDS, Movie, Watch, frame, merged
 
@@ -185,13 +186,28 @@ class Original:
             **({"upload": self.upload} if self.hosted else {}),
         )
 
-    def require_both(self):
+    def missing_channel(self):
         for part in self.parts:
-            part.require_both()
-        if not any(r.get("frames") for r in self.reads) or not any(
-            r.get("audio") or "audio_start" in r for r in self.reads
-        ):
-            raise ValueError("原片没有同时返回可核对的原声和画面")
+            if missing := part.missing_channel():
+                return missing
+        frames = any(r.get("frames") for r in self.reads if r["status"] == "ok")
+        sound = any(
+            r.get("audio") or "audio_start" in r for r in self.reads if r["status"] == "ok"
+        )
+        if not frames:
+            return "画面" if sound else "原声和画面"
+        return None if sound else "原声"
+
+    def require_both(self):
+        if missing := self.missing_channel():
+            raise MissingOriginalEvidence(missing)
+
+    def recovery_instruction(self, missing):
+        tool = "video_read" if self.hosted else "movie.watch"
+        return (
+            f"原片已开放，缺少{missing}。先用 {tool} 补读{missing}，核对工具实际返回结果。"
+            "只改文字不能补齐证据。"
+        )
 
     def evidence(self, *, allow_partial=False):
         """One-second source addresses. Only returned media can supply an address."""
@@ -275,7 +291,8 @@ class Original:
             )
         if reading:
             text += (
-                f"用 {tool} 自主读取原声和画面。由你选时间、密度和清晰度。"
+                f"用 {tool} 自主读取原声和画面。提交前必须确认既有原声返回，也有实际画面帧。"
+                "若只返回一种，立即补读缺少的那一种。由你选时间、密度和清晰度。"
                 "先把握全片，包括后段的转折。对话听清是谁接谁的话。"
                 "数字、专名、屏幕演示和否定词会改变结论时，看清对应镜头或回听原句，"
                 "屏幕读数和口述各按自己的基准。模糊处只写能确定的精度，静帧只证明该时刻。"
