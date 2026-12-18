@@ -914,13 +914,18 @@ class Writer:
         if not self.s.hosted:
             (self.s.output / f"draft-{len(self.s.calls)}.txt").write_text(draft)
         if self.headings_only:
+            heading_hint = (
+                "点明下文的对象或变化，不复述结论。少用问句，避免连续设问。"
+                if self.s.original and self.s.original.hosted
+                else "单看小标题就能知道下文在回答什么，不要复述结论。"
+            )
             self.feedback = "\n".join(
                 [
                     "交稿预览发现连续长段，请在下列范围按问题或观点的真实转折"
                     "插入简短具体的 h3 小标题。",
                     *issues,
                     "只可插在同组长段之间，不在给出的首段前或末段后插入。"
-                    "每两段左右找一个自然停靠点，单看小标题就能知道下文在回答什么，不要复述结论。",
+                    "每两段左右找一个自然停靠点，" + heading_hint,
                     "用 revise 并 submit。每处只替换需加标题的那一行，先写 <h3>小标题</h3>，"
                     "下一行原样复制原行（含所有来源编号）。严禁改动任何已有文字或标记。"
                     "若全是必须连贯的叙述，直接 submit 现稿。",
