@@ -249,24 +249,16 @@ def test_nonzero_codex_and_stream_failure(monkeypatch):
     monkeypatch.setattr(codex.subprocess, "run", timeout)
     with pytest.raises(attempts.InterruptedCall):
         codex.codex("test", "low", "fixture", [], 200)
-    from contextlib import nullcontext
 
-    monkeypatch.setattr(
-        httpx,
-        "stream",
-        lambda *a, **k: nullcontext(
-            httpx.Response(
-                200, request=httpx.Request("POST", "https://example.invalid"), content=b""
-            )
-        ),
-    )
+    async def empty(client, request, **kw):
+        return httpx.Response(200, request=request, content=b"")
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", empty)
     with pytest.raises(attempts.InterruptedCall):
         api.responses("fixture")("test", "default", "fixture", [], 200)
 
 
 def test_streaming_quota_is_not_a_transient_error(monkeypatch):
-    from contextlib import nullcontext
-
     import httpx
 
     from video_report_agent.report_runtime import api, attempts
@@ -276,7 +268,11 @@ def test_streaming_quota_is_not_a_transient_error(monkeypatch):
         request=httpx.Request("POST", "https://example.invalid"),
         stream=httpx.ByteStream(b'{"error":{"code":"insufficient_quota"}}'),
     )
-    monkeypatch.setattr(httpx, "stream", lambda *a, **kw: nullcontext(response))
+
+    async def quota(client, request, **kw):
+        return response
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", quota)
     with pytest.raises(httpx.HTTPStatusError) as exc:
         api.responses("fixture")("test", "default", "fixture", [], 200)
     assert attempts.failure(exc.value, None)["failure_category"] == "auth_or_quota_failure"
@@ -489,7 +485,7 @@ def test_foreign_material_or_unintelligible(tmp_path, monkeypatch, clear):
         assert not (run / "report.html").exists()
 
 
-@pytest.mark.parametrize("missing", [False, True, "deadline"])
+@pytest.mark.parametrize("missing", [False, True, "deadline", "upload", "responses"])
 def test_abort_crosses_isolation_boundary(tmp_path, monkeypatch, missing):
     import io
     import sys
@@ -510,6 +506,8 @@ def test_abort_crosses_isolation_boundary(tmp_path, monkeypatch, missing):
     )
 
     def abort(run, *args):
+        if missing in RequestDeadline.phases:
+            raise RequestDeadline(missing)
         if missing == "deadline":
             raise RequestDeadline()
         if missing:
@@ -532,10 +530,15 @@ def test_abort_crosses_isolation_boundary(tmp_path, monkeypatch, missing):
     monkeypatch.setattr(container, "generate_report", abort)
     monkeypatch.setattr(container.subprocess, "Popen", lambda *a, **kw: Process())
     error = {
-        True: MissingOriginalEvidence, False: UnintelligibleContent, "deadline": RequestDeadline
+        True: MissingOriginalEvidence,
+        False: UnintelligibleContent,
+        "deadline": RequestDeadline,
+        **dict.fromkeys(RequestDeadline.phases, RequestDeadline),
     }
-    with pytest.raises(error[missing]):
+    with pytest.raises(error[missing]) as exc:
         container.run_isolated(tmp_path, {"next_runtime": {}}, None)
+    if missing in RequestDeadline.phases:
+        assert exc.value.phase == missing
     assert not (tmp_path / ".next-job").exists()
     if missing is True:
         assert (tmp_path / "next/evidence-draft.txt").read_text() == "合成草稿"

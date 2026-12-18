@@ -115,13 +115,13 @@ def test_upload_checkpoint_before_response_and_scoped_recovery(tmp_path, monkeyp
     part.checkpoint = checkpoint
     seen = []
 
-    def send(client, request, **kw):
+    async def send(client, request, **kw):
         seen.append(request.method)
         return httpx.Response(
             200, request=request, json={"id": "file-test", "bytes": 4, "deleted": True}
         )
 
-    monkeypatch.setattr(httpx.Client, "send", send)
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
     api._reference(part, headers)
     # Simulate termination before the first response and before any ExitStack callback.
     assert "file-test" in path.read_text() and "fixture-only" not in path.read_text()

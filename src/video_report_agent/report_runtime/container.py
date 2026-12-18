@@ -175,6 +175,9 @@ def run_isolated(run, metadata, video):
         expires = time.time() + max(0, deadline - time.monotonic())
         process.communicate(json.dumps([settings, expires]).encode())
         wait_for_cleanup(run)
+        for phase in RequestDeadline.phases:
+            if (stage / f"deadline-{phase}").is_file():
+                raise RequestDeadline(phase)
         if (stage / "deadline").is_file():
             raise RequestDeadline()
         if (stage / "unintelligible").is_file():
@@ -212,8 +215,9 @@ def main():
         generate_report(
             root, json.loads((root / "input.json").read_text()), video if video.exists() else None
         )
-    except RequestDeadline:
-        (root / "deadline").touch()
+    except RequestDeadline as exc:
+        marker = f"deadline-{exc.phase}" if exc.phase in RequestDeadline.phases else "deadline"
+        (root / marker).touch()
         return 1
     except MissingOriginalEvidence as exc:
         (root / f"missing-{exc.missing}").touch()

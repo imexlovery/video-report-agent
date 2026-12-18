@@ -27,6 +27,7 @@ def isolated(monkeypatch):
         pytest.fail("unexpected transport")
 
     monkeypatch.setattr(httpx.Client, "send", denied)
+    monkeypatch.setattr(httpx.AsyncClient, "send", denied)
     monkeypatch.setattr(providers, "codex", denied)
     monkeypatch.setattr(config, "login", denied)
 
@@ -85,6 +86,10 @@ def install(monkeypatch, texts, *, status=200, finish="stop", model=None):
             ),
         )
 
+    async def async_send(*args, **kwargs):
+        return send(*args, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", async_send)
     monkeypatch.setattr(httpx.Client, "send", send)
     return requests
 

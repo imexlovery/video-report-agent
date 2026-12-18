@@ -3,10 +3,32 @@
 import json
 import os
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 import httpx
 
 from ..failures import RequestDeadline
+
+_observer = ContextVar("attempt_observer", default=None)
+
+
+@contextmanager
+def observe(session, record):
+    token = _observer.set((session, record))
+    try:
+        yield
+    finally:
+        _observer.reset(token)
+
+
+def checkpoint(**fields):
+    observer = _observer.get()
+    if observer:
+        session, record = observer
+        with session._io:
+            record.update(fields)
+            session.progress()
 
 
 def time_left():

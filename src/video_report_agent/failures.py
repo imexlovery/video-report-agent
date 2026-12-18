@@ -2,10 +2,16 @@
 
 
 class RequestDeadline(ValueError):
-    """There is no safe window for another provider call and local delivery."""
+    """Only fixed, public descriptions may cross the worker boundary."""
 
-    def __init__(self):
-        super().__init__("剩余时间不足以再次请求模型，已停止生成。")
+    phases = {
+        "upload": "原片上传已超过总等待时间，已停止生成。",
+        "responses": "原片响应流已超过总等待时间，已停止生成。",
+    }
+
+    def __init__(self, phase=None):
+        self.phase = phase
+        super().__init__(self.phases.get(phase, "剩余时间不足以再次请求模型，已停止生成。"))
 
 
 class MissingOriginalEvidence(ValueError):

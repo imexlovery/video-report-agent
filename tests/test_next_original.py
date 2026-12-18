@@ -40,6 +40,7 @@ def isolated(monkeypatch):
         pytest.fail("unexpected network or subscription call")
 
     monkeypatch.setattr(httpx.Client, "send", deny)
+    monkeypatch.setattr(httpx.AsyncClient, "send", deny)
     monkeypatch.setattr(codex, "login", deny)
     monkeypatch.setattr(config, "login", deny)
     monkeypatch.setenv("OPENAI_API_KEY", "test-only")
@@ -682,12 +683,12 @@ def test_hosted_match_identity_and_returned_channels(movie):
 def test_mock_hosted_mp4_full_lifecycle(tmp_path, monkeypatch, movie, failure):
     requests = []
 
-    def send(client, request, **kw):
+    async def send(client, request, **kw):
         path = request.url.path
         assert request.url.host == "api.openai.com" and not client.follow_redirects
         requests.append((request.method, path))
         if path == "/v1/files":
-            body = request.read()
+            body = await request.aread()
             assert movie.path.read_bytes() in body and b"user_data" in body
             assert b"source.mp4" in body and b"expires_after[seconds]" in body
             if failure == "upload":
@@ -719,7 +720,15 @@ def test_mock_hosted_mp4_full_lifecycle(tmp_path, monkeypatch, movie, failure):
         if failure == "response":
             return httpx.Response(503, request=request)
         if failure == "heartbeat":
-            return httpx.Response(200, request=request, text=": heartbeat\n\n" * 3)
+            import asyncio
+
+            class Heartbeats(httpx.AsyncByteStream):
+                async def __aiter__(self):
+                    while True:
+                        await asyncio.sleep(0.01)
+                        yield b": heartbeat\n\n"
+
+            return httpx.Response(200, request=request, stream=Heartbeats())
         call, result = hosted_media()
         draft = DRAFT
         if failure == "recover":
@@ -764,10 +773,12 @@ def test_mock_hosted_mp4_full_lifecycle(tmp_path, monkeypatch, movie, failure):
             text="data: " + json.dumps(dict(type="response.completed", response=response)) + "\n\n",
         )
 
-    monkeypatch.setattr(httpx.Client, "send", send)
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
     if failure == "heartbeat":
-        clock = iter([0, 300, 650, 901])
-        monkeypatch.setattr("video_report_agent.report_runtime.api.monotonic", lambda: next(clock))
+        monkeypatch.setattr(
+            "video_report_agent.report_runtime.api.request_timeout",
+            lambda limit, **kw: 0.3 if limit == 900 else limit,
+        )
     chosen = config.selection(config.ASTRA, "low", provider=config.RESPONSES)
     s = build_session(tmp_path / "hosted", chosen, strategy="agent", native=True)
     if failure == "recover":

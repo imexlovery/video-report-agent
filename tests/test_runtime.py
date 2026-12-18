@@ -109,17 +109,12 @@ def test_native(tmp_path, monkeypatch):
 
 
 def test_incomplete_stream(monkeypatch):
-    from contextlib import contextmanager
-
     import httpx
 
-    @contextmanager
-    def fake(*args, **kw):
-        yield httpx.Response(
-            200, request=httpx.Request("POST", "https://example.com"), text="data: [DONE]"
-        )
+    async def fake(client, request, **kw):
+        return httpx.Response(200, request=request, text="data: [DONE]")
 
-    monkeypatch.setattr(api.httpx, "stream", fake)
+    monkeypatch.setattr(httpx.AsyncClient, "send", fake)
     with pytest.raises(ValueError, match="流未结束"):
         api.responses("test")(ASTRA, "low", "x", [], 1)
 

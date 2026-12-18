@@ -228,7 +228,7 @@ class Session:
         )
         result = None
         try:
-            with RunTrace(self.trace_root or self.output).span(
+            with attempts.observe(self, record), RunTrace(self.trace_root or self.output).span(
                 "model", operation=name, redact_error=True
             ):
                 result = (backend or self.backend)(
@@ -267,11 +267,15 @@ class Session:
             return result["text"]
         except Exception as exc:
             record.update(attempts.failure(exc, result))
+            if record.get("timeout_phase"):
+                record.update(usage=None, pricing_status="unknown")
             raise
         finally:
             with self._io:
                 if record["status"] == "running":
                     record["status"] = "failed"
+                if stream := record.get("response_stream"):
+                    record["http_status"] = stream.get("http_status")
                 record["seconds"] = time.monotonic() - start
                 record["finished_at"] = time.time()
                 self.progress()
@@ -286,6 +290,11 @@ class Session:
                     http_status=record.get("http_status"),
                     seconds=record["seconds"],
                     usage=counts(record.get("usage")),
+                    **{
+                        key: record[key]
+                        for key in ("response_stream", "timeout_phase", "pricing_status")
+                        if key in record
+                    },
                 )
 
     def stage(self, name, func, *, details=None):

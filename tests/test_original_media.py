@@ -124,7 +124,7 @@ def test_segmented_upload_one_reference_per_turn(tmp_path, monkeypatch, fail):
     monkeypatch.setattr(upload_media, "prepare_upload", lambda *args: list(split(*args)))
     events = []
 
-    def send(client, request, **kw):
+    async def send(client, request, **kw):
         req = request
         def reply(status=200, **opts):
             return httpx.Response(status, request=req, **opts)
@@ -134,7 +134,7 @@ def test_segmented_upload_one_reference_per_turn(tmp_path, monkeypatch, fail):
             events.append("delete-" + key)
             return reply(json=dict(id=key, deleted=True))
         if req.url.path == "/v1/files":
-            body = req.read()
+            body = await req.aread()
             assert b"original-" not in body
             key = "file-a" if b"A" * 10 in body else "file-b"
             events.append("upload-" + key)
@@ -175,7 +175,7 @@ def test_segmented_upload_one_reference_per_turn(tmp_path, monkeypatch, fail):
             text="data: " + json.dumps(dict(type="response.completed", response=obj)) + "\n\n"
         )
 
-    monkeypatch.setattr(httpx.Client, "send", send)
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
     s = Session(
         tmp_path / "out",
         responses("fake"),
