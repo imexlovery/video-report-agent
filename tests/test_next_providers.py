@@ -308,6 +308,28 @@ def test_chat_truncation_no_rewrite(monkeypatch, tmp_path):
         s.run(T, repair=True)
     assert len(requests) == 1 and not (s.output / "report.html").exists()
     assert s.calls[0]["usage"]["output_tokens"] == 8
+    assert s.calls[0]["failure_reason"] == "length"
+    assert s.calls[0]["failure_category"] == "output_token_limit"
+
+
+def test_gemini_truncation(monkeypatch, tmp_path):
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture")
+
+    def send(client, request, **kwargs):
+        return httpx.Response(
+            200,
+            request=request,
+            json={
+                "candidates": [{"finishReason": "MAX_TOKENS"}],
+            },
+        )
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    s = build_session(tmp_path / "gemini", config.selection(provider=config.GEMINI))
+    with pytest.raises(ValueError):
+        s.run(T)
+    assert s.calls[0]["failure_reason"] == "MAX_TOKENS"
+    assert s.calls[0]["failure_category"] == "output_token_limit"
 
 
 def test_mock_native_responses(tmp_path, monkeypatch):

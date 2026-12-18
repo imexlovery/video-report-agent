@@ -196,7 +196,11 @@ URL 任务的 Next agent 只有同时开启术语纠正和 `VREPORT_TERM_SEARCH=
 
 新动作在有效成稿和必要的版面复核之后执行。按作者选点顺序取对应稿件行、绑定的原话与前后邻文，控制在约 6000 字符的材料预算中。不把全文或原片再发一次。只让同一作者对有问题的行返回局部替换和依据。程序核对行号、原文字段唯一性、来源范围与 HTML 结构；数字、归属和因果是否正确仍需要语义复核。标题、图注、代码和无法单独定位的行不改。带数字的指代在原话中仍不明确时，保守拦截将其具体化的候选改动。保留已有绑定，补入新依据。明显冲突可纠正，有两个成立的口径可并列说明。摘录未提及，不足以证明原稿错误。
 
-一次查证最多增加一个请求，仍在原上限内。优先保留作者已申请的图示及显式校订所需预算。Codex 订阅可同时处理互不依赖的局部查证和图示，两项使用独立请求和回执编号；其他渠道串行。耗时按整篇实际经过时间统计，费用按全部请求求和。查证无匹配、余量不足、响应失败或没有有效修改时保留正文。查证前稿见 `before-check.txt`，查证后稿见 `draft.txt`，查证选点、取回范围和改动行见 `receipt.json` 的 `check` 阶段。选点和实际纠错分开统计。
+局部查证 `check` 单独请求最多 4096 个输出 token。模型支持 `low` 时，查证将 `medium`、`high`、`xhigh`、`max` 和 `ultra` 降到 `low`，其余档位沿用原配置。主稿、图示和文风校订的档位不变。兼容 Chat 仍遵守渠道上限和省略参数的配置，Codex CLI 不强制执行这个 token 上限。
+
+一次查证最多增加一个请求，仍在原调用上限内。优先保留作者已申请的图示及显式校订所需预算。Codex 订阅可同时处理互不依赖的局部查证和图示，两项使用独立请求和回执编号。其他渠道串行。耗时按整篇实际经过时间统计，费用按全部请求求和。查证前稿见 `before-check.txt`，查证后稿见 `draft.txt`，选点、取回范围和改动行见 `receipt.json` 的 `check` 阶段。
+
+排查时先看 `run.trace.jsonl` 的 `check` 阶段结束事件。`kept` 表示检查完成且无需改动，`revised` 表示已修改，`skip:*` 表示跳过，`fallback:original` 表示检查失败或建议未通过校验，保留原稿继续交付。回退时查看 `failure_reason`，例如 `invalid_check_json`、`invalid_check_format`、`no_valid_edits`。托管任务可按调用序号在 `model-attempts.jsonl` 核对 `thinking`、`requested_output_limit` 和请求失败原因。仅当供应商明确报告输出受限时才记作 `output_token_limit`，对应 Responses 的 `max_output_tokens`、Chat 的 `length` 或 Gemini 的 `MAX_TOKENS`。未说明原因的未完成响应记为 `incomplete_response`，不根据用量猜测。诊断字段不保存供应商返回的任意错误文本。
 
 ### 独立文风校订
 

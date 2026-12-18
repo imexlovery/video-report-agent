@@ -3,12 +3,13 @@
 import json
 import threading
 
+import httpx
 import pytest
 from test_next_agent import act, session
 from test_next_illustration import FIG, SVG
 from test_next_standard import T
 
-from video_report_agent.report_runtime import config, indexed_material, shared_material
+from video_report_agent.report_runtime import api, config, indexed_material, shared_material
 from video_report_agent.report_runtime.factcheck import excerpts
 
 DRAFT = (
@@ -21,6 +22,133 @@ def writer(tmp_path, answers, **kw):
     return session(
         tmp_path, answers, terms=True, indexed=indexed_material(T), shared=shared_material(T), **kw
     )
+
+
+@pytest.mark.parametrize(
+    "status,reason,expected",
+    [
+        ("incomplete", "max_output_tokens", "max_output_tokens"),
+        ("incomplete", "content_filter", "output_content_rejected"),
+        ("incomplete", "private-provider-text", "incomplete_response"),
+        ("incomplete", None, "incomplete_response"),
+        ("failed", "context_length_exceeded", "context_length_exceeded"),
+        ("failed", "private-provider-code", "unknown_provider_failure"),
+        ("failed", "server_error", "server_error"),
+    ],
+)
+def test_hosted_check_records_only_confirmed_reasons(
+    tmp_path, monkeypatch, status, reason, expected
+):
+    sent = []
+
+    async def send(client, request, **kwargs):
+        sent.append(json.loads(request.content))
+        check = len(sent) == 2
+        response = dict(
+            model="gpt-6.2-sol",
+            status=status if check else "completed",
+            output=[
+                dict(
+                    type="message",
+                    content=[
+                        dict(
+                            type="output_text",
+                            text="private-partial-answer"
+                            if check
+                            else act("submit", DRAFT, check=[1]),
+                        )
+                    ],
+                )
+            ],
+            usage=dict(input_tokens=100, output_tokens=4096 if check else 100),
+        )
+        if check and status == "failed":
+            response["error"] = {"code": reason, "message": "private-error"}
+        elif check and reason:
+            response["incomplete_details"] = {"reason": reason}
+        event = dict(type="response." + response["status"], response=response)
+        return httpx.Response(200, request=request, text="data: " + json.dumps(event) + "\n\n")
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    s, _ = writer(tmp_path, [], hosted=True, trace_root=tmp_path, model="gpt-6.2-sol")
+    s.backend = api.responses("private-fixture")
+    s.effort = "high"
+    s.run(T)
+    assert [r["reasoning"]["effort"] for r in sent] == ["high", "low"]
+    assert sent[1]["max_output_tokens"] == 4096
+    assert s.effort == "high"
+    assert (s.output / "report.html").is_file()
+    assert (s.output / "before-check.txt").read_bytes() == (s.output / "draft.txt").read_bytes()
+    receipt = json.loads((s.output / "receipt.json").read_text())
+    events = (tmp_path / "model-attempts.jsonl").read_text()
+    trace = (tmp_path / "run.trace.jsonl").read_text()
+    assert "private-" not in events + trace + json.dumps(receipt)
+    started, finished, task = [json.loads(line) for line in events.splitlines()][-3:]
+    assert started["operation"] == "check" and started["thinking"] == "low"
+    assert started["requested_output_limit"] == finished["usage"]["output"] == 4096
+    assert finished["stop_reason"] == "error" and task["success"]
+    assert (finished["failure_category"] == "output_token_limit") == (reason == "max_output_tokens")
+    stage = next(
+        e
+        for e in map(json.loads, trace.splitlines())
+        if e.get("stage") == "check" and e["type"] == "stage_end"
+    )
+    assert stage["outcome"] == "fallback:original"
+    for row in (finished, stage, receipt["calls"][-1], receipt["stages"][-1]):
+        assert row["failure_reason"] == expected
+
+
+@pytest.mark.parametrize(
+    "level,low_supported,expected",
+    [
+        ("medium", True, "low"),
+        ("high", False, "high"),
+        ("none", True, "none"),
+        ("minimal", True, "minimal"),
+        ("default", True, "default"),
+    ],
+)
+def test_check_respects_provider_and_lower_settings(
+    tmp_path, monkeypatch, level, low_supported, expected
+):
+    monkeypatch.setattr(
+        "video_report_agent.report_runtime.levels",
+        lambda *_: ("high", "low") if low_supported else ("high",),
+    )
+    s, _ = writer(tmp_path, [act("submit", DRAFT, check=[1]), "[]"])
+    s.effort = level
+    s.run(T)
+    assert [row["thinking"] for row in s.calls] == [level, expected]
+    assert s.stages[-1]["status"] == "kept"
+
+
+@pytest.mark.parametrize(
+    "code,detail",
+    [
+        ("insufficient_quota", "insufficient_quota"),
+        ("private-provider-code", "transient_provider_failure"),
+    ],
+)
+def test_check_http_failure_preserves_only_safe_code(tmp_path, code, detail):
+    s, _ = writer(tmp_path, [act("submit", DRAFT, check=[1])], hosted=True, trace_root=tmp_path)
+    write = s.backend
+
+    def respond(model, effort, prompt, media, limit):
+        if "你在核对" not in prompt:
+            return write(model, effort, prompt, media, limit)
+        response = httpx.Response(
+            429,
+            request=httpx.Request("POST", "https://private-host.invalid"),
+            json={"error": {"code": code, "message": "private-message"}},
+        )
+        response.raise_for_status()
+
+    s.backend = respond
+    s.run(T)
+    assert s.stages[-1]["failure_reason"] == detail
+    events = (tmp_path / "model-attempts.jsonl").read_text()
+    assert "private-" not in events
+    assert json.loads(events.splitlines()[-2])["http_status"] == 429
 
 
 def test_check_selected_claim_preserves_other_text(tmp_path):
@@ -52,14 +180,24 @@ def test_reject_unsafe_or_unsubstantiated_patch(tmp_path, bad):
     s, _ = writer(tmp_path, [act("submit", DRAFT, check=[1]), json.dumps([{**PATCH, **bad}])])
     s.run(T)
     assert s.stages[-1]["status"] == "fallback:original"
+    assert s.stages[-1]["failure_reason"] == "no_valid_edits"
     assert (s.output / "before-check.txt").read_bytes() == (s.output / "draft.txt").read_bytes()
 
 
-@pytest.mark.parametrize("reply,status", [("[]", "kept"), ("junk", "fallback:original")])
-def test_confirm_or_fail_without_rewrite(tmp_path, reply, status):
+@pytest.mark.parametrize(
+    "reply,reason",
+    [
+        ("[]", None),
+        ("junk", "invalid_check_json"),
+        ("{}", "invalid_check_format"),
+        ("  ", "empty_response"),
+    ],
+)
+def test_confirm_or_fail_without_rewrite(tmp_path, reply, reason):
     s, _ = writer(tmp_path, [act("submit", DRAFT, check=[1]), reply])
     s.run(T)
-    assert s.stages[-1]["status"] == status
+    assert s.stages[-1]["status"] == ("fallback:original" if reason else "kept")
+    assert s.stages[-1].get("failure_reason") == reason
     assert (s.output / "before-check.txt").read_bytes() == (s.output / "draft.txt").read_bytes()
 
 
@@ -86,12 +224,15 @@ def test_protected_rows_and_unrequested_checks(tmp_path):
     assert not rows
 
 
-def test_codex_drawing_and_check_can_overlap_without_mixing_artifacts(tmp_path):
+def test_codex_drawing_and_check_can_overlap_without_mixing_artifacts(tmp_path, monkeypatch):
+    monkeypatch.setattr("video_report_agent.report_runtime.levels", lambda *_: ("low", "high"))
     s, _ = writer(tmp_path, [], budget=3)
     s.provider = config.CODEX
+    s.effort = "high"
     sync = threading.Barrier(2, timeout=5)
 
     def respond(model, effort, prompt, media, limit):
+        assert effort == ("low" if "你在核对" in prompt else "high")
         if "当前任务是选择下一步" in prompt:
             text = act("submit", DRAFT + "\n" + FIG, check=[1])
         else:

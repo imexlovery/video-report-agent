@@ -20,6 +20,7 @@ from .config import (
     DEFAULT_MAX_CALLS,
     RESPONSES,
     image_capable,
+    levels,
     media_capable,
     native_capable,
 )
@@ -196,6 +197,14 @@ class Session:
         if name in AUXILIARY and attempts.time_left() < 120:
             raise RequestDeadline()
         attempts.request_timeout(900, original=bool(media and self.original))
+        # Keep overrides local: Codex may draw and check on the same session.
+        effort = self.effort
+        if name == "term-search" or (
+            name == "check"
+            and effort in ("medium", "high", "xhigh", "max", "ultra")
+            and "low" in levels(self.provider, self.model)
+        ):
+            effort = "low"
         start = time.monotonic()
         record = dict(
             name=name,
@@ -204,6 +213,8 @@ class Session:
             status="running",
             provider=self.provider,
             billing=self.billing,
+            thinking=effort,
+            requested_output_limit=limit,
         )
         with self._io:
             if len(self.calls) >= self.max_calls or any(c["name"] == name for c in self.calls):
@@ -219,7 +230,8 @@ class Session:
             attempt=number,
             provider=self.provider,
             model=self.model,
-            thinking="low" if name == "term-search" else self.effort,
+            thinking=effort,
+            requested_output_limit=limit,
             operation=name,
             agent_role="auxiliary" if name in AUXILIARY else "main",
             requested_at=record["started_at"],
@@ -228,12 +240,13 @@ class Session:
         )
         result = None
         try:
-            with attempts.observe(self, record), RunTrace(self.trace_root or self.output).span(
-                "model", operation=name, redact_error=True
+            with (
+                attempts.observe(self, record),
+                RunTrace(self.trace_root or self.output).span(
+                    "model", operation=name, redact_error=True
+                ),
             ):
-                result = (backend or self.backend)(
-                    self.model, self.effort, prompt, media or [], limit
-                )
+                result = (backend or self.backend)(self.model, effort, prompt, media or [], limit)
             with self._io:
                 record_result(record, self.provider, result)
             reading = self.original and media and media[0].get("type") == "original_mp4"
@@ -249,8 +262,11 @@ class Session:
                 if record.get("failure") == "cli_cancelled":
                     raise KeyboardInterrupt
             empty_read = (
-                reading and result["status"] == "completed" and not result.get("failure")
-                and not result["text"].strip() and result.get("video_reads")
+                reading
+                and result["status"] == "completed"
+                and not result.get("failure")
+                and not result["text"].strip()
+                and result.get("video_reads")
             )
             if empty_read:
                 # A tools-only turn is not a submission. Let the author respond
@@ -292,7 +308,12 @@ class Session:
                     usage=counts(record.get("usage")),
                     **{
                         key: record[key]
-                        for key in ("response_stream", "timeout_phase", "pricing_status")
+                        for key in (
+                            "response_stream",
+                            "timeout_phase",
+                            "pricing_status",
+                            "failure_reason",
+                        )
                         if key in record
                     },
                 )
@@ -306,6 +327,8 @@ class Session:
             with RunTrace(self.trace_root or self.output).span(name) as record:
                 row["status"] = func(self) or "ok"
                 record["outcome"] = row["status"]
+                if name == "check" and "failure_reason" in row:
+                    record["failure_reason"] = row["failure_reason"]
         finally:
             if row["status"] == "running":
                 row["status"] = "failed"

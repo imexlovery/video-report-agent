@@ -152,6 +152,8 @@ def gemini(key):
                 if (data.get("promptFeedback") or {}).get("blockReason")
                 else {"failure": "output_content_rejected"}
                 if row.get("finishReason") == "SAFETY"
+                else {"failure": "MAX_TOKENS"}
+                if row.get("finishReason") == "MAX_TOKENS"
                 else {}
             ),
         )

@@ -247,15 +247,17 @@ def test_nonzero_codex_and_stream_failure(monkeypatch):
         raise subprocess.TimeoutExpired("fake", 1)
 
     monkeypatch.setattr(codex.subprocess, "run", timeout)
-    with pytest.raises(attempts.InterruptedCall):
+    with pytest.raises(attempts.InterruptedCall) as error:
         codex.codex("test", "low", "fixture", [], 200)
+    assert attempts.failure(error.value, None)["failure_reason"] == "timeout"
 
     async def empty(client, request, **kw):
         return httpx.Response(200, request=request, content=b"")
 
     monkeypatch.setattr(httpx.AsyncClient, "send", empty)
-    with pytest.raises(attempts.InterruptedCall):
+    with pytest.raises(attempts.InterruptedCall) as error:
         api.responses("fixture")("test", "default", "fixture", [], 200)
+    assert attempts.failure(error.value, None)["failure_reason"] == "interrupted_stream"
 
 
 def test_streaming_quota_is_not_a_transient_error(monkeypatch):

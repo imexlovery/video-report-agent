@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 
-from .attempts import request_timeout
+from .attempts import InterruptedCall, request_timeout
 
 
 def environment():
@@ -391,7 +391,9 @@ def codex(model, effort, prompt, media, limit):
                 )
                 if result.returncode:
                     interrupted = "cli_exit"
-            except subprocess.TimeoutExpired:
+            except subprocess.TimeoutExpired as exc:
+                if not original:
+                    raise InterruptedCall("Codex 请求超时，费用未知") from exc
                 interrupted = "cli_timeout"
             except KeyboardInterrupt:
                 if not original:
@@ -400,10 +402,6 @@ def codex(model, effort, prompt, media, limit):
             except OSError:
                 raise ValueError("Codex CLI 未能完成请求") from None
             if interrupted and not original:
-                if interrupted == "cli_timeout":
-                    from .attempts import InterruptedCall
-
-                    raise InterruptedCall("Codex 请求超时，费用未知")
                 parsed = parse(result.stdout or "", model, paths)
                 parsed["status"] = "failed"
                 parsed["failure"] = parsed.get("failure") or interrupted

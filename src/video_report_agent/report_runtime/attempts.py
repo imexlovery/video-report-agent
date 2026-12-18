@@ -2,6 +2,7 @@
 
 import json
 import os
+import subprocess
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -47,20 +48,38 @@ class InterruptedCall(ValueError):
     """A provider stream or subprocess ended before a terminal response."""
 
 
+OUTPUT_LIMITS = ("max_output_tokens", "length", "MAX_TOKENS")
+TRANSIENT = ("transport_error", "timeout", "server_error", "rate_limit_exceeded")
+AUTH_CODES = ("insufficient_quota", "invalid_api_key", "billing_hard_limit_reached")
+FILTER_CODES = ("content_filter", "data_inspection_failed", "content_policy_violation")
+PROVIDER_CODES = (
+    AUTH_CODES
+    + FILTER_CODES
+    + (
+        "context_length_exceeded",
+        "server_error",
+        "rate_limit_exceeded",
+    )
+)
+
+
 def failure(exc, result):
     status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
     reason = (result or {}).get("failure")
+    code = reason if reason in PROVIDER_CODES else None
     if isinstance(exc, httpx.HTTPStatusError):
         try:
             code = exc.response.json()["error"]["code"]
         except (ValueError, TypeError, KeyError, httpx.ResponseNotRead):
             code = None
-        if code in ("insufficient_quota", "invalid_api_key", "billing_hard_limit_reached"):
-            reason = "auth"
-        elif code in ("content_filter", "data_inspection_failed", "content_policy_violation"):
-            reason = "input_content_rejected"
+    if code in AUTH_CODES:
+        reason = "auth"
+    elif code in FILTER_CODES:
+        reason = "input_content_rejected"
     if isinstance(exc, RequestDeadline):
         category = "execution_timeout"
+    elif reason in OUTPUT_LIMITS:
+        category = "output_token_limit"
     elif reason == "video_protocol_error":
         category = reason
     elif status in (401, 402, 403) or reason == "auth":
@@ -71,14 +90,34 @@ def failure(exc, result):
         isinstance(exc, (httpx.TransportError, InterruptedCall))
         or status in (408, 409, 429)
         or (status and 500 <= status <= 599)
-        or reason in ("transport_error", "timeout")
+        or reason in TRANSIENT
     ):
         category = "transient_provider_failure"
-    elif status and 400 <= status < 500:
+    elif code == "context_length_exceeded" or (status and 400 <= status < 500):
         category = "invalid_provider_request"
     else:
         category = "unknown_provider_failure"
-    return dict(failure_category=category, http_status=status)
+    # Never persist arbitrary provider strings, prompts or exception messages.
+    detail = category
+    if code in PROVIDER_CODES:
+        detail = code
+    elif reason in OUTPUT_LIMITS + TRANSIENT + ("incomplete_response", "malformed_event"):
+        detail = reason
+    elif isinstance(exc, httpx.TimeoutException):
+        detail = "timeout"
+    elif isinstance(exc, httpx.ConnectError):
+        detail = "connection_error"
+    elif isinstance(exc, InterruptedCall):
+        timed_out = isinstance(
+            exc.__cause__, (TimeoutError, httpx.TimeoutException, subprocess.TimeoutExpired)
+        )
+        detail = "timeout" if timed_out else "interrupted_stream"
+    elif category == "unknown_provider_failure" and result:
+        if result.get("status") == "incomplete":
+            detail = "incomplete_response"
+        elif result.get("status") == "completed" and not str(result.get("text") or "").strip():
+            detail = "empty_response"
+    return dict(failure_category=category, failure_reason=detail, http_status=status)
 
 
 def emit(session, kind, **fields):

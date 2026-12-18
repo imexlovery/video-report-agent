@@ -10,7 +10,7 @@ import httpx
 from ..report_eval.direct import auth_headers
 from ..video_formats import FILE_LIMIT
 from . import transport
-from .attempts import request_timeout, time_left
+from .attempts import PROVIDER_CODES, request_timeout, time_left
 from .config import ASTRA
 from .original import hosted_reads
 
@@ -174,15 +174,19 @@ def responses(key, *, shared=""):
         response = dict(
             model=data["model"], usage=data.get("usage"), text=text, status=data["status"]
         )
-        if (data.get("incomplete_details") or {}).get("reason") == "content_filter" or any(
+        incomplete = (data.get("incomplete_details") or {}).get("reason")
+        code = (data.get("error") or {}).get("code")
+        if incomplete == "content_filter" or any(
             part.get("type") == "refusal"
             for msg in data.get("output") or []
             if msg.get("type") == "message"
             for part in msg.get("content") or []
         ):
             response["failure"] = "output_content_rejected"
-        elif (data.get("error") or {}).get("code") in ("server_error", "rate_limit_exceeded"):
-            response["failure"] = "transport_error"
+        elif data["status"] == "incomplete" and incomplete == "max_output_tokens":
+            response["failure"] = "max_output_tokens"
+        elif code in PROVIDER_CODES:
+            response["failure"] = code
         if original:
             try:
                 response["video_reads"] = hosted_reads(

@@ -98,6 +98,8 @@ def chat(key, url, *, deepseek=False, token_field="max_tokens"):
             **(
                 {"failure": "output_content_rejected"}
                 if choice.get("finish_reason") == "content_filter" or msg.get("refusal")
+                else {"failure": "length"}
+                if choice.get("finish_reason") == "length"
                 else {}
             ),
         )
