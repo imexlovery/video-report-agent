@@ -18,26 +18,36 @@ class NativeFailure(RuntimeError):
     pass
 
 
-def original_access(provider):
+def original_access(provider, execution=None):
     from .config import CODEX, RESPONSES
 
     if provider not in (CODEX, RESPONSES):
         raise ValueError("该接口不支持原片理解")
-    return "upload" if provider == RESPONSES else "playback"
+    from .config import video_execution
+
+    if provider == RESPONSES:
+        mode = video_execution() if execution is None else execution
+        if mode not in ("server", "client"):
+            raise ValueError("未知原片读取方式")
+        return "upload" if mode == "server" else "playback"
+    return "playback"
 
 
 def require_original(chosen, options):
     from .config import ASTRA, CODEX, RESPONSES
 
+    execution = options.get("video_execution", "server")
     if (
-        chosen["model"] != ASTRA
+        execution not in ("client", "server")
+        or (execution == "client" and chosen["provider"] != RESPONSES)
+        or chosen["model"] != ASTRA
         or chosen["provider"] not in (CODEX, RESPONSES)
         or options.get("strategy") != "agent"
         or (
             options.get("public") is not False
             and (
                 options.get("public") is not True
-                or options.get("original_consent") != original_access(chosen["provider"])
+                or options.get("original_consent") != original_access(chosen["provider"], execution)
             )
         )
         or options.get("fallback")
@@ -129,6 +139,7 @@ def generate_report(run: Path, metadata: dict, video=None):
             transcript=text,
             description=_read_video_description(run) or "",
             native=original,
+            client_video=original and options.get("video_execution") == "client",
             terms=options["terms"],
             verify=options["verify"],
             screen_ocr=options.get("screen_ocr") is True,

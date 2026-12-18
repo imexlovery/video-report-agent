@@ -153,6 +153,7 @@ class Original:
     file_id: str | None = field(default=None, repr=False)
 
     checkpoint: Callable | None = field(default=None, repr=False, kw_only=True)
+    client: bool = field(default=False, kw_only=True)
     offset: float = 0
     parts: list["Original"] = field(default_factory=list)
 
@@ -165,7 +166,7 @@ class Original:
         from ..video_formats import TARGET_BYTES
         from .upload_media import part_count, prepare_upload
 
-        if not self.hosted or (
+        if self.client or not self.hosted or (
             self.movie.path.stat().st_size <= TARGET_BYTES
             and part_count(self.movie.duration, slots) == 1
         ):
@@ -204,20 +205,22 @@ class Original:
     def summary(self):
         audio = [pair for r in self.reads for pair in r.get("audio", [])]
         covered = merged(audio)
+        unknown = self.hosted and not self.client
         seconds = sum(b - a for a, b in covered)
         frames = [t for r in self.reads for t in r.get("frames", [])]
         return dict(
             reader="video_read" if self.hosted else "watch",
             duration=self.movie.duration,
             reads=self.reads,
-            audio_intervals=None if self.hosted else covered,
-            audio_seconds=None if self.hosted else seconds,
-            replay_seconds=None if self.hosted else sum(b - a for a, b in audio) - seconds,
+            audio_intervals=None if unknown else covered,
+            audio_seconds=None if unknown else seconds,
+            replay_seconds=None if unknown else sum(b - a for a, b in audio) - seconds,
             frame_count=len(frames),
             distinct_frames=len(set(frames)),
             stills_enabled=self.stills,
             stills=self.illustrated,
-            **({"upload": self.upload} if self.hosted else {}),
+            **({"upload": self.upload} if self.hosted and not self.client else {}),
+            **({"execution": "client"} if self.client else {}),
         )
 
     def frame_points(self):
@@ -250,7 +253,7 @@ class Original:
     def sampling_instruction(self):
         duration = self.movie.duration
         text = ""
-        if self.hosted and duration > 600:
+        if self.hosted and not self.client and duration > 600:
             text = (
                 "按内容选取有代表性的原声，兼顾开头、转折和结尾。"
                 "本轮所有音频请求合计控制在 600 秒以内，不重复获取已经确认的材料。"
@@ -258,8 +261,11 @@ class Original:
         if self.reads:
             return text
         if duration >= 300:
+            # Leave headroom for rounding. An extra sample after the final PTS
+            # would make the local decoder reject the entire overview.
+            target = 9.5 if self.client else 10
             cadence = (
-                f"全段可用 fps={10 / duration:.6f}"
+                f"全段可用 fps={target / duration:.6f}"
                 if self.hosted else f"全段可用 every={duration / 10:.2f}"
             )
             text += (
@@ -309,7 +315,7 @@ class Original:
         sound = {i for a, b in merged(spans) for i in range(int(a), math.ceil(b))}
         lines = []
         for i in sorted(sound | frames):
-            label = "原声请求有返回" if self.hosted else "已提供原声"
+            label = "原声请求有返回" if self.hosted and not self.client else "已提供原声"
             detail = "、".join(
                 t for flag, t in ((i in sound, label), (i in frames, "画面")) if flag
             )
@@ -319,7 +325,7 @@ class Original:
         source.original_duration = self.movie.duration
         source.origin_note = (
             "音频覆盖时长未知，章节定位仅按有返回的请求与画面时间整理。"
-            if self.hosted
+            if self.hosted and not self.client
             else f"原片共 {self.movie.duration:.0f} 秒，"
             f"取材包含约 {self.summary()['audio_seconds']:.0f} 秒不重复原声。"
         )
@@ -332,6 +338,9 @@ class Original:
         available = {}
         for part in self.parts or [self]:
             for read in part.reads:
+                # A crop never authorizes publishing the unobserved rest of a frame.
+                if read.get("cropped"):
+                    continue
                 for t in read.get("frames", []):
                     absolute = part.offset + t
                     if absolute < self.movie.duration:
@@ -389,6 +398,14 @@ class Original:
                 "屏幕读数和口述各按自己的基准。模糊处只写能确定的精度，静帧只证明该时刻。"
                 "合并同类取证。已有直接证据就动笔，别重复获取已确认的材料。"
             )
+            if self.client:
+                text += (
+                    "可随时回看整片任意区间。单次原声最多 540 秒，单次最多 48 帧，"
+                    "本轮合计最多 1080 秒原声、64 帧。请求过大时缩短范围。"
+                    "已有笔记的部分按需复核，避免重复读整段。"
+                )
+                if can_continue:
+                    text += "仍需续读时用 bookmark 保留带秒数的关键事实、人物、条件与待核问题。"
             if not self.hosted:
                 text += (
                     "watch 范围能装下时可省略 start/end 一次听完整片，用 every 选画面间隔，"

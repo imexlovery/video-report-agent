@@ -9,7 +9,9 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -39,6 +41,13 @@ class Movie:
     duration: float
     width: int
     height: int
+    fps: float = 0
+    rotated: bool = False
+
+    @property
+    def display_size(self):
+        # FFmpeg autorotates the frame before applying the requested crop.
+        return (self.height, self.width) if self.rotated else (self.width, self.height)
 
     @classmethod
     def open(cls, path):
@@ -51,7 +60,7 @@ class Movie:
             "error",
             *DEMUX,
             "-show_entries",
-            "stream=codec_type,width,height,start_time,duration",
+            "stream=codec_type,width,height,start_time,duration,avg_frame_rate:stream_side_data=rotation",
             "-of",
             "json",
             path,
@@ -74,7 +83,14 @@ class Movie:
                 raise ValueError
         except (KeyError, StopIteration, ValueError, TypeError, subprocess.SubprocessError):
             raise InvalidMovie("需要起止对齐、含原声与画面的 MP4，最长 100 分钟") from None
-        return cls(path, lengths[0], w, h)
+        try:
+            fps = float(Fraction(video.get("avg_frame_rate", "0")))
+        except (ValueError, ZeroDivisionError, OverflowError):
+            fps = 0
+        rotated = any(
+            item.get("rotation", 0) % 180 == 90 for item in video.get("side_data_list", [])
+        )
+        return cls(path, lengths[0], w, h, fps, rotated)
 
 
 class Watch(BaseModel):
@@ -135,8 +151,9 @@ def merged(intervals):
     return result
 
 
-def frame(path, at, width):
+def frame(path, at, width, *, transform=None):
     """Use the PTS of the decoded frame, not the requested seek position."""
+    filters = transform or f"scale={width}:{width}:force_original_aspect_ratio=decrease"
     p = subprocess.run(
         [
             "ffmpeg",
@@ -156,7 +173,7 @@ def frame(path, at, width):
             "-frames:v",
             "1",
             "-vf",
-            f"scale={width}:{width}:force_original_aspect_ratio=decrease,showinfo=checksum=0",
+            f"{filters},showinfo=checksum=0",
             "-c:v",
             "mjpeg",
             "-q:v",
@@ -182,7 +199,11 @@ def frame(path, at, width):
     return pts, p.stdout
 
 
-def sound(path, start, length, speed):
+def sound(path, start, length, speed, *, m4a=None):
+    encoder = (
+        ["-c:a", "aac", "-b:a", "48k", "-f", "ipod", m4a]
+        if m4a else ["-b:a", "32k", "-f", "mp3", "pipe:1"]
+    )
     # Input -t is on the source clock. Changing tempo must not read past the requested end.
     p = subprocess.run(
         [
@@ -206,25 +227,22 @@ def sound(path, start, length, speed):
             "-ac",
             "1",
             "-ar",
-            "16000",
+            "24000" if m4a else "16000",
             "-af",
             f"atempo={math.sqrt(speed)},atempo={math.sqrt(speed)}" if speed > 1 else "anull",
-            "-b:a",
-            "32k",
-            "-f",
-            "mp3",
             "-progress",
             "pipe:2",
-            "pipe:1",
+            *encoder,
         ],
         check=True,
         timeout=60,
         capture_output=True,
     )
     times = re.findall(rb"(?m)^out_time_us=(\d+)", p.stderr)
-    if not times or not p.stdout or abs(int(times[-1]) / 1e6 - length / speed) > 0.2:
+    data = m4a.read_bytes() if m4a else p.stdout
+    if not times or not data or abs(int(times[-1]) / 1e6 - length / speed) > 0.2:
         raise ValueError("未能读全指定音轨，请缩小范围重试")
-    return p.stdout
+    return data
 
 
 def blob(kind, mime, data):
@@ -238,21 +256,22 @@ def label(text):
 class Player:
     """One pipe, one capability. No caller-supplied paths or external network requests."""
 
-    def __init__(self, movie):
+    def __init__(self, movie, *, byte_limit=64 * 1024 * 1024):
         self.movie = movie
+        self.byte_limit = byte_limit
         self.seen = set()
         self.sent = 0
         self.heard = []
         self.remaining = PLAYBACK_SECONDS
 
-    def watch(self, args):
+    def watch(self, args, *, client=False, transform=None, check=None):
         opt = Watch.model_validate(args)
         end, times, spans = opt.plan(self.movie.duration)
         key = (
             tuple(map(tuple, spans)),
             opt.speed if opt.audio else 0,
             tuple(times),
-            opt.width if times else 0,
+            (transform or opt.width) if times else 0,
         )
         if key in self.seen:
             raise ValueError("这一读法已经返回。沿用已有内容，或精看未解决的细节")
@@ -279,6 +298,13 @@ class Player:
                 "或保存时间笔记后在新一轮继续。未返回这次的声画。"
             )
         for a, stop in spans:
+            if client:
+                # One unbroken M4A clip per native video_read result.
+                with TemporaryDirectory() as tmp:
+                    data = sound(path, a, stop - a, 1, m4a=Path(tmp) / "audio.m4a")
+                content.append(blob("audio", "audio/mp4", data))
+                audio.append([a, stop])
+                continue
             # Split only for timestamp orientation and per-recording limits.
             while a < stop:
                 b = min(stop, a + 240)
@@ -291,14 +317,24 @@ class Player:
                 ]
                 audio.append([a, b])
                 a = b
+
+        def decode(at):
+            if check:
+                check()
+            if transform:
+                return frame(path, at, opt.width, transform=transform)
+            return frame(path, at, opt.width)
+
         with ThreadPoolExecutor(max_workers=3) as pool:
-            for t, data in pool.map(lambda at: frame(path, at, opt.width), times):
+            for t, data in pool.map(decode, times):
+                if client and (t < opt.start - 1e-6 or (samples and t <= samples[-1])):
+                    raise ValueError("画面时间重复或超出请求区间")
                 if t >= self.movie.duration or t >= end:
                     raise ValueError("片尾已没有画面，请向前选取")
                 content.extend([label(f"画面 {t:.3f} 秒"), blob("image", "image/jpeg", data)])
                 samples.append(t)
         size = sum(len(c.get("data", "")) for c in content)
-        if size > MAX_BYTES or self.sent + size > 64 * 1024 * 1024:
+        if size > MAX_BYTES or self.sent + size > self.byte_limit:
             raise ValueError("材料过大，请缩小本次音画范围")
         self.seen.add(key)
         self.sent += size

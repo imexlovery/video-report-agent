@@ -13,11 +13,11 @@ uv run video-report-next --provider openai-codex --model gpt-6.3-astra --thinkin
 uv run video-report-next --provider openai-codex --model gpt-6.2-sol --thinking medium --transcript transcript.md --output runs/reading
 ```
 
-For a text-only overview, use `--brief` without stills or a review player. When you combine `--mp4` with `--provider openai-responses`, Core uploads the video and incurs API charges.
+For a text-only overview, use `--brief` without stills or a review player. When you combine `--mp4` with `--provider openai-responses`, Core incurs API charges. By default it uploads the video. Add `--video-execution client` to keep the original local and let FFmpeg deliver only audio and frames requested by Astra. Client reads allow up to 18 additional billable exchanges including retries with the default six turns.
 
 For Standard MP4 reports, add `--review-player` to write a separate `review.html` with a local video player. Select the same MP4 in your browser, then click a passage to check the associated timestamps. The page checks size and duration to catch obvious mismatches. It does not upload the selected file or store its path. If you enabled `--stills`, both copies retain the selected images.
 
-With Responses, videos longer than 12 minutes are split by duration when at least two calls are available. The CLI reports `upload_cleanup` as `unconfirmed` if cleanup is uncertain for any part. See `playback.upload.parts` in `receipt.json` for individual results.
+With server-side Responses reads, videos longer than 12 minutes are split by duration when at least two calls are available. The CLI reports `upload_cleanup` as `unconfirmed` if cleanup is uncertain for any part. See `playback.upload.parts` in `receipt.json` for individual results.
 
 
 [简体中文](cli.md) | English · [Project README](../README.en.md)

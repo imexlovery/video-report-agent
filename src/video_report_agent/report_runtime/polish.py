@@ -73,7 +73,7 @@ def patch(draft, slots, answer):
 
 
 def polish(session, draft, original):
-    if len(session.calls) >= session.max_calls:
+    if session.turns_used >= session.max_calls:
         return "skip:budget", draft, original
     try:
         slots = editable(draft)

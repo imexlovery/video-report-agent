@@ -198,6 +198,13 @@ def next_strategy(value=None):
     return choice
 
 
+def video_execution():
+    mode = os.getenv("VREPORT_VIDEO_EXECUTION", "server")
+    if mode not in ("server", "client"):
+        raise ValueError("VREPORT_VIDEO_EXECUTION 仅支持 server 或 client")
+    return mode
+
+
 def max_calls():
     try:
         limit = int(os.getenv("VREPORT_MAX_CALLS", str(DEFAULT_MAX_CALLS)))

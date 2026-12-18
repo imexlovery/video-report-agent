@@ -148,17 +148,22 @@ def responses(key, *, shared=""):
 
     def request(model, effort, prompt, media, limit):
         original = media[0]["source"] if media and media[0].get("type") == "original_mp4" else None
+        client = media[0].get("client_turn") if original else None
         if original:
+            if original.client != bool(client):
+                raise ValueError("原片执行模式不一致")
             if model != ASTRA or len(media) != 1 or not original.hosted or shared:
                 raise ValueError("完整 MP4 需要独立的 Astra 视频会话")
-            media = [_reference(original, headers)]
+            media = [] if client else [_reference(original, headers)]
         payload = dict(
             model=model,
             store=False,
             max_output_tokens=limit,
             input=[dict(role="user", content=content_blocks(prompt, media, shared))],
         )
-        if original:
+        if client:
+            client.configure(payload)
+        elif original:
             payload["tools"] = [{"type": "video_read", "execution": "server"}]
             # This is the only available tool. Requiring a read does not guarantee
             # either channel, so the writer still checks the actual tool output.
@@ -187,7 +192,9 @@ def responses(key, *, shared=""):
             response["failure"] = "max_output_tokens"
         elif code in PROVIDER_CODES:
             response["failure"] = code
-        if original:
+        if client:
+            response["client_output"] = data.get("output") or []
+        elif original:
             try:
                 response["video_reads"] = hosted_reads(
                     data.get("output") or [], original.file_id, original.movie

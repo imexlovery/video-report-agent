@@ -946,3 +946,70 @@ sys.exit(container.main())
     assert not (run / ".next-job").exists()
     receipt = json.loads((run / "next/receipt.json").read_text())
     assert len(receipt["calls"]) == 3
+
+
+@docker_test
+def test_next_client_video_isolation_and_retry(inputs, monkeypatch):
+    """Real worker, media decoder, staged input, handoff and trace. All HTTP intercepted."""
+    from video_report_agent.report_runtime import config, container
+
+    run, _ = inputs
+    video = run / "sample.mp4"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=25",
+        "-f", "lavfi", "-i", "sine=sample_rate=44100", "-t", "8",
+        "-c:v", "libx264", "-c:a", "aac", video,
+    ], check=True)
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-only")
+    meta = dict(
+        report_mode="standard",
+        model_selection=config.selection(config.ASTRA, "low", provider=config.RESPONSES),
+        next_runtime=dict(
+            strategy="agent", terms=False, verify=False, public=True,
+            original=True, original_consent="playback", video_execution="client", max_calls=2,
+        ),
+    )
+    (run / "input.json").write_text(json.dumps(meta))
+    code = r'''
+import httpx, json, sys
+from video_report_agent.report_runtime import container, config
+bodies=[]
+async def send(client, request, **kw):
+    assert request.url.path == "/v1/responses"
+    body = json.loads(request.content)
+    assert body["tools"] == [{"type":"video_read","execution":"client"}]
+    bodies.append(body)
+    if len(bodies)==1:
+        output=[dict(type="video_read_call", execution="client", video_id="source", id="vrc_test",
+            call_id="clip", status="completed", start_seconds=5, end_seconds=6,
+            modalities=["audio","frames"], frames=dict(fps=1))]
+    elif len(bodies)==2:
+        raise httpx.ReadError("mock interrupted response")
+    else:
+        assert bodies[1] == body
+        read=body["input"][-1]["output"]
+        assert read["frames"][0]["image_url"].startswith("data:image/jpeg;base64,")
+        assert read["audio"]["audio_url"].startswith("data:audio/mp4;base64,")
+        text='<h1>灯光</h1><p data-source-units="5">灯亮起。</p>'
+        output=[dict(type="message",content=[dict(type="output_text",text=text)])]
+    data=dict(model=config.ASTRA, status="completed", output=output,
+              usage=dict(input_tokens=40,output_tokens=10))
+    return httpx.Response(200, request=request,
+        text="data: "+json.dumps(dict(type="response.completed",response=data))+"\n\n")
+httpx.AsyncClient.send = send
+sys.exit(container.main())
+'''
+
+    def launch(stage, config, command, deadline, **kw):
+        cmd = [command[0], "-c", code]
+        return task_container.launch_command(stage, config, cmd, deadline, **kw)
+
+    monkeypatch.setattr(container, "launch_command", launch)
+    result = container.run_isolated(run, meta, video)
+    assert len(result.calls) == 3 and result.calls[2]["retry_of"] == 2
+    assert "灯亮起" in (run / "report.html").read_text()
+    receipt = json.loads((run / "next/receipt.json").read_text())
+    assert receipt["playback"]["audio_seconds"] == 1
+    assert receipt["video_budget"]["turns_used"] == 1
+    assert "video_read" in (run / "run.trace.jsonl").read_text()
+    assert not list(run.glob(".next-job*"))

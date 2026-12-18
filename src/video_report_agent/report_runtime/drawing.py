@@ -81,7 +81,7 @@ def draw(session, article):
         return "skip:no_request"
     if not session.diagrams:
         return "skip:disabled"
-    if len(session.calls) >= session.max_calls:
+    if session.turns_used >= session.max_calls:
         return "skip:budget"
     units = item.get("data-source-units").split()
     evidence = item.get("data-source-evidence", "").split()

@@ -21,6 +21,7 @@ from .config import (
     next_strategy,
     provider_name,
     selection,
+    video_execution,
 )
 from .media import direct_video
 from .plugins import select, verify
@@ -46,7 +47,9 @@ def main(argv=None):
     src.add_argument("--doctor", action="store_true")
     src.add_argument("--transcript", type=Path)
     src.add_argument("--native", type=Path, help="Astra or Gemini, no transcript")
-    src.add_argument("--mp4", type=Path, help="Astra 自主读原片。Responses 会上传视频，长片可分段")
+    src.add_argument("--mp4", type=Path, help="Astra 自主读原片，可上传视频或按需发送音画")
+    p.add_argument("--video-execution", choices=("server", "client"),
+                   help="Responses 原片执行位置，client 仅发送模型指定的音画")
     p.add_argument("--attribution", default="", help="原片来源、作者、标题和链接，仅用于题头")
     p.add_argument("--stills", action="store_true", help="允许把作者选用的已读原片帧嵌入精读 HTML")
     p.add_argument(
@@ -121,6 +124,10 @@ def main(argv=None):
         name = credential(config["provider"])
         if a.max_calls is None:
             a.max_calls = max_calls()
+        client_video = (
+            a.mp4 is not None and provider == RESPONSES
+            and (a.video_execution or video_execution()) == "client"
+        )
     except ValueError as exc:
         p.error(str(exc))
     capable = media_capable(config["provider"], config["model"])
@@ -150,6 +157,8 @@ def main(argv=None):
         return
     if not a.output:
         p.error("需要 --output")
+    if a.video_execution and (not a.mp4 or provider != RESPONSES):
+        p.error("--video-execution 仅支持 Responses --mp4")
     if a.mp4:
         if (
             config["model"] != ASTRA
@@ -207,6 +216,7 @@ def main(argv=None):
         verify=a.verify,
         screen_ocr=a.screen_ocr,
         native=bool(a.native),
+        client_video=client_video,
         max_calls=a.max_calls,
         brief=a.brief,
         diagrams=not a.no_diagrams,

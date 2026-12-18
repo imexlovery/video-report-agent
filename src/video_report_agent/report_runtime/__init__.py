@@ -81,6 +81,8 @@ class Session:
     brief: bool = False
     trace_root: Path | None = None
     hosted: bool = field(default=False, kw_only=True)
+    client_video: bool = field(default=False, kw_only=True)
+
     fallback: dict | None = field(default=None, kw_only=True)
     standby: dict | None = field(default=None, kw_only=True)
     using_standby: bool = field(default=False, init=False)
@@ -98,6 +100,14 @@ class Session:
     supports_images: bool = field(init=False)
 
     @property
+    def video_extras_left(self):
+        return 3 * self.max_calls - sum(bool(c.get("continuation")) for c in self.calls)
+
+    @property
+    def turns_used(self):
+        return sum(not c.get("continuation") for c in self.calls)
+
+    @property
     def billing(self):
         return "subscription" if self.provider == CODEX else "api"
 
@@ -113,6 +123,10 @@ class Session:
     def snapshot(self, data):
         if self.original:
             data["playback"] = self.original.summary()
+            if self.client_video:
+                data["video_budget"] = dict(turns_used=self.turns_used, max_turns=self.max_calls,
+                                            extra_remaining=self.video_extras_left,
+                                            max_requests=4 * self.max_calls)
         data.update(provider=self.provider, billing=self.billing, check_layout=self.check_layout)
         path = self.output / "receipt.json"
         tmp = path.with_suffix(".tmp")
@@ -154,6 +168,10 @@ class Session:
         from . import config, scope
         from .providers import bind
 
+        if self.client_video and media and media[0].get("type") == "original_mp4":
+            from .client_video import ClientTurn
+
+            return ClientTurn(self, name, prompt).run(prompt, media, limit)
         operation, reason = name, None
         while True:
             if self.using_standby:
@@ -240,13 +258,25 @@ class Session:
             requested_output_limit=limit,
         )
         reading = self.original and media and media[0].get("type") == "original_mp4"
+        client = media[0].get("client_turn") if reading else None
+        if client:
+            record["client_video"] = dict(
+                turn=client.name, step=client.steps, tools=[], closed=client.closed,
+                remaining_audio_seconds=client.player.remaining,
+                history_media_bytes=client.player.sent,
+            )
+            record["continuation"] = bool(client.steps or retry_of)
         if reading and self.original.parts:
             part = media[0]["source"]
             record["video_part"] = dict(offset=part.offset, duration=part.movie.duration)
         if retry_of is not None:
             record["retry_of"] = retry_of
         with self._io:
-            if len(self.calls) >= self.max_calls or any(c["name"] == name for c in self.calls):
+            exhausted = (
+                self.video_extras_left <= 0 if record.get("continuation")
+                else self.turns_used >= self.max_calls
+            )
+            if exhausted or any(c["name"] == name for c in self.calls):
                 raise ValueError("请求超额或重复")
             self.calls.append(record)
             number = len(self.calls)
@@ -281,6 +311,14 @@ class Session:
                 result = (backend or self.backend)(self.model, effort, prompt, media or [], limit)
             with self._io:
                 record_result(record, self.provider, result)
+            if client and result["status"] == "completed" and not result.get("failure"):
+                try:
+                    client.accept(result, record)
+                except RequestDeadline:
+                    raise
+                except (ValueError, KeyError, TypeError, AttributeError) as exc:
+                    result["failure"] = "video_protocol_error"
+                    raise ValueError("无效客户端读片响应") from exc
             if reading:
                 reads = result.get("video_reads", [])
                 record["media_reads"] = len(reads)
@@ -297,13 +335,14 @@ class Session:
                 and result["status"] == "completed"
                 and not result.get("failure")
                 and not result["text"].strip()
-                and result.get("video_reads")
+                and (result.get("video_reads") or (client and client.more))
             )
             if empty_read:
                 # A tools-only turn is not a submission. Let the author respond
                 # within the same budget, keeping the verified media and usage.
                 record["empty_action"] = True
-            if result["status"] != "completed" or (not result["text"].strip() and not empty_read):
+            if (result["status"] != "completed" or (client and result.get("failure"))
+                    or (not result["text"].strip() and not empty_read)):
                 if self.provider == CODEX and record.get("failure"):
                     raise ValueError(f"订阅请求未完成（{record['failure']}）")
                 raise ValueError("未正常成稿")
@@ -344,6 +383,7 @@ class Session:
                         for key in (
                             "response_stream",
                             "video_part",
+                            "client_video",
                             "timeout_phase",
                             "pricing_status",
                             "failure_reason",
@@ -383,7 +423,7 @@ class Session:
         )
         diagram = article.body.find("p[@class='diagram']") is not None
         reserve = int(diagram and self.diagrams) + int(self.style_edit)
-        if selected and len(self.calls) + reserve >= self.max_calls:
+        if selected and self.turns_used + reserve >= self.max_calls:
             self.stage("check", lambda _: "skip:budget")
             selected = []
         if selected:
@@ -539,8 +579,11 @@ class Session:
                 if original:
                     from .playback import Movie
 
+                    if self.client_video and (self.provider != RESPONSES or self.model != ASTRA):
+                        raise ValueError("客户端读取仅支持 Astra Responses")
                     self.original = Original(
-                        Movie.open(video), self.provider == RESPONSES, attribution, stills=stills
+                        Movie.open(video), self.provider == RESPONSES, attribution, stills=stills,
+                        client=self.client_video,
                     )
                     if review_player:
                         source_size = self.original.movie.path.stat().st_size
@@ -667,6 +710,7 @@ def build_session(
     verify=False,
     screen_ocr=False,
     native=False,
+    client_video=False,
     max_calls=DEFAULT_MAX_CALLS,
     brief=False,
     trace_root=None,
@@ -706,6 +750,7 @@ def build_session(
         shared=shared,
         indexed=view,
         native=native,
+        client_video=client_video,
         brief=brief,
         trace_root=trace_root,
         strategy=strategy,

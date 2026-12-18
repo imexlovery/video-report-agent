@@ -539,7 +539,7 @@ class Writer:
         self.feedback = "\n".join(lines)[:4000]
         if not self.s.brief:
             self.feedback += "\n" + article.review_notes()
-            if self.can_offer_drawing(self.s.max_calls - len(self.s.calls)):
+            if self.can_offer_drawing(self.s.max_calls - self.s.turns_used):
                 figure = article.body.find("p[@class='diagram']")
                 if figure is None:
                     self.feedback += (
@@ -605,7 +605,8 @@ class Writer:
 
     def prompt(self, remaining, missing=None):
         s = self.s
-        if s.original and self.attachments and remaining >= 2:
+        can_read = not s.client_video or s.video_extras_left > 1
+        if s.original and self.attachments and remaining >= 2 and can_read:
             self.tools["bookmark"] = Tool(
                 '{"action":"bookmark"} 长片需要续读时，换行写简短时间笔记。'
                 "记录关键事实和原片秒数、人物、条件、分歧与待核问题。"
@@ -616,7 +617,7 @@ class Writer:
             )
         else:
             self.tools.pop("bookmark", None)
-        if s.original and not self.attachments and not missing and remaining >= 2:
+        if s.original and not self.attachments and not missing and remaining >= 2 and can_read:
             self.tools["reopen"] = Tool(
                 '{"action":"reopen"} 需要复核原声或画面时重新开放原片，'
                 "下一轮会保留稿件，不会重发旧附件。",
@@ -824,7 +825,8 @@ class Writer:
             if self.attachments:
                 rules.append(s.original.recovery_instruction(missing))
             else:
-                rules.append("前段已关闭。只按已核验画面和笔记修正图注，无法确认就删除该图注。")
+                reason = "读片预算已用完" if s.client_video else "前段已关闭"
+                rules.append(reason + "。只按已核验画面和笔记修正图注，无法确认就删除该图注。")
             if self.frame_targets:
                 rules.append(
                     f"图注缺少实际帧的全片秒数 {sorted(self.frame_targets)[:32]}。"
@@ -983,7 +985,7 @@ class Writer:
                     stalled = stalled + 1 if exc.missing == previous and not progress else 0
                     previous = exc.missing
                     row["stalled"] = stalled
-                    if stalled >= 2 or s.max_calls - len(s.calls) <= reserve:
+                    if stalled >= 2 or s.max_calls - s.turns_used <= reserve:
                         raise
                     row["status"] = "rejected"
                     retry = (
@@ -997,7 +999,7 @@ class Writer:
                     self.bookmark(Args(), note.strip())
                 except ValueError as exc:
                     row.update(status="failed", reason=str(exc))
-                    if previous == "note" or s.max_calls - len(s.calls) <= reserve:
+                    if previous == "note" or s.max_calls - s.turns_used <= reserve:
                         raise
                     row["status"] = "rejected"
                     previous = "note"
@@ -1014,8 +1016,8 @@ class Writer:
         stalled = 0
         start_turn = len(s.calls)
         active = s.original.parts[-1] if s.original and s.original.parts else s.original
-        while len(s.calls) < s.max_calls:
-            remaining = 1 if submitted else s.max_calls - len(s.calls)
+        while s.turns_used < s.max_calls:
+            remaining = 1 if submitted else s.max_calls - s.turns_used
             turn = len(s.calls) + 1
             # An invalid action between reads must not strand the writer without media.
             missing = self.evidence_gap() if len(s.calls) > start_turn else None
@@ -1030,6 +1032,11 @@ class Writer:
                     and not s.original.missing_channel()
                 )
                 self.attachments = [] if closed else s.media
+            if s.client_video and not s.video_extras_left and self.attachments:
+                # A late bookmark may still need a text-only turn to submit its notes.
+                if gap := s.original.missing_channel():
+                    raise MissingOriginalEvidence(gap)
+                self.attachments = []
             attachments = self.attachments
             # Full Standard drafts include citations and reasoning in the output budget.
             limit = 16000 if not s.brief and s.provider == RESPONSES and s.model in MODELS else 6000
@@ -1072,7 +1079,7 @@ class Writer:
             # A single author turn can have exhausted several transport attempts.
             if s.original:
                 turn = len(s.calls)
-            remaining = 1 if submitted else s.max_calls - len(s.calls) + 1
+            remaining = 1 if submitted else s.max_calls - s.turns_used + 1
             self.attachments = []
             row = dict(turn=turn, name="invalid", status="failed")
             s.stages.append(row)

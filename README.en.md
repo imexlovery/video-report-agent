@@ -81,7 +81,7 @@ uv run video-report-next --provider openai-codex --model gpt-6.3-astra --thinkin
 
 Open `runs/original/report.html`. For Standard, add `--stills` to let Astra include selected frames or `--review-player` to save a separate `review.html`. Open it and select the same MP4 to check a passage against the video. For a text-only overview, use `--brief` without either option.
 
-Only use media you may share with the model. Codex sends requested audio and frames from a local player. The [Responses API option](docs/cli.en.md#next-player) uploads video and incurs API charges.
+Only use media you may share with the model. Codex sends requested audio and frames from a local player. The [Responses API option](docs/cli.en.md#next-player) incurs API charges and uploads video by default. Add `--video-execution client` to keep the file local and send only frames and audio selected by Astra.
 
 <a name="optional-tools-and-capabilities"></a>
 
