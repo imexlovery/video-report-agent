@@ -7,7 +7,8 @@ from html import escape, unescape
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from .standard import _element, _place_media, _sections, _source_details, _take_intro
+from .render import _source_rows
+from .standard import _element, _place_media, _sections, _take_intro
 
 
 def _pair_stills(body):
@@ -54,7 +55,6 @@ def render_light(article, *, public=False, allow_stills=False):
     hours = f"{minutes // 60:02}:" if minutes >= 60 else ""
     text = unescape(re.sub("<[^>]*>", "", article.html))
     words = re.findall(r"[a-zA-Z0-9]+|[^\s\x00-\x7f]", text)
-    credit, description, notes = _source_details(article, "音画直读")
     theme = viewer = intro = ""
     if article.standard:
         body = deepcopy(article.body)
@@ -75,9 +75,7 @@ def render_light(article, *, public=False, allow_stills=False):
         "MODE": "standard" if article.standard else "brief",
         "INTRO": intro,
         "BODY": content,
-        "CREDIT": credit,
-        "DESCRIPTION": description,
-        "NOTES": notes,
+        "DETAILS": _source_rows(article, "音画直读"),
         "VIEWER": viewer,
     }
     page = Path(__file__).with_name("light.html").read_text()

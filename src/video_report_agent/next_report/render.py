@@ -130,7 +130,8 @@ class Article(HTMLParser):
         attr = dict(attrs)
         classes = set((attr.get("class") or "").split())
         # Legacy page chrome is replaced. Unsupported content fails instead of disappearing.
-        if self.document and not self.skip and "meta" in classes:
+        if self.document and "meta" in classes and (not self.skip or tag == "dd"):
+            self.meta_depth = self.skip
             self.meta_text = []
         if self.meta_text is not None and tag == "a":
             self._check_source(attr.get("href") or "")
@@ -209,7 +210,7 @@ class Article(HTMLParser):
             return
         if self.skip:
             self.skip -= 1
-            if not self.skip and self.meta_text is not None:
+            if self.meta_text is not None and self.skip == self.meta_depth:
                 self._check_source("".join(self.meta_text))
                 self.meta_text = None
             return
@@ -234,7 +235,14 @@ _SOURCE = re.compile(r"^(?:文字稿主来源|主文字稿来源)\s*[:：]\s*(.*
 _SOURCE_NAMES = {"asr": "语音识别", "bilibili_ai": "B 站 AI 字幕", "subtitle_track": "平台字幕"}
 
 
-def _source_notes(source, origin):
+def _source_notes(article, origin):
+    notes = _material_notes(article.source, origin)
+    if article.standard:
+        notes += "章节时间表示引用材料的最早起点和最晚终点，中间可能不连续。"
+    return notes
+
+
+def _material_notes(source, origin):
     if origin == "音画直读":
         return "仅依据本次实际选取的原声音画片段。" + escape(getattr(source, "origin_note", ""))
     labels = []
@@ -273,6 +281,18 @@ def _attribution(source):
     )
 
 
+def _source_rows(article, origin):
+    source = article.source
+    details = []
+    if article.description.strip():
+        details.append(_render_video_description(article.description, as_row=True))
+    if credit := _attribution(source):
+        meta = ' class="meta"' if source.original_duration is not None else ""
+        details.append(f"<dt>视频来源</dt><dd{meta}>{credit}</dd>")
+    details.append(f"<dt>取材说明</dt><dd>{_source_notes(article, origin)}</dd>")
+    return "".join(details)
+
+
 def render(article: Article, *, origin: str) -> str:
     if article.source.original_duration is not None:
         from .light import render_light
@@ -282,20 +302,13 @@ def render(article: Article, *, origin: str) -> str:
         from .standard import render_standard
 
         return render_standard(article, origin=origin)
-    source = article.source
     template = Path(__file__).with_name("reader.html").read_text()
     anchors = "".join(
         f'<a href="#chapter-{index}">{escape(title)}</a>'
         for index, title in enumerate(article.titles[1:], 1)
     )
-    details = []
-    if article.description.strip():
-        details.append(_render_video_description(article.description, as_row=True))
-    if credit := _attribution(source):
-        details.append(f"<dt>视频来源</dt><dd>{credit}</dd>")
-    details.append(f"<dt>取材说明</dt><dd>{_source_notes(source, origin)}</dd>")
     fields = {
-        "details": "".join(details),
+        "details": _source_rows(article, origin),
         "controls": Path(__file__).with_name("reader.js").read_text(),
         "title": escape(article.titles[0]),
         "article": article.html,

@@ -487,13 +487,10 @@ def _source_details(article, origin):
     credit = _attribution(article.source)
     if credit:
         credit = f'<p class="meta">{credit}</p>'
-    notes = _source_notes(article.source, origin)
     description = (
         _render_video_description(article.description) if article.description.strip() else ""
     )
-    if article.standard:
-        notes += "章节时间表示引用材料的最早起点和最晚终点，中间可能不连续。"
-    return credit, description, notes
+    return credit, description, _source_notes(article, origin)
 
 
 def render_standard(article, *, origin="精读", public=False, allow_stills=False):

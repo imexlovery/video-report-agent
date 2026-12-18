@@ -1720,11 +1720,18 @@ def test_original_light_components_keep_sources_and_reflow(tmp_path, movie, brie
     result = s.run(None, video=movie.path, original=True, stills=not brief)
     prompt = (s.output / "request-1.txt").read_text()
     assert prompt.count("单人自述保持第一人称视角") == 1
+    assert "回读导语和各节" in prompt
     assert "按内容选用轻量结构" in prompt
     assert ("配图数量由内容决定" in prompt) == (not brief)
     assert "少量最有解释力" not in prompt and "不要每节都配图" not in prompt
     assert result.references == [[f"unit-{sec:06}"] for sec in (5, 5, 9, 5, 9, 9)]
+    assert "<dt>视频简介" not in render_light(result)
+    result.description = "介绍 <script>测试</script>"
+    result.source.header = ["平台；作者；标题；https://example.org/" + "a" * 120]
     html = render_light(result, public=True, allow_stills=True)
+    assert html.count("<details") == 1 and "<summary>更多详情</summary>" in html
+    assert html.count("介绍 &lt;script&gt;") == 1
+    assert ("中间可能不连续" in html) == (not brief)
     assert "<script" not in html and 'class="still-image"' not in html
     assert Article(html, result.source, imported=True).references == result.references
     with sync_playwright() as pw, pw.chromium.launch() as browser:
@@ -1736,7 +1743,13 @@ def test_original_light_components_keep_sources_and_reflow(tmp_path, movie, brie
             site = page.locator("footer").get_by_role("link", name="vreport.tri4t.xyz")
             assert site.is_visible() and site.get_attribute("href") == "https://vreport.tri4t.xyz"
             assert site.get_attribute("rel") == "noopener noreferrer"
+            assert not page.locator("footer dl").is_visible()
             page.locator("footer summary").click()
+            assert page.locator("footer dt").all_text_contents() == [
+                "视频简介", "视频来源", "取材说明"
+            ]
+            assert page.locator("footer dd a").is_visible()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             assert site.is_visible() and page.locator("footer details[open]").count() == 1
             page.locator("footer summary").click()
             assert page.locator("ol").get_attribute("start") == "3"
