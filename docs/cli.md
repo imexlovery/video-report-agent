@@ -12,7 +12,7 @@
 视频链接或分享文字
   → 自动识别平台，优先获取可用字幕；没有可用字幕时提取音频并转写
   → 规范转写（正文、来源 ID、时间）
-  → Pi RPC + video-report Skill → HTML
+  → Pi RPC + video-report Skill 或 Next 写作与排版 → HTML
   → Chromium 导出 PNG 长图
 ```
 
@@ -20,7 +20,7 @@ Python 负责确定性的处理步骤与任务监督；Pi 提供模型调用、�
 
 ## 安装
 
-需要 Python 3.12、uv、PATH 中的 `ffmpeg` / `ffprobe`，以及 Node.js 22.19.0 或更新版本及 npm。从源码仓库安装：
+准备 Python 3.12、uv 和 PATH 中的 `ffmpeg` / `ffprobe`。Pi 还需要 Node.js 22.19.0 或更新版本及 npm。只用 Next 时跳过下面两条安装和检查 Pi 的命令。选择 `openai-codex` 时另需安装 Codex CLI 并用 ChatGPT 登录。
 
 ```sh
 git clone https://github.com/imexlovery/video-report-agent.git
@@ -36,7 +36,7 @@ test -f .env || cp .env.example .env
 
 ## 配置模型与转写
 
-在运行 CLI 的目录下编辑 `.env`，填写报告模型凭证。独立 CLI 默认使用 DeepSeek V4.1 Flash。更换报告模型时，一起设置 `PI_PROVIDER` 和 `PI_MODEL`。Shell 中已导出的同名变量优先。
+在运行 CLI 的目录下编辑 `.env`，填写报告模型凭证。Pi 默认使用 DeepSeek V4.1 Flash。更换报告模型时，一起设置 `PI_PROVIDER` 和 `PI_MODEL`。Shell 中已导出的同名变量优先。
 
 自动选源无可用字幕时依次使用单次指定的 `--asr-model`、环境变量 `ASR_MODEL`、默认的 Paraformer V2（中、英、日、粤、韩、德、法、俄），进入云端转写时才需要 `DASHSCOPE_API_KEY`。B 站和 YouTube 都可以在单次调用中用 `--asr-model qwen-audio-3.1-asr-flash-filetrans` 切换到百炼 Qwen 转写。手动选源使用下方的 `ASR_BACKEND` 和 `ASR_MODEL`。如果只传 `--asr-backend`，CLI 也会读取 `ASR_MODEL`，请确保它与所选后端匹配，或同时传入 `--asr-model`。
 
@@ -85,7 +85,7 @@ uv run video-report-next --provider openai-codex --model gpt-6.3-astra --thinkin
 uv run video-report-next --provider openai-codex --model gpt-6.2-sol --thinking medium --transcript transcript.md --output runs/reading
 ```
 
-输出目录须为新目录。打开 `report.html` 阅读，用 `receipt.json` 核对调用、取材和估算费用。允许保留作者选中的原片画面时，可给 `--mp4` 加 `--stills`。加 `--review-player` 可另存[逐段核对原片的本地页面](report-runtime.md#在本地对照原片)。直读的文件要求、订阅与 API 的区别见[原片说明](report-runtime.md#让-astra-自主读一个-mp4)。
+输出目录须为新目录。打开 `report.html` 阅读，用 `receipt.json` 核对调用、取材和估算费用。原片精读可给 `--mp4` 加 `--stills`，允许在报告中保存选中的画面。加 `--review-player` 可另存[逐段核对原片的本地页面](report-runtime.md#在本地对照原片)。原片速览使用 `--brief`，不支持选帧或核对页。直读的文件要求、订阅与 API 的区别见[原片说明](report-runtime.md#让-astra-自主读一个-mp4)。
 
 <a id="next"></a>
 ## Next 从已有转写写作或重排

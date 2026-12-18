@@ -4,13 +4,18 @@
 
 For URL generation, `--report-inspection` checks the delivered Next page in a browser. Standard supports `--style-edit`. Explicitly enabling `VREPORT_TERM_SEARCH=1` alongside `--term-correction` allows the Responses author to request one cited name lookup within the call budget. Without an explicit runtime the existing URL command still uses Pi.
 
-For local files, `video-report-next` runs independently of Pi. Choose `--transcript` for a Core transcript, `--native` for the windowed reader or `--mp4` for autonomous playback. The following example lets Astra request sound and frames from a single local file through the Codex subscription. Only supply media you may share with the selected model. Use a new output directory. Open `report.html` to read the result and `receipt.json` to inspect usage and playback. Add `--stills` only if you may retain selected frames in the report.
+<a id="next-player"></a>
+
+For local files, `video-report-next` runs independently of Pi. Choose `--transcript` for a Core transcript, `--native` for the windowed reader or `--mp4` for autonomous playback. The first command lets Astra request sound and frames from a local video. The second reads a Core transcript. Both use the Codex subscription. Only supply media you may share with the selected model. Use a new output directory. Open `report.html` to read the result and `receipt.json` to inspect usage and playback. For Standard MP4 reports, add `--stills` only if you may retain selected frames in the report.
 
 ```sh
 uv run video-report-next --provider openai-codex --model gpt-6.3-astra --thinking low --mp4 source.mp4 --output runs/original
+uv run video-report-next --provider openai-codex --model gpt-6.2-sol --thinking medium --transcript transcript.md --output runs/reading
 ```
 
-Add `--review-player` to write a separate `review.html` with a local video player. Select the same MP4 in your browser, then click a passage to check the associated timestamps. The page checks size and duration to catch obvious mismatches. It does not upload the selected file or store its path. If you enabled `--stills`, both copies retain the selected images.
+For a text-only overview, use `--brief` without stills or a review player. When you combine `--mp4` with `--provider openai-responses`, Core uploads the video and incurs API charges.
+
+For Standard MP4 reports, add `--review-player` to write a separate `review.html` with a local video player. Select the same MP4 in your browser, then click a passage to check the associated timestamps. The page checks size and duration to catch obvious mismatches. It does not upload the selected file or store its path. If you enabled `--stills`, both copies retain the selected images.
 
 
 [简体中文](cli.md) | English · [Project README](../README.en.md)
@@ -29,7 +34,7 @@ Python handles deterministic processing and task supervision. Pi supplies model 
 
 ## Install
 
-Use Python 3.12, uv, `ffmpeg` / `ffprobe` on PATH, and Node.js 22.19.0 or later with npm. Install from the source repository:
+Use Python 3.12, uv, and `ffmpeg` / `ffprobe` on PATH. Pi also needs Node.js 22.19.0 or later and npm. For Next alone, skip the two Pi commands below. For `openai-codex`, install the Codex CLI and sign in with ChatGPT.
 
 ```sh
 git clone https://github.com/imexlovery/video-report-agent.git
@@ -45,7 +50,7 @@ These instructions use Pi 0.85.0, the project's adapter baseline. `uv sync` does
 
 ## Configure the model and ASR
 
-Edit `.env` in the directory where you run the CLI and supply the report-model credentials. The standalone CLI defaults to DeepSeek V4.1 Flash. To switch, set both `PI_PROVIDER` and `PI_MODEL`. Exported shell variables take precedence.
+Edit `.env` in the directory where you run the CLI and supply the report-model credentials. Pi defaults to DeepSeek V4.1 Flash. To switch, set both `PI_PROVIDER` and `PI_MODEL`. Exported shell variables take precedence.
 
 When subtitles are unavailable, automatic selection uses `--asr-model`, then `ASR_MODEL`, then Paraformer V2 (zh, en, ja, yue, ko, de, fr, ru). Cloud transcription requires `DASHSCOPE_API_KEY` at that point. On both Bilibili and YouTube, pass `--asr-model qwen-audio-3.1-asr-flash-filetrans` to use Qwen for one run. Manual source selection uses the `ASR_BACKEND` and `ASR_MODEL` settings below. Passing only `--asr-backend` also reads `ASR_MODEL`. Make sure it matches the backend or pass a matching `--asr-model` as well.
 
@@ -146,14 +151,14 @@ When login is required, `uv run python scripts/export_platform_cookies.py xiaoho
 
 ## Optional tools and capabilities
 
-These switches apply to the complete Core pipeline. The standalone Skill ZIP uses your own Agent's tools and configuration.
+These settings describe Pi. Next agent Standard reports have separate style editing off by default. Use `--style-edit` to enable it. The standalone Skill ZIP uses your own Agent's tools and configuration.
 
 | Tool / capability | Default | Enable or disable |
 |---|---|---|
 | Term correction | Off | Add `--term-correction` to enable; omit to disable. Python: `create_run(..., term_correction=True/False)` |
 | Visual enhancement | Off | Add `--visual-enhancement` to enable; omit to disable. Python: `visual_enhancement=True/False` |
 | Report inspection (`report_inspection`) | Off | Add `--report-inspection` to enable. Python: `create_run(..., report_inspection=True/False)` |
-| Independent style editing (`style_edit`) | On | Use `--no-style-edit` to disable, `--style-edit` to enable. Python: `create_run(..., style_edit=True/False)` |
+| Pi style editing (`style_edit`) | On | Use `--no-style-edit` to disable, `--style-edit` to enable. Python: `create_run(..., style_edit=True/False)` |
 | Independent diagrams (`generate_diagram`) | Available on demand for Standard. Disabled for Brief | Use `--no-diagrams` or `create_run(..., diagrams=False)` to disable them for Standard. |
 | OCR (legacy fusion workflow) | Off | Use `--transcript-mode fused --ocr-mode auto` to enable, `--ocr-mode off` to disable. Requires the `enhancement` extra |
 

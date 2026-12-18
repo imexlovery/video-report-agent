@@ -2,13 +2,11 @@
 
 简体中文 | [English](README.en.md)
 
-把视频转写整理成可以扫读、精读和保存的 HTML 阅读报告。
+把视频或文字稿整理成一份可以离线阅读的 HTML 报告。想看完整论证和操作步骤，选 **Standard 精读**。想先了解结论、依据和限制，选 **Brief 速览**。
 
-- **支持平台**　B 站、YouTube、抖音和小红书的单视频链接。已有完整转写、字幕或长篇文本时，可以直接交给 Skill。
-- **生成流程**　Core 优先获取可用字幕，缺少字幕时提取音频并转写。Pi 驱动 AI Agent 阅读完整转写、编写自包含的 HTML，Core 再尝试导出 PNG 长图。
-- **核心资产**　[`video-report` Skill](src/video_report_agent/skills/video-report/SKILL.md) 汇集内容取舍和来源核对规则、Standard 精读与 Brief 速览的 HTML 模板，以及按内容关系选用的编辑参考。
-- **报告模型**　独立 CLI 默认用 DeepSeek V4.1 Flash 写报告（提供方 `deepseek`，模型 ID `deepseek-flash`）。要换模型，在运行 CLI 的目录下编辑 `.env`，将 `PI_PROVIDER` 和 `PI_MODEL` 设为 Pi 中可用的提供方和模型 ID，并配置对应凭证。
-- **语音转写**　自动选源找不到可用字幕时，默认用百炼 Paraformer V2 转写音频。Apple Silicon 上也可选用本地 MLX Whisper。
+- **视频链接**　支持 B 站、YouTube、抖音和小红书的单视频。Core 优先取字幕，缺少可用字幕时默认用百炼 Paraformer V2 转写音频。也可以[切换到 Qwen 或在本机使用 MLX Whisper](docs/cli.md#配置模型与转写)。
+- **本地 MP4**　[Astra](#astra-mp4) 可以直接听原声、看画面。遇到图表或操作演示，精读报告可以把关键画面放在讲解旁边，还能另存核对页，逐段回看原片。
+- **已有文字稿**　把转写、字幕或长篇文本连同 [`video-report` Skill](src/video_report_agent/skills/video-report/SKILL.md) 交给自己的 AI Agent。Skill 提供内容取舍、来源核对规则和两套阅读模板。
 
 ## 先看成品
 
@@ -27,7 +25,8 @@
 | 想在线生成报告 | [打开 VReport](https://vreport.tri4t.xyz) |
 | 已有转写、字幕或长篇文本 | [下载 Skill ZIP v0.7.0](https://github.com/imexlovery/video-report-agent/releases/download/skill-zip-v0.7.0/video-report-skill-v0.7.0.zip)，交给自己的 AI Agent |
 | 有视频链接，想在本地运行 | [使用完整 CLI](#方式二运行完整-cli-流水线)，生成转写或报告 |
-| 已有本地 MP4，想直接让 Astra 听原声、看画面 | [用 Next 自主读片](docs/report-runtime.md#让-astra-自主读一个-mp4)，无需 Pi 或预先转写。可另存[逐段核对页](docs/report-runtime.md#在本地对照原片) |
+| 已有本地 MP4，想跳过转写 | [用 Next 让 Astra 自主读片](#astra-mp4) |
+| 已有 Core 生成的 `transcript.md`，想重新写一份报告 | [用 Next 直接读取转写](docs/cli.md#next-player) |
 
 <a name="方式一交给自己的-coding-agent"></a>
 
@@ -46,23 +45,48 @@
 
 3. 用浏览器打开 `output/report.html`。
 
+下载包里的模板随版本固定。想用仓库里的最新改动，可以直接复制[整个 Skill 目录](src/video_report_agent/skills/video-report/)。
+
 <a name="模板-skill-如何工作"></a>[报告 Skill](src/video_report_agent/skills/video-report/SKILL.md) 为 Standard 和 Brief 提供各自的阅读规则与模板。换成自己的转写时，替换输入路径即可。想先看主要结论和依据，可把 `standard` 改成 `brief`。详见 [Skill ZIP 使用说明](docs/skill-bundle/README.md)。
 
 ## 方式二：运行完整 CLI 流水线
 
-<a name="安装"></a>准备 Python 3.12、uv、FFmpeg 和 Node.js 22.19.0 或更新版本，按指南[安装 CLI 和运行依赖](docs/cli.md#安装)，再<a name="配置模型与转写"></a>[配置报告模型和转写](docs/cli.md#配置模型与转写)。
+<a name="安装"></a>准备 Python 3.12、uv、FFmpeg 和 FFprobe，按指南[安装 CLI 和运行依赖](docs/cli.md#安装)，再<a name="配置模型与转写"></a>[配置报告模型和转写](docs/cli.md#配置模型与转写)。使用默认流程还要安装 Pi 和 Node.js 22.19.0 或更新版本。
 
-<a name="生成与查看"></a>在仓库目录运行下面的命令，把示例地址换成你的视频链接：
+<a name="生成与查看"></a>**从视频链接生成**　在仓库目录任选一条命令，把示例地址换成你的视频链接。
 
 ```sh
-uv run video-report generate 'https://www.bilibili.com/video/BV...'
+# Pi
+uv run video-report generate 'https://www.bilibili.com/video/BV...' --runtime pi
+
+# Next
+uv run video-report generate 'https://www.bilibili.com/video/BV...' --runtime next --provider openai-codex
 ```
 
-完成后打开 `runs/<run-id>/report.html`。只需要文字稿时，使用 [`transcribe`](docs/cli.md#生成与查看)。
+两条命令都从文字稿生成报告。完成后打开 `runs/<run-id>/report.html`，Core 还会尝试导出 PNG 长图。想看速览，加 `--report-mode brief`。只需要文字稿，用 [`transcribe`](docs/cli.md#生成与查看)。
+
+- **Pi**　未设置 `VREPORT_RUNTIME` 时默认使用 Pi，由它运行报告 Skill。默认模型是 DeepSeek V4.1 Flash（`deepseek` / `deepseek-flash`）。换模型时，在 `.env` 中修改 `PI_PROVIDER` 和 `PI_MODEL`，并配置对应凭证。
+- **Next**　由同一个 AI Agent 核对材料、写作和修订，Core 负责排版。需要明确选择渠道。这里的示例用已通过 ChatGPT 登录的 Codex CLI，也可配置[其他模型接口](docs/report-runtime.md#配置和计费边界)。云端语音转写另行计费。
+
+<a id="astra-mp4"></a>
+
+### 用 Astra 直接读本地 MP4
+
+[安装](docs/cli.md#安装) Python 3.12、uv、FFmpeg 和 FFprobe。在仓库目录执行 `uv sync`，用 ChatGPT 账号登录 Codex CLI。准备一段不超过 100 分钟、原声与画面起止对齐的 MP4，指定一个尚不存在的输出目录。这个入口无需 Pi 或预先转写。
+
+```sh
+uv run video-report-next --provider openai-codex --model gpt-6.3-astra --thinking low --mp4 source.mp4 --output runs/original
+```
+
+打开 `runs/original/report.html` 阅读。精读时加 `--stills`，允许 Astra 选取看过的画面插入正文。加 `--review-player` 会另存 `review.html`，在浏览器里选回同一份 MP4，点击段落即可回看对应片段。想要无图速览，单独加 `--brief`。
+
+只处理允许交给模型的素材。Codex 通过本地播放器按需发送音频和画面。改用 [Responses API](docs/report-runtime.md#让-astra-自主读一个-mp4) 会上传视频并产生 API 费用。
 
 <a name="报告流程中可选的工具与能力"></a>
 
-### 报告生成工具
+<a name="报告生成工具"></a>
+
+### Pi 报告生成工具
 
 | 工具与开关 | 能做什么 |
 |---|---|
@@ -71,6 +95,8 @@ uv run video-report generate 'https://www.bilibili.com/video/BV...'
 | **画面辅助** `--visual-enhancement` | 从 B 站视频抽取 9 帧，用支持图片输入的模型生成画面描述，补充字幕里的演示信息。 |
 | **报告检查** `--report-inspection` | 把初稿的结构检查、来源定位和可用截图反馈给同一个 AI Agent，供它集中修订。 |
 | **文风校订** | 单独整理句子和段落衔接，减少生硬转述。默认开启，可用 `--no-style-edit` 关闭。 |
+
+Next 的[工具和检查方式](docs/report-runtime.md#任务权限与交付检查)有所不同。例如，转写精读默认关闭独立文风校订，可用 `--style-edit` 开启。
 
 只想准备素材时，可以用 `preflight` 检查链接，或用 `fetch-source` 获取可用字幕，缺少字幕时提取音频。各工具的默认值、限制和 Python 参数见 [CLI 使用指南](docs/cli.md#报告流程中可选的工具与能力)。
 
