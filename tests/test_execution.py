@@ -8,6 +8,26 @@ from video_report_agent.pipeline import create_run
 from video_report_agent.storage import Store
 
 
+def test_default_worker_deadline_matches_queued_claim(tmp_path, monkeypatch):
+    run = create_run(tmp_path, "BV1aTtb6uE7d")
+    store = Store(tmp_path / "state.sqlite3", initialize=False)
+    before = time.time()
+    execution_id = store.claim_run(run.name)
+    assert before + 1200 <= store.run(run.name)["deadline"] <= time.time() + 1200
+
+    popen = subprocess.Popen
+    deadlines = []
+
+    def launch(command, **kwargs):
+        deadlines.append(float(kwargs["env"]["VIDEO_REPORT_RUN_DEADLINE"]))
+        return popen([sys.executable, "-c", "pass"], **kwargs)
+
+    monkeypatch.setattr(execution.subprocess, "Popen", launch)
+    start = time.monotonic()
+    execution.generate(run, execution_id=execution_id)
+    assert start + 1200 <= deadlines[0] <= time.monotonic() + 1200
+
+
 def test_timeout_stops_worker_and_child(tmp_path, monkeypatch):
     run = create_run(tmp_path, "BV1aTtb6uE7d")
     original = subprocess.Popen

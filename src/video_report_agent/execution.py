@@ -12,13 +12,11 @@ from .report_runtime import DRAFT_DOCUMENTS
 from .report_runtime.api import finish_uploads
 from .report_runtime.container import recover_stage
 from .retention import cleanup_cancelled_run, cleanup_original_media, cleanup_upload_scratch
-from .storage import Store
+from .storage import RUN_TIMEOUT_SECONDS, Store
 from .style_edit import STYLE_DOCUMENTS, recover_interrupted_style
 from .task_container import wait_for_cleanup
 from .trace import RunTrace
 from .usage import execution_statistics
-
-RUN_TIMEOUT_SECONDS = 30 * 60
 
 
 def generate(
@@ -122,7 +120,7 @@ def generate(
             finished_at=time.time(),
             error_category="EXECUTION_TIMEOUT" if timed_out else "EXECUTION_FAILURE",
             error=(
-                "任务执行超过 30 分钟，已停止本地处理。"
+                f"任务执行超过 {timeout / 60:g} 分钟，已停止本地处理。"
                 if timed_out
                 else worker_error or "任务进程异常结束，请查看 worker.log。"
             ),

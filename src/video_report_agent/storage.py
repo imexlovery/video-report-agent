@@ -14,6 +14,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+RUN_TIMEOUT_SECONDS = 20 * 60
 TERMINAL = {"RENDERED", "TRANSCRIPT_READY", "FAILED", "CANCELLED"}
 TEXT_FILES = (
     "asr.json",
@@ -224,7 +225,7 @@ class Store:
             db.execute(
                 "UPDATE runs SET execution_id=?,execution_state='CLAIMED',deadline=?,"
                 "updated_at=? WHERE id=?",
-                (execution, deadline or time.time() + 1800, time.time(), run_id),
+                (execution, deadline or time.time() + RUN_TIMEOUT_SECONDS, time.time(), run_id),
             )
             return execution
 

@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 from ..failures import MissingOriginalEvidence, RequestDeadline, UnintelligibleContent
 from ..report_content import _read_video_description
+from ..storage import RUN_TIMEOUT_SECONDS
 from ..task_container import IMAGE_PYTHON, launch_command, wait_for_cleanup
 from . import UNVERIFIED, config, scope
 from .bridge import NativeFailure, generate_report, validate_route
@@ -116,7 +117,9 @@ def reconcile_stage(run):
 
 def run_isolated(run, metadata, video):
     validate_route(metadata)
-    deadline = float(os.getenv("VIDEO_REPORT_RUN_DEADLINE", time.monotonic() + 1800))
+    deadline = float(
+        os.getenv("VIDEO_REPORT_RUN_DEADLINE", time.monotonic() + RUN_TIMEOUT_SECONDS)
+    )
     settings = task_settings(metadata)
     stage = run / ".next-job"
     stage.mkdir(mode=0o700)
