@@ -26,6 +26,15 @@ from .media import direct_video
 from .plugins import select, verify
 
 
+def _upload_cleanup(upload):
+    if not upload.get("parts"):
+        return upload.get("cleanup")
+    states = [part["upload"].get("cleanup") for part in upload["parts"]]
+    if all(state in ("deleted", "absent") for state in states):
+        return "deleted" if "deleted" in states else "absent"
+    return "unconfirmed"
+
+
 def main(argv=None):
     load_dotenv(Path.cwd() / ".env")
     p = argparse.ArgumentParser(description=__doc__)
@@ -37,7 +46,7 @@ def main(argv=None):
     src.add_argument("--doctor", action="store_true")
     src.add_argument("--transcript", type=Path)
     src.add_argument("--native", type=Path, help="Astra or Gemini, no transcript")
-    src.add_argument("--mp4", type=Path, help="Astra 自主读原片。Responses 将上传完整 MP4")
+    src.add_argument("--mp4", type=Path, help="Astra 自主读原片。Responses 会上传视频，长片可分段")
     p.add_argument("--attribution", default="", help="原片来源、作者、标题和链接，仅用于题头")
     p.add_argument("--stills", action="store_true", help="允许把作者选用的已读原片帧嵌入精读 HTML")
     p.add_argument(
@@ -234,7 +243,7 @@ def main(argv=None):
             media_reads=len(summary["reads"]),
             distinct_frames=summary["distinct_frames"],
             audio_seconds=summary["audio_seconds"],
-            upload_cleanup=summary.get("upload", {}).get("cleanup"),
+            upload_cleanup=_upload_cleanup(summary.get("upload", {})),
         )
         if any("api_equivalent_range" in c for c in engine.calls):
             extra["api_equivalent_usd_is_upper_estimate"] = True

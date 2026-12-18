@@ -201,6 +201,9 @@ def test_segmented_upload_one_reference_per_turn(tmp_path, monkeypatch, fail):
 
     if fail in {"none", "recover", "resume"}:
         run()
+        assert s.calls[-1]["video_part"] == dict(offset=9, duration=11)
+        trace = (tmp_path / "model-attempts.jsonl").read_text().splitlines()
+        assert json.loads(trace[-2])["video_part"] == s.calls[-1]["video_part"]
         assert s.original.reads[-1]["frames"] == [12.1]
         assert s.original.reads[-1]["audio_start"] == 12
         assert (s.output / "report.html").exists()
@@ -293,3 +296,159 @@ def test_last_part_has_its_own_progress_and_empty_notes_retry(tmp_path, monkeypa
     assert s.stages[0]["status"] == ("rejected" if empty else "ok")
     assert all(row.get("stalled", 0) == 0 for row in s.stages)
     assert (s.output / "report.html").exists()
+
+
+@pytest.mark.parametrize(
+    "duration, slots, expected",
+    [
+        (720, 6, 1),
+        (721, 6, 2),
+        (2365, 6, 4),
+        (6000, 6, 4),
+        (2365, 5, 3),
+        (2365, 3, 2),
+        (2365, 2, 2),
+        (2365, 1, 1),
+    ],
+)
+def test_duration_budget(duration, slots, expected):
+    assert upload_media.part_count(duration, slots) == expected
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs FFmpeg")
+def test_long_small_file_uses_bounded_parts_and_keeps_timeline(tmp_path):
+    from video_report_agent.report_runtime.original import Original
+
+    path = tmp_path / "long.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=s=160x90:r=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=8000:cl=mono",
+            "-t",
+            "2365",
+            "-c:v",
+            "libx264",
+            "-g",
+            "10",
+            "-bf",
+            "0",
+            "-c:a",
+            "aac",
+            path,
+        ],
+        check=True,
+    )
+    movie = Movie.open(path)
+    for hosted in (False, True):
+        source = Original(movie, hosted)
+        with source.cleanup:
+            source.prepare(tmp_path, 6, "访谈")
+            if not hosted:
+                assert not source.parts
+                continue
+            assert len(source.parts) == 4
+            end = 0
+            for i, part in enumerate(source.parts):
+                assert part.movie.path.name == f"part-{i}.mp4"
+                assert 580 < part.movie.duration < 610
+                assert abs(end - part.offset - (2 if i else 0)) < 0.25
+                end = part.offset + part.movie.duration
+            assert abs(end - movie.duration) <= 0.25
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_no_keyframes_transcodes_individual_intervals(tmp_path, monkeypatch):
+    path = tmp_path / "demo.mp4"
+    path.touch()
+    movie = Movie(path, 2365, 1920, 1080)
+    monkeypatch.setattr(upload_media.subprocess, "check_output", lambda *a, **kw: "")
+
+    def encode(source, dest, options, seek):
+        assert source is movie and "libx264" in options
+        return Movie(dest, float(options[options.index("-t") + 1]), 1280, 720)
+
+    monkeypatch.setattr(upload_media, "_ffmpeg", encode)
+    parts = upload_media.prepare_upload(movie, tmp_path, 6, "")
+    assert [(start, part.duration) for start, part in parts] == [
+        (0, 593.25),
+        (591.25, 593.25),
+        (1182.5, 593.25),
+        (1773.75, 591.25),
+    ]
+
+
+@pytest.mark.parametrize("target, reread", [(7, False), (12, True)])
+def test_caption_repair_does_not_read_wrong_segment(tmp_path, monkeypatch, target, reread):
+    from video_report_agent.report_runtime.original import Original
+
+    source = tmp_path / "fixture.mp4"
+    source.touch()
+    monkeypatch.setattr(Movie, "open", lambda _: Movie(source, 20, 640, 360))
+
+    def prepare(original, *args):
+        original.parts = [Original(Movie(source, 10, 640, 360), True, offset=t) for t in (0, 10)]
+
+    monkeypatch.setattr(Original, "prepare", prepare)
+    draft = '<h1>试验</h1>\n<p data-source-units="5">观察信号。</p>'
+    calls = []
+
+    def read(model, effort, prompt, media, limit):
+        calls.append(bool(media))
+        result = dict(model=model, status="completed")
+        if media:
+            t = 2.1 if len(calls) == 3 else 5.1
+            result["video_reads"] = [
+                dict(status="ok", start=0, end=10, audio=[], audio_start=0, frames=[t])
+            ]
+        if len(calls) == 1:
+            return dict(result, text="5 信号")
+        if len(calls) == 2:
+            return dict(
+                result, text=draft + f'<p class="still" data-source-units="{target}">灯。</p>'
+            )
+        if reread:
+            assert "补读画面" in prompt
+            return dict(result, text='{"action":"submit"}')
+        assert "前段已关闭" in prompt and '"action":"reopen"' not in prompt
+        return dict(result, text=draft)
+
+    s = Session(
+        tmp_path / "out",
+        read,
+        config.ASTRA,
+        "low",
+        provider=config.RESPONSES,
+        native=True,
+        strategy="agent",
+        max_calls=4,
+    )
+    s.run(None, video=source, original=True)
+    assert calls == [True, True, reread]
+    assert ("灯。" in (s.output / "draft.txt").read_text()) == reread
+
+
+def test_segment_cleanup_and_reopened_sampling(tmp_path):
+    from video_report_agent.report_runtime.__main__ import _upload_cleanup
+    from video_report_agent.report_runtime.original import Original
+
+    original = Original(Movie(tmp_path / "long.mp4", 3000, 640, 360), True)
+    active = Original(Movie(tmp_path / "part.mp4", 750, 640, 360), True, offset=2250)
+    original.parts = [Original(active.movie, True), active]
+    assert "600 秒以内" in original.instructions(True)
+    active.reads.append(dict(status="unverified"))
+    prompt = original.instructions(True)
+    assert "600 秒以内" in prompt and "先稀疏概览" not in prompt
+    upload = dict(parts=[dict(upload=dict(cleanup="absent")), dict(upload={})])
+    assert _upload_cleanup(upload) == "unconfirmed"
+    upload["parts"][-1]["upload"]["cleanup"] = "deleted"
+    assert _upload_cleanup(upload) == "deleted"
+    assert _upload_cleanup(dict(cleanup="absent")) == "absent"

@@ -87,6 +87,8 @@ uv run video-report-next --provider openai-codex --model gpt-6.2-sol --thinking 
 
 输出目录须为新目录。打开 `report.html` 阅读，用 `receipt.json` 核对调用、取材和估算费用。原片精读可给 `--mp4` 加 `--stills`，允许在报告中保存选中的画面。加 `--review-player` 可另存[逐段核对原片的本地页面](report-runtime.md#在本地对照原片)。原片速览使用 `--brief`，不支持选帧或核对页。直读的文件要求、订阅与 API 的区别见[原片说明](report-runtime.md#让-astra-自主读一个-mp4)。
 
+使用 Responses 上传原片时，超过 12 分钟且调用预算至少两次的影片会按时长分段。命令输出的 `upload_cleanup` 汇总所有分段，有一段未确认清理就显示 `unconfirmed`。逐段状态见 `receipt.json` 的 `playback.upload.parts`。
+
 <a id="next"></a>
 ## Next 从已有转写写作或重排
 

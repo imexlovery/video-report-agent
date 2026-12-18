@@ -39,7 +39,7 @@
 
 显式选择 [Next 运行时](report-runtime.md) 时，URL 任务或本地转写、原生音画共用一个 [Writer](../src/video_report_agent/report_runtime/agent.py)。它按任务授权和模型能力开放工具，作者逐轮决定下一步。Session 固定 Provider 和预算，复用现有证据、结构校验和阅读器。精读时，作者接收精简组件说明并选择结构，[Standard 渲染器](../src/video_report_agent/next_report/standard.py)在本地复用同一份模板，组装主题、时间、目录和引用。旧的固定流程仍可显式选择。
 
-独立 [`video-report-next --mp4`](cli.md#next-player) 入口把原片绑定到[播放器](../src/video_report_agent/report_runtime/playback.py)或托管视频工具。作者决定何时读哪里，[取材记录](../src/video_report_agent/report_runtime/original.py)按返回的通道与时间校验引用。URL 流程只在明确选择原片后启用[按体积选档](../src/video_report_agent/video_formats.py)。本地播放器按需读片，Responses 在上传前[按实际大小分段或转码](../src/video_report_agent/report_runtime/upload_media.py)，详见[原片说明](report-runtime.md#让-astra-自主读一个-mp4)。
+独立 [`video-report-next --mp4`](cli.md#next-player) 入口把原片绑定到[播放器](../src/video_report_agent/report_runtime/playback.py)或托管视频工具。作者决定何时读哪里，[取材记录](../src/video_report_agent/report_runtime/original.py)按返回的通道与时间校验引用。URL 流程只在明确选择原片后启用[按体积选档](../src/video_report_agent/video_formats.py)。本地播放器按需读片，Responses 在上传前[按时长、调用预算和实际大小分段或转码](../src/video_report_agent/report_runtime/upload_media.py)，详见[原片说明](report-runtime.md#让-astra-自主读一个-mp4)。
 
 原片模式默认开启连续长段提示。有效交稿存在明显堆叠、未主动审稿且还有余量时，原作者可选择保留或局部修改。程序按解析后的正文块保护未选内容。独立的 `--review-player` 选项只在渲染时增加一份 `review.html`。它读取浏览器内选择的本地文件，不在阅读稿中加入播放器，不触发模型回听。
 

@@ -239,6 +239,10 @@ class Session:
             thinking=effort,
             requested_output_limit=limit,
         )
+        reading = self.original and media and media[0].get("type") == "original_mp4"
+        if reading and self.original.parts:
+            part = media[0]["source"]
+            record["video_part"] = dict(offset=part.offset, duration=part.movie.duration)
         if retry_of is not None:
             record["retry_of"] = retry_of
         with self._io:
@@ -277,7 +281,6 @@ class Session:
                 result = (backend or self.backend)(self.model, effort, prompt, media or [], limit)
             with self._io:
                 record_result(record, self.provider, result)
-            reading = self.original and media and media[0].get("type") == "original_mp4"
             if reading:
                 reads = result.get("video_reads", [])
                 record["media_reads"] = len(reads)
@@ -340,6 +343,7 @@ class Session:
                         key: record[key]
                         for key in (
                             "response_stream",
+                            "video_part",
                             "timeout_phase",
                             "pricing_status",
                             "failure_reason",

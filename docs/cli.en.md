@@ -17,6 +17,8 @@ For a text-only overview, use `--brief` without stills or a review player. When 
 
 For Standard MP4 reports, add `--review-player` to write a separate `review.html` with a local video player. Select the same MP4 in your browser, then click a passage to check the associated timestamps. The page checks size and duration to catch obvious mismatches. It does not upload the selected file or store its path. If you enabled `--stills`, both copies retain the selected images.
 
+With Responses, videos longer than 12 minutes are split by duration when at least two calls are available. The CLI reports `upload_cleanup` as `unconfirmed` if cleanup is uncertain for any part. See `playback.upload.parts` in `receipt.json` for individual results.
+
 
 [简体中文](cli.md) | English · [Project README](../README.en.md)
 

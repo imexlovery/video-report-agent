@@ -14,7 +14,7 @@ from video_report_agent.report_runtime.playback import Movie
 def scenario(tmp_path, monkeypatch):
     video = tmp_path / "fixture.mp4"
     video.write_bytes(b"demo")
-    monkeypatch.setattr(Movie, "open", lambda p: Movie(p, 2365, 640, 360))
+    monkeypatch.setattr(Movie, "open", lambda p: Movie(p, 600, 640, 360))
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-only")
     chosen = config.selection(config.ASTRA, "low", provider=config.RESPONSES)
     session = build_session(
@@ -82,9 +82,9 @@ def scenario(tmp_path, monkeypatch):
                 200, request=request, stream=Cut(), headers={"x-request-id": "req_partial"}
             )
         call, result = hosted_media()
-        call.update(start_seconds=0, end_seconds=2365)
+        call.update(start_seconds=0, end_seconds=600)
         if turn == 1:
-            result["output"]["frames"] = [dict(timestamp_seconds=i * 236.5) for i in range(10)]
+            result["output"]["frames"] = [dict(timestamp_seconds=i * 60) for i in range(10)]
         else:
             result["output"]["frames"] = []
         answer = DRAFT

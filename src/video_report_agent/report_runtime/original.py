@@ -65,7 +65,7 @@ def local_read(args, meta, content, movie, receipts=None):
     )
 
 
-def _request_summary(call):
+def request_summary(call):
     # Never persist provider IDs, URLs, binary content or diagnostic strings.
     summary = {}
     modalities = call.get("modalities")
@@ -107,7 +107,7 @@ def hosted_reads(output, file_id, movie):
     for key, call in calls.items():
         response = results.get(key, {})
         media = response.get("output")
-        summary = _request_summary(call)
+        summary = request_summary(call)
         if (
             call.get("status") != "completed"
             or response.get("status") != "completed"
@@ -163,9 +163,12 @@ class Original:
 
     def prepare(self, output, slots, title):
         from ..video_formats import TARGET_BYTES
-        from .upload_media import prepare_upload
+        from .upload_media import part_count, prepare_upload
 
-        if not self.hosted or self.movie.path.stat().st_size <= TARGET_BYTES:
+        if not self.hosted or (
+            self.movie.path.stat().st_size <= TARGET_BYTES
+            and part_count(self.movie.duration, slots) == 1
+        ):
             return
         folder = self.cleanup.enter_context(TemporaryDirectory(dir=output, prefix=".astra-"))
         sources = prepare_upload(self.movie, Path(folder), slots, title)
@@ -247,16 +250,25 @@ class Original:
     def sampling_instruction(self):
         duration = self.movie.duration
         text = ""
+        if self.hosted and duration > 600:
+            text = (
+                "按内容选取有代表性的原声，兼顾开头、转折和结尾。"
+                "本轮所有音频请求合计控制在 600 秒以内，不重复获取已经确认的材料。"
+            )
+        if self.reads:
+            return text
         if duration >= 300:
             cadence = (
                 f"全段可用 fps={10 / duration:.6f}"
                 if self.hosted else f"全段可用 every={duration / 10:.2f}"
             )
-            text = (
+            text += (
                 f"先稀疏概览整段，建议均匀取 8–12 帧（{cadence}），"
                 "至少核实三个间隔不小于 30 秒的画面，兼顾前中后段。"
             )
         if self.hosted:
+            if duration >= 300:
+                text += "概览帧宽度建议 320 像素，高清仅用于局部核对。"
             text += (
                 '先单独用 modalities=["frames"] 取代表性画面，再分段用 '
                 'modalities=["audio"] 听原声。不能把请求当作已返回。'
@@ -368,8 +380,7 @@ class Original:
             )
         if reading:
             active = self.parts[-1] if self.parts else self
-            if not active.reads:
-                text += active.sampling_instruction()
+            text += active.sampling_instruction()
             text += (
                 f"用 {tool} 自主读取原声和画面。提交前必须确认既有原声返回，也有实际画面帧。"
                 "若只返回一种，立即补读缺少的那一种。由你选时间、密度和清晰度。"

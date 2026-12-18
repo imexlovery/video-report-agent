@@ -41,6 +41,27 @@ def server(monkeypatch):
             elif self.path == "/silent":
                 self.reply(b"", "req_silent")
                 stop.wait(3)
+            elif self.path == "/items":
+                self.reply(b"", "req_items")
+                for item in [
+                    dict(
+                        type="video_read_call",
+                        file_id="private",
+                        start_seconds=1,
+                        end_seconds=90,
+                        modalities=["frames", "private"],
+                        frames=dict(fps=0.1, size=dict(width=320, height=180)),
+                    ),
+                    dict(
+                        type="video_read_call_output",
+                        output=dict(audio="private", frames=["private"]),
+                    ),
+                ]:
+                    line = dict(type="response.output_item.done", item=item)
+                    self.wfile.write(b"data: " + json.dumps(line).encode() + b"\n\n")
+                stop.wait(0.05)
+                self.wfile.write(b": keepalive\n\n")
+                stop.wait(3)
             elif self.path == "/normal":
                 self.reply(b": keepalive\n\n", "req_ok")
                 stop.wait(0.15)
@@ -79,7 +100,7 @@ def server(monkeypatch):
             thread.join()
 
 
-@pytest.mark.parametrize("mode", ["slow", "headers", "silent", "trickle"])
+@pytest.mark.parametrize("mode", ["slow", "headers", "silent", "trickle", "items"])
 def test_deadline_closes_attempt_and_reaps_acknowledged_file(server, mode, tmp_path, monkeypatch):
     root, seen = server
     monkeypatch.setattr(transport, "RESPONSES_URL", root + "/" + mode)
@@ -143,6 +164,17 @@ def test_deadline_closes_attempt_and_reaps_acknowledged_file(server, mode, tmp_p
     assert upload["completed_at"] <= info["started_at"]
     if mode == "headers":
         assert "headers_at" not in info
+    elif mode == "items":
+        assert info["last_byte_at"] > info["last_event_at"]
+        assert data["calls"][0]["response_stream"] == info
+        assert data["playback"]["reads"] == []
+        requested, output = info["completed_items"]
+        assert requested["requested"] == ["frames"] and requested["width"] == 320
+        assert requested["start_seconds"] == 1 and requested["end_seconds"] == 90
+        assert output["has_audio"] and output["frame_count"] == 1
+        assert info["event_types"]["response.output_item.done"] == dict(
+            count=2, json_bytes=requested["json_bytes"] + output["json_bytes"]
+        )
     elif mode == "silent":
         assert info["request_id"] == "req_silent" and "first_byte_at" not in info
     else:

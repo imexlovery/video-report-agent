@@ -13,6 +13,7 @@ import httpx
 
 from ..failures import RequestDeadline
 from .attempts import InterruptedCall, checkpoint
+from .original import request_summary
 
 PROGRESS_INTERVAL = 5
 RESPONSES_URL = "https://api.openai.com/v1/responses"
@@ -112,8 +113,10 @@ class ObservedStream(httpx.AsyncByteStream):
     async def __aiter__(self):
         async for chunk in self.stream:
             self.info["bytes_received"] += len(chunk)
+            if chunk:
+                self.info["last_byte_at"] = time.time()
             if chunk and "first_byte_at" not in self.info:
-                self.info["first_byte_at"] = time.time()
+                self.info["first_byte_at"] = self.info["last_byte_at"]
                 checkpoint()
             yield chunk
 
@@ -147,6 +150,39 @@ def _provider_error(event):
     return isinstance(content, list) and any(
         isinstance(p, dict) and p.get("type") == "refusal" for p in content
     )
+
+
+def _video_event(info, event, size):
+    """Bounded progress only. A partial stream never establishes usable evidence."""
+    kind = info["last_event"]
+    totals = info.setdefault("event_types", {})
+    if kind not in totals and len(totals) >= 32:
+        kind = "other"
+    stats = totals.setdefault(kind, dict(count=0, json_bytes=0))
+    stats["count"] += 1
+    stats["json_bytes"] += size
+    item = event.get("item")
+    if kind != "response.output_item.done" or not isinstance(item, dict):
+        return
+    name = item.get("type")
+    if name not in ("video_read_call", "video_read_call_output", "message", "reasoning"):
+        name = "other"
+    row = dict(type=name, at=info["last_event_at"], json_bytes=size)
+    if name == "video_read_call":
+        row.update(request_summary(item))
+        for key in ("start_seconds", "end_seconds"):
+            value = item.get(key)
+            if type(value) in (int, float) and 0 <= value <= 100000:
+                row[key] = value
+    elif name == "video_read_call_output" and isinstance(item.get("output"), dict):
+        output = item["output"]
+        row["has_audio"] = output.get("audio") is not None
+        if isinstance(output.get("frames"), list):
+            row["frame_count"] = len(output["frames"])
+    items = info.setdefault("completed_items", [])
+    if len(items) >= 32:
+        items.pop(1)  # retain the first item and the most recent ones
+    items.append(row)
 
 
 async def read_response(headers, payload, timeout, original):
@@ -185,6 +221,8 @@ async def read_response(headers, payload, timeout, original):
                         else "unknown"
                     ),
                 )
+                if original:
+                    _video_event(info, event, len(body) if body.isascii() else len(body.encode()))
                 if kind in ("response.completed", "response.incomplete", "response.failed"):
                     return event["response"]
                 if time.monotonic() - saved >= PROGRESS_INTERVAL:
