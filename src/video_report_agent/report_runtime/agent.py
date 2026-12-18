@@ -938,9 +938,9 @@ class Writer:
                 turn = len(s.calls) + 1
                 note = s.ask(
                     f"turn-{turn}", prompt + retry,
-                    [dict(type="original_mp4", source=part)], limit=4000
+                    [dict(type="original_mp4", source=part)], limit=4000, reserve_calls=reserve
                 )
-                row = dict(turn=turn, name="bookmark", status="ok")
+                row = dict(turn=len(s.calls), name="bookmark", status="ok")
                 s.stages.append(row)
                 try:
                     part.require_both()
@@ -1000,7 +1000,7 @@ class Writer:
                     prompt,
                     attachments,
                     limit=limit,
-                    retry_prompt=None if submitted else self.prompt,
+                    retry_prompt=None if submitted else lambda n: self.prompt(n, missing),
                     optional=bool(submitted),
                 )
             except (
@@ -1014,6 +1014,8 @@ class Writer:
                 ))
                 return submitted
             # A single author turn can have exhausted several transport attempts.
+            if s.original:
+                turn = len(s.calls)
             remaining = 1 if submitted else s.max_calls - len(s.calls) + 1
             self.attachments = []
             row = dict(turn=turn, name="invalid", status="failed")

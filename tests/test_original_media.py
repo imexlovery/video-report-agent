@@ -106,7 +106,9 @@ def test_real_segment_and_compression(tmp_path, monkeypatch):
     assert path.exists()
 
 
-@pytest.mark.parametrize("fail", ["none", "second", "missing", "recover", "reserve"])
+@pytest.mark.parametrize(
+    "fail", ["none", "second", "missing", "recover", "reserve", "resume", "no_spare"]
+)
 def test_segmented_upload_one_reference_per_turn(tmp_path, monkeypatch, fail):
     source = tmp_path / "file.mp4"
     source.write_bytes(b"original-" + b"x" * 20)
@@ -114,8 +116,10 @@ def test_segmented_upload_one_reference_per_turn(tmp_path, monkeypatch, fail):
     monkeypatch.setattr(Movie, "open", lambda _: master)
     monkeypatch.setattr(video_formats, "TARGET_BYTES", 20)
 
+    budget = 3 if fail in {"recover", "resume"} else 2
+
     def split(movie, folder, slots, title):
-        assert slots == (3 if fail == "recover" else 2) and title == "代码"
+        assert slots == budget and title == "代码"
         for i, start in enumerate([0, 9]):
             path = folder / f"part-{i}.mp4"
             path.write_bytes(bytes([i + 65]) * 10)
@@ -146,6 +150,8 @@ def test_segmented_upload_one_reference_per_turn(tmp_path, monkeypatch, fail):
         assert len(msg) == 2
         key = msg[1]["file_id"]
         events.append("read-" + key)
+        if fail in {"resume", "no_spare"} and events == ["upload-file-a", "read-file-a"]:
+            raise httpx.RemoteProtocolError("fixture")
         text = "3 观察到红灯"
         if key == "file-b":
             assert text in msg[0]["text"] and "9.000000" in msg[0]["text"]
@@ -182,7 +188,9 @@ def test_segmented_upload_one_reference_per_turn(tmp_path, monkeypatch, fail):
         config.ASTRA,
         "low",
         provider=config.RESPONSES,
-        max_calls=3 if fail == "recover" else 2,
+        max_calls=budget,
+        hosted=fail in {"resume", "no_spare"},
+        trace_root=tmp_path,
         native=True,
         strategy="agent",
     )
@@ -190,21 +198,28 @@ def test_segmented_upload_one_reference_per_turn(tmp_path, monkeypatch, fail):
     def run():
         s.run(None, video=source, video_title="代码", original=True)
 
-    if fail in {"none", "recover"}:
+    if fail in {"none", "recover", "resume"}:
         run()
         assert s.original.reads[-1]["frames"] == [12.1]
         assert s.original.reads[-1]["audio_start"] == 12
         assert (s.output / "report.html").exists()
     else:
-        with pytest.raises((httpx.HTTPStatusError, ValueError)):
+        error = (
+            httpx.RemoteProtocolError if fail == "no_spare" else (httpx.HTTPStatusError, ValueError)
+        )
+        with pytest.raises(error):
             run()
         assert not (s.output / "report.html").exists()
+    if fail == "no_spare":
+        assert events == ["upload-file-a", "read-file-a", "delete-file-a"]
+        return
     if fail == "reserve":
         assert events == ["upload-file-a", "read-file-a", "delete-file-a"]
         assert s.stages[0]["missing"] == "画面"
         return
-    if fail == "recover":
-        assert [r["turn"] for r in s.stages] == [1, 2, 3]
+    if fail in {"recover", "resume"}:
+        turns = [1, 2, 3] if fail == "recover" else [2, 3]
+        assert [r["turn"] for r in s.stages] == turns
         assert events[:5] == [
             "upload-file-a", "read-file-a", "read-file-a", "delete-file-a", "upload-file-b"
         ]
