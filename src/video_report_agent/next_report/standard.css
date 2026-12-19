@@ -24,10 +24,12 @@ nav.report-nav{overscroll-behavior:contain}
 .paper .comparison>div>div{font-size:16px;line-height:1.8}
 .paper .stats>div{min-width:0;padding-inline:8px}
 .paper .stats .caption{margin:0 0 5px}
-.paper .percent>div{display:grid;grid-template-columns:minmax(100px,24%) 1fr;gap:22px;align-items:center;margin:13px 0}
+/* All rows share the value column so a longer number never shortens its scale. */
+.paper .percent{display:grid;grid-template-columns:minmax(100px,24%) minmax(0,1fr) fit-content(40%);gap:13px 22px}
+.paper .percent>div{grid-column:1/-1;display:grid;grid-template-columns:minmax(100px,24%) minmax(0,1fr);grid-template-columns:subgrid;column-gap:inherit;align-items:center}
 .percent dt{font-weight:600}
-.percent dd{display:flex;align-items:center;gap:14px;justify-content:flex-end;font-variant-numeric:tabular-nums;color:var(--heading)}
-.percent meter{appearance:none;order:-1;flex:1;min-width:0;height:10px;background:var(--line);border:0;border-radius:5px}
+.percent dd{display:grid;grid-column:2/-1;grid-template-columns:minmax(0,1fr) 5em;grid-template-columns:subgrid;align-items:center;gap:14px;text-align:right;font-variant-numeric:tabular-nums;color:var(--heading)}
+.percent meter{appearance:none;order:-1;width:100%;min-width:0;height:10px;background:var(--line);border:0;border-radius:5px}
 .percent meter::-webkit-meter-bar{height:10px;background:var(--line);border:none}
 .percent meter::-webkit-meter-optimum-value{background:var(--blue);border-radius:5px}
 .percent meter::-moz-meter-bar{background:var(--blue)}
@@ -51,7 +53,9 @@ nav.report-nav{overscroll-behavior:contain}
  .paper .evidence-topic h3{margin:0 0 5px}
  .paper .definitions>div{grid-template-columns:1fr;gap:5px}
  .paper .comparison{grid-template-columns:1fr}
- .paper .percent>div{grid-template-columns:1fr;gap:3px}
+ .paper .percent{grid-template-columns:minmax(0,1fr) fit-content(40%);column-gap:14px}
+ .paper .percent>div{grid-template-columns:1fr;grid-template-columns:subgrid;row-gap:3px}
+ .percent dt,.percent dd{grid-column:1/-1}
  .paper .stats{grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:16px 0}
  .paper .stats .stat{border-left:none}
  .paper .stats .value{font-size:24px}

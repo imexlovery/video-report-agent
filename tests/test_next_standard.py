@@ -385,6 +385,30 @@ def test_long_category_reflow_never_drops_items():
     assert r.count(f'data-source-units="{V}"') == 9
 
 
+def test_percent_scale_is_independent_of_label_length():
+    values = ["0%", "9.125%", "85%", "86.1%", "100％"]
+    rows = "".join(
+        f'<div data-source-units="{V}"><dt>版本{i}</dt><dd>{value}</dd></div>'
+        for i, value in enumerate(values)
+    )
+    article = parse(START + f'<dl class="percent">{rows}</dl>')
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        page = browser.new_page(offline=True)
+        page.set_content(render_standard(article, public=True))
+        assert page.locator(".percent dd").all_text_contents() == values
+        for width in (920, 390):
+            page.set_viewport_size({"width": width, "height": 900})
+            tracks = page.locator(".percent meter").evaluate_all(
+                """nodes => nodes.map(m => {
+                    const {left, width} = m.getBoundingClientRect();
+                    return [left, width, m.value, m.max];
+                })"""
+            )
+            assert [v for _, _, v, _ in tracks] == [0, 9.125, 85, 86.1, 100]
+            assert tracks[0][1] > 100
+            assert all((x, w, limit) == (*tracks[0][:2], 100) for x, w, _, limit in tracks)
+
+
 def test_ambiguous_percent_and_deep_structure():
     html = render_standard(parse(START + group("percent", 2, "2<br>5%")))
     assert "<meter" not in html and "2<br>5%" in html
