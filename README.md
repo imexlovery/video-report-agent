@@ -106,6 +106,6 @@ Next 的[工具和检查方式](docs/report-runtime.md#任务权限与交付检�
 
 - [CLI 使用指南](docs/cli.md) · <a name="选择字幕与转写来源"></a>[字幕与转写来源](docs/cli.md#选择字幕与转写来源) · <a name="统一链接检查与用户电脑取材"></a>[链接检查和本机取材](docs/cli.md#统一链接检查与用户电脑取材) · <a name="抖音与小红书取材"></a>[抖音与小红书取材](docs/cli.md#抖音与小红书取材)
 - <a name="术语纠错的搜索服务配置"></a>[术语搜索配置](docs/cli.md#术语纠错的搜索服务配置) · <a name="运行与数据约定"></a>[运行与数据](docs/cli.md#运行与数据约定)
-- [Core 项目文档](docs/README.md) · [报告评测](evals/report-review/README.md)
+- [Core 项目文档](docs/README.md) · [报告评测](evals/report-review/README.md) · [评测临时文件](docs/report-evaluation.md#评测下载与留存)
 
 公开 Core 维护生成流水线和报告 Skill，网站、账户与额度由独立的 Web Service 维护。

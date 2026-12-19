@@ -107,6 +107,6 @@ For development, [enable Git hooks and reproduce CI checks](docs/ci.md) (Chinese
 
 - [CLI guide](docs/cli.en.md) · <a name="choose-subtitle-and-transcript-sources"></a>[Subtitle and transcript sources](docs/cli.en.md#choose-subtitle-and-transcript-sources) · <a name="unified-source-access"></a>[Link checks and local acquisition](docs/cli.en.md#unified-source-access) · <a name="douyin-and-xiaohongshu-acquisition"></a>[Douyin and Xiaohongshu acquisition](docs/cli.en.md#douyin-and-xiaohongshu-acquisition)
 - <a name="configure-search-for-term-correction"></a>[Search for term correction](docs/cli.en.md#configure-search-for-term-correction) · <a name="runtime-and-data"></a>[Runtime and data](docs/cli.en.md#runtime-and-data)
-- [Core documentation (Chinese)](docs/README.md) · [Report evaluation](evals/report-review/README.md)
+- [Core documentation (Chinese)](docs/README.md) · [Report evaluation](evals/report-review/README.md) · [Temporary evaluation files](docs/report-evaluation.md#评测下载与留存)
 
 Public Core maintains the generation pipeline and report Skill. A separate web service runs the website and manages accounts and credits.

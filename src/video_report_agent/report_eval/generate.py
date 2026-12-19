@@ -9,6 +9,7 @@ import time
 from ..pi import SKILL, PiRunner
 from ..usage import call_costs
 from .judge import load, save
+from .scratch import scratch_env
 
 
 def produce(v, root, folder, row, adapter, video):
@@ -57,14 +58,16 @@ def produce(v, root, folder, row, adapter, video):
                 "type": spec["type"],
                 "settings": settings,
             }
-            result = subprocess.run(
-                [str(adapter)],
-                input=json.dumps(payload),
-                text=True,
-                cwd=run,
-                capture_output=True,
-                timeout=1800,
-            )
+            with scratch_env(folder) as env:
+                result = subprocess.run(
+                    [str(adapter)],
+                    input=json.dumps(payload),
+                    text=True,
+                    cwd=run,
+                    env=env,
+                    capture_output=True,
+                    timeout=1800,
+                )
             if result.returncode:
                 raise RuntimeError(f"视频适配器异常退出 {result.returncode}")
             receipt = load(run / "generation.json")

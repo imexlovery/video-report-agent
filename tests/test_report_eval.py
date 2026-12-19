@@ -248,8 +248,11 @@ def test_native_adapter_gets_video_without_reference_and_no_fake_transcript(tmp_
     video.write_bytes(b"synthetic video contract")
     adapter = tmp_path / "adapter"
     adapter.write_text("""#!/usr/bin/env python3
-import json,sys
+import json,os,sys
 from pathlib import Path
+scratch=Path(os.environ["VREPORT_EVAL_TMP"])
+(scratch/"clip.mp4").write_bytes(b"clip")
+Path("scratch.txt").write_text(str(scratch))
 payload=json.load(sys.stdin)
 assert set(payload)=={'video','output','type','settings'}
 assert Path(payload["video"]).read_bytes()==b"synthetic video contract"
@@ -273,6 +276,9 @@ Path("generation.json").write_text(json.dumps(dict(status="complete",usage={"tok
         normalize(load(manifest), tmp_path)
     assert not out.exists()
     assert main([*args, "--generate"]) == 1
+    scratch_dirs = {Path(f.read_text()) for f in out.rglob("scratch.txt")}
+    assert len(scratch_dirs) == 2 and not any(d.exists() for d in scratch_dirs)
+    assert video.read_bytes() == b"synthetic video contract"
     n, p = load(out / "results.json")
     assert n["generation"]["usage"]["tokens"] == 123
     assert not n["has_input"] and p["has_input"]

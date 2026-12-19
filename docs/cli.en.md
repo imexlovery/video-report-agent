@@ -209,3 +209,5 @@ uv lock --check
 ```
 
 Callers use the packaged Skill by default. Experiments can select a complete directory through `PiRunner(skill_dir=...)` or the Worker environment variable `VIDEO_REPORT_SKILL_DIR`. Accounts, credits, queues and website deployment belong to the separate Web Service; public Core maintains generation capabilities.
+
+For custom evaluations, use `uv run python -m video_report_agent.report_eval.scratch -- python path/to/script.py` and write disposable media to `VREPORT_EVAL_TMP`. The directory is removed on exit. Keep frozen inputs and evidence outside it. See [evaluation storage](report-evaluation.md#评测下载与留存).

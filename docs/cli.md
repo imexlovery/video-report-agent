@@ -248,3 +248,5 @@ uv lock --check
 ```
 
 调用方默认使用包内 Skill；实验时可通过 `PiRunner(skill_dir=...)` 或 Worker 环境变量 `VIDEO_REPORT_SKILL_DIR` 选择完整 Skill 目录。账户、额度、队列和网站部署属于独立 Web Service，公开 Core 只维护生成能力。
+
+自编评测脚本可用 `uv run python -m video_report_agent.report_eval.scratch -- python 脚本路径`，将临时下载写到 `VREPORT_EVAL_TMP`，退出时自动回收。冻结输入和结果留在目录外。详见[评测下载与留存](report-evaluation.md#评测下载与留存)。
