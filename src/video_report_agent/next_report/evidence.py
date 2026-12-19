@@ -72,8 +72,8 @@ class Evidence:
                 raise ValueError(f"冲突指向无效，见 {obs.id}")
 
     @staticmethod
-    def writing_rules(*, standard=False, original=False, chronological=False) -> str:
-        if standard and original and chronological:
+    def writing_rules(*, standard=False, original=False) -> str:
+        if standard and original:
             rules = Path(__file__).with_name("chronological.txt").read_text().strip()
         else:
             rules = Path(__file__).with_name("writing.txt").read_text()
@@ -82,16 +82,7 @@ class Evidence:
                 rules = rules.rsplit("\n\n", 1)[0]
         if standard:
             mode = "light.txt" if original else "standard.txt"
-            format_rules = Path(__file__).with_name(mode).read_text()
-            if original:
-                if chronological:
-                    # Omit the thematic introduction for chronological reading.
-                    format_rules = format_rules.split("\n\n", 1)[1]
-                    lead = "交代全片范围"
-                else:
-                    lead = "写出具体发现和意义。逐项对照时改为交代范围，答案留在各项内"
-                format_rules = format_rules.format(lead=lead)
-            rules += "\n\n" + format_rules
+            rules += "\n\n" + Path(__file__).with_name(mode).read_text()
         if original:
             rules += (
                 "回读导语和各节，检查相邻句里重复的“我”。主语清楚时直接接动作或结果，"

@@ -439,8 +439,7 @@ class Original:
                             "长段连听，难辨处单独核实。画面没有变化就不反复采集。"
                             "也可用 every 或 at 配合 excerpt 分布试听，不推断未读的经过。"
                         )
-        chronological = self.hosted and not brief
-        if not chronological:
+        if brief:
             text += "标题直接写发现或动作，确有疑问才问，别连续设问。"
         text += (
             "用日常话讲清谁做了什么、结果怎样。换人、换对象或换轮次就点明，少用含混的代词。"
@@ -448,11 +447,6 @@ class Original:
             "难处先用原例讲清中间一步，再给术语。宁删重复，不省因果。"
             "交稿前顺读一遍，删去预告、套话和重复表态。"
         )
-        if self.movie.duration > 3600 and not brief and not chronological:
-            text += (
-                "无需逐项对照的长片写成连贯特稿。保留各条主线，把后来出现的反驳和条件接回原判断。"
-                "对谈写清各自处境和回应，少写转述套语。同一情节选最能说明问题的时刻定位。"
-            )
         if self.reads:
             audio = [pair for r in self.reads for pair in r.get("audio", [])]
             audio += [[r["audio_start"], r["end"]] for r in self.reads if "audio_start" in r]

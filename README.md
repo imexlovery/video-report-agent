@@ -80,7 +80,7 @@ uv run video-report-next --provider openai-codex --model gpt-6.3-astra --thinkin
 
 打开 `runs/original/report.html` 阅读。精读时加 `--stills`，允许 Astra 选取看过的画面插入正文。加 `--review-player` 会另存 `review.html`，在浏览器里选回同一份 MP4，点击段落即可回看对应片段。想要无图速览，单独加 `--brief`。
 
-只处理允许交给模型的素材。Codex 通过本地播放器按需发送音频和画面。改用 [Responses API](docs/report-runtime.md#让-astra-自主读一个-mp4) 会产生 API 费用。该渠道的原片精读按视频讲述顺序组织，保留分组和各项定位。默认上传视频，选择 `--video-execution client` 时由 FFmpeg 按 Astra 的请求提供指定音画，原片留在本地。
+只处理允许交给模型的素材。Astra 原片精读按视频讲述顺序组织，保留分组和各项定位。Codex 通过本地播放器按需发送音频和画面。改用 [Responses API](docs/report-runtime.md#让-astra-自主读一个-mp4) 会产生 API 费用，默认上传视频，选择 `--video-execution client` 时由 FFmpeg 按 Astra 的请求提供指定音画，原片留在本地。
 
 <a name="报告流程中可选的工具与能力"></a>
 

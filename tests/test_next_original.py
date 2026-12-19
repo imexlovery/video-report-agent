@@ -173,21 +173,23 @@ def test_source_pacing_does_not_assume_local_limits_on_server(movie):
     assert "bookmark" not in local.instructions(True, False)
     server = Original(long, True).instructions(True)
     assert "video_read" in server and "特稿" not in server
-    assert "特稿" in local.instructions(True)
+    assert "特稿" not in local.instructions(True)
     assert all(x not in server for x in ("movie.watch", "倍速", "excerpt", "ranges"))
 
 
-@pytest.mark.parametrize("client", [True, False])
+@pytest.mark.parametrize("route", ["watch", "client", "server"])
 @pytest.mark.parametrize("seconds", [90, 3900])
-def test_video_read_standard_follows_original_order(tmp_path, movie, client, seconds):
+def test_original_standard_follows_original_order(tmp_path, movie, route, seconds):
     from video_report_agent.next_report.evidence import Evidence
     from video_report_agent.report_runtime.agent import Writer
 
+    hosted, client = route != "watch", route == "client"
     s = Session(
-        tmp_path, None, config.ASTRA, "low", native=True, provider=config.RESPONSES,
+        tmp_path, None, config.ASTRA, "low", native=True,
+        provider=config.RESPONSES if hosted else config.CODEX,
         client_video=client, strategy="agent",
     )
-    s.original = Original(Movie(movie.path, seconds, 640, 360), True, stills=True, client=client)
+    s.original = Original(Movie(movie.path, seconds, 640, 360), hosted, stills=True, client=client)
     s.media = [dict(type="original_mp4", source=s.original)]
     writer = Writer(s, repair=True)
     first = writer.prompt(4)
@@ -201,7 +203,9 @@ def test_video_read_standard_follows_original_order(tmp_path, movie, client, sec
         assert "概览帧没拍清" in text and "单人自述保持第一人称视角" in text
         assert "候选配图另记全片整数秒" in text and "与字幕和解说分开" in text
         assert "图注只写该帧可见" in text and "仍无把握就舍图" in text
-        assert "data-source-units" in text and "video_read" in text
+        assert "data-source-units" in text
+        assert ("video_read" in text) == hosted and ("movie.watch" in text) != hosted
+        assert "各级标题以短语或陈述句为主" in text
         assert "标在正文上" in text and "配图数量由内容决定" in text
         assert "still-pair" in text and '用 "visual"' in text and 'class="route"' in text
         assert "不代人自称" in text and "不把相邻发言拼成承诺或因果" in text
@@ -1554,7 +1558,7 @@ def test_light_original_keeps_frame_checks_and_reflows_only_embedded_images(
     article = s.run(None, video=movie.path, original=True, stills=True, attribution=ORIGIN)
     assert s.stages[0]["missing_frames"] == [5]
     prompt = (s.output / "request-1.txt").read_text()
-    assert "逐项对照时改为交代范围，答案留在各项内" in prompt
+    assert "交代全片范围" in prompt and "具体发现和意义" not in prompt
     assert "轻量图文精读" in prompt and "still-side" in prompt and "viewpoints" not in prompt
     html = (s.output / "report.html").read_text()
     assert 'class="masthead"' in html and "原片 00:20" in html and "分钟读完" in html
@@ -1711,8 +1715,8 @@ def test_long_original_preserves_frames_without_repeated_columns(tmp_path, movie
     result = s.run(None, video=movie.path, original=True, stills=True)
     html = (s.output / "report.html").read_text()
     prompt = (s.output / "request-1.txt").read_text()
-    assert "原片 01:05:00" in html and "无需逐项对照的长片按读者" in prompt
-    assert "无需逐项对照的长片写成连贯特稿" in prompt
+    assert "原片 01:05:00" in html and "沿用原片讲述和展示的顺序" in prompt
+    assert "按读者的问题" not in prompt and "连贯特稿" not in prompt
     assert "优先保留原顺序和分组" in prompt and "原编号、名称和适用版本" in prompt
     assert "原问题或任务、已知条件和所求" in prompt and "清晰原帧" in prompt
     assert html.count('class="moment"') == len(seconds)
@@ -1864,7 +1868,7 @@ def test_light_comparison_metrics_and_steps_keep_the_reading_order(tmp_path, mov
     from video_report_agent.next_report.light import render_light
     from video_report_agent.next_report.render import Article
 
-    order = Evidence.writing_rules(standard=True, original=True, chronological=True)
+    order = Evidence.writing_rules(standard=True, original=True)
     assert '<dl class="comparison">' in order and '<ol class="steps">' in order
     pair = (
         '<div data-source-units="5"><dt>启动前</dt><dd>灯灭。</dd></div>'
