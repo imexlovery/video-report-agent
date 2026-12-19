@@ -87,7 +87,9 @@ class Evidence:
                 if chronological:
                     # Omit the thematic introduction for chronological reading.
                     format_rules = format_rules.split("\n\n", 1)[1]
-                lead = "交代全片范围" if chronological else "写出具体发现和意义"
+                    lead = "交代全片范围"
+                else:
+                    lead = "写出具体发现和意义。逐项对照时改为交代范围，答案留在各项内"
                 format_rules = format_rules.format(lead=lead)
             rules += "\n\n" + format_rules
         if original:

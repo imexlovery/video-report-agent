@@ -450,7 +450,7 @@ class Original:
         )
         if self.movie.duration > 3600 and not brief and not chronological:
             text += (
-                "长片写成连贯特稿。保留各条主线，把后来出现的反驳和条件接回原判断。"
+                "无需逐项对照的长片写成连贯特稿。保留各条主线，把后来出现的反驳和条件接回原判断。"
                 "对谈写清各自处境和回应，少写转述套语。同一情节选最能说明问题的时刻定位。"
             )
         if self.reads:

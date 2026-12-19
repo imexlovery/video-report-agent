@@ -196,6 +196,7 @@ def test_video_read_standard_follows_original_order(tmp_path, movie, client, sec
     assert "5 绿灯亮起" in resumed
     for text in (first, resumed):
         assert "沿用原片讲述和展示的顺序" in text and "每项单独绑定" in text
+        assert "优先保留原顺序和分组" in text and "原编号、名称和适用版本" in text
         assert "交代全片范围" in text and "具体发现和意义" not in text
         assert "概览帧没拍清" in text and "单人自述保持第一人称视角" in text
         assert "候选配图另记全片整数秒" in text and "与字幕和解说分开" in text
@@ -1553,7 +1554,7 @@ def test_light_original_keeps_frame_checks_and_reflows_only_embedded_images(
     article = s.run(None, video=movie.path, original=True, stills=True, attribution=ORIGIN)
     assert s.stages[0]["missing_frames"] == [5]
     prompt = (s.output / "request-1.txt").read_text()
-    assert "写出具体发现和意义" in prompt
+    assert "逐项对照时改为交代范围，答案留在各项内" in prompt
     assert "轻量图文精读" in prompt and "still-side" in prompt and "viewpoints" not in prompt
     html = (s.output / "report.html").read_text()
     assert 'class="masthead"' in html and "原片 00:20" in html and "分钟读完" in html
@@ -1709,7 +1710,11 @@ def test_long_original_preserves_frames_without_repeated_columns(tmp_path, movie
     s = session(tmp_path, [(draft, reads)])
     result = s.run(None, video=movie.path, original=True, stills=True)
     html = (s.output / "report.html").read_text()
-    assert "原片 01:05:00" in html and "长片按读者" in (s.output / "request-1.txt").read_text()
+    prompt = (s.output / "request-1.txt").read_text()
+    assert "原片 01:05:00" in html and "无需逐项对照的长片按读者" in prompt
+    assert "无需逐项对照的长片写成连贯特稿" in prompt
+    assert "优先保留原顺序和分组" in prompt and "原编号、名称和适用版本" in prompt
+    assert "原问题或任务、已知条件和所求" in prompt and "清晰原帧" in prompt
     assert html.count('class="moment"') == len(seconds)
     assert html.count('class="split') == 3
     assert html.count('class="split reverse"') == 1
