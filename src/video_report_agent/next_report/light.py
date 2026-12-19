@@ -11,13 +11,51 @@ from .render import _source_rows
 from .standard import _element, _place_media, _sections, _take_intro
 
 
+def _group_frames(body):
+    """Reserve adjacent frame comparisons before assigning space to prose and images."""
+    nodes = iter(enumerate(body))
+    groups = []
+    previous = None
+    sides = []
+    paired = False
+    for index, node in nodes:
+        if node.tag == "h2":
+            sides.clear()
+            paired = False
+        if node.get("class") != "moment":
+            groups.append(node)
+            continue
+        if node.get("data-layout") == "side":
+            sides.append(node)
+        if (
+            not paired
+            and node.get("data-layout") == "pair"
+            and index + 1 < len(body)
+            and body[index + 1].get("data-layout") == "pair"
+            and (previous is None or previous.get("class") != "frame-pair")
+        ):
+            # Prefer the explicit comparison. Never shrink consecutive groups of images.
+            if previous is not None and previous.get("data-layout") == "side":
+                previous.set("data-layout", "compact")
+            for side in sides:
+                side.set("data-layout", "compact")
+            pair = _element("div", "frame-pair")
+            pair.extend((node, next(nodes)[1]))
+            node, paired = pair, True
+        previous = node
+        groups.append(node)
+    return groups
+
+
 def _pair_stills(body):
-    """Keep the reading order intact. Only pair nearby short prose with an actual image."""
+    """Pair nearby short prose with a frame, at most once per section."""
     blocks = []
     reverse = paired_in_section = last_image_was_split = False
-    for node in body:
+    for node in _group_frames(body):
         if node.tag == "h2":
             paired_in_section = False
+        if node.get("class") == "frame-pair":
+            paired_in_section = last_image_was_split = True
         if node.get("class") != "moment":
             blocks.append(node)
             continue

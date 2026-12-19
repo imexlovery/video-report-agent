@@ -202,6 +202,7 @@ def test_video_read_standard_follows_original_order(tmp_path, movie, client, sec
         assert "图注只写该帧可见" in text and "仍无把握就舍图" in text
         assert "data-source-units" in text and "video_read" in text
         assert "标在正文上" in text and "配图数量由内容决定" in text
+        assert "still-pair" in text and '用 "visual"' in text and 'class="route"' in text
         assert "不代人自称" in text and "不把相邻发言拼成承诺或因果" in text
         assert "倒叙" in text and "交替叙事" in text and "口述和画面有冲突" in text
         assert "strong 加粗" in text and "画黄线" in text and "不嵌套" in text
@@ -214,6 +215,7 @@ def test_video_read_standard_follows_original_order(tmp_path, movie, client, sec
     brief = Writer(s, repair=True).prompt(3)
     assert "本片速览" in brief and "沿用原片讲述" not in brief
     assert "候选配图" not in brief and "同秒画面笔记" not in brief
+    assert "still-pair" not in brief and '用 "visual"' not in brief
     assert "画黄线" not in brief
     transcript = Evidence.writing_rules(standard=True)
     assert "合并散落" in transcript and "画黄线" not in transcript
@@ -1569,13 +1571,96 @@ def test_light_original_keeps_frame_checks_and_reflows_only_embedded_images(
     assert 'class="split"' not in plain and "data:image/jpeg" not in plain and "左侧亮起" in plain
 
 
-@pytest.mark.parametrize("kind", ["still", "still-side", "still-compact ", "still still-side"])
+@pytest.mark.parametrize(
+    "kind", ["still", "still-side", "still-compact ", "still still-side", "still-pair"]
+)
 def test_still_layouts_protect_captions_during_text_edits(kind):
     from video_report_agent.report_runtime import factcheck, polish
 
     line = f'<p class="{kind}" data-source-units="unit-000005">亮起<strong>绿灯</strong>。</p>'
     assert not factcheck.eligible(line)
     assert not polish.editable(line)
+
+
+def test_original_frame_pairs_preserve_both_captions_and_image_permissions(
+    tmp_path, movie, monkeypatch
+):
+    from playwright.sync_api import sync_playwright
+
+    from video_report_agent.next_report.light import render_light
+    from video_report_agent.next_report.render import Article
+    from video_report_agent.report_runtime import original
+
+    monkeypatch.setattr(original, "frame", lambda path, t, w: (t + 0.0005, b"frame"))
+    draft = (
+        '{"action":"submit","visual":"比较灯色变化"}\n' + DRAFT + "<h2>指示灯</h2>"
+        '<p class="still-pair" data-source-units="5">灯灭。</p>'
+        '<p class="still-pair" data-source-units="9">灯亮。</p>'
+        '<ol class="route"><li data-source-units="5">启动前</li>'
+        '<li data-source-units="9">启动后</li></ol>'
+        '<dl class="mapping"><div data-source-units="9"><dt>指示灯</dt><dd>绿色</dd></div></dl>'
+    )
+    s = session(tmp_path, [(draft, [READ])])
+    article = s.run(None, video=movie.path, original=True, stills=True)
+    prompt = (s.output / "request-1.txt").read_text()
+    assert "still-pair" in prompt and '用 "visual"' in prompt
+    assert 'class="mapping"' in prompt and "整篇可以不用" in prompt
+    hosted = render_light(article, public=True, allow_stills=True)
+    assert "<script" not in hosted and "比较灯色变化" not in hosted
+    assert Article(hosted, article.source, imported=True).references == article.references
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        page = browser.new_page(offline=True)
+        page.set_content(hosted)
+        assert page.locator(".frame-pair .still-time").all_text_contents() == ["00:05", "00:09"]
+        assert page.locator("ol.route li").all_inner_texts() == ["启动前", "启动后"]
+        assert page.locator("dl.mapping dd").inner_text() == "绿色"
+        for width in (900, 390):
+            page.set_viewport_size(dict(width=width, height=900))
+            rows = page.locator(".frame-pair .moment").evaluate_all(
+                "els => new Set(els.map(e => e.getBoundingClientRect().top)).size"
+            )
+            assert rows == (1 if width == 900 else 2)
+            assert page.locator(".route li").first.evaluate(
+                "el => getComputedStyle(el, '::before').borderLeftWidth"
+            ) == "1px"
+            dt, dd = [page.locator(f".mapping {tag}").bounding_box() for tag in ("dt", "dd")]
+            assert (dt["x"] < dd["x"]) if width == 900 else (dt["y"] < dd["y"])
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    for keep in (False, True):
+        article.stills.pop("unit-000009", None)
+        plain = render_light(article, public=True, allow_stills=keep)
+        assert 'class="frame-pair"' not in plain and plain.count('class="still-image"') == int(keep)
+        assert "灯亮。" in plain and "灯灭。" in plain
+
+
+@pytest.mark.parametrize(
+    "content, expected",
+    [
+        ("side pair pair", ["compact", "frame-pair"]),
+        ("side chapter pair pair", ["compact", "frame-pair"]),
+        ("pair pair chapter pair pair", ["frame-pair", "pair", "pair"]),
+        ("pair pair chapter pair side", ["frame-pair", "pair", "split"]),
+        ("pair chapter pair", ["pair", "pair"]),
+        ("pair pair side", ["frame-pair", "compact"]),
+    ],
+)
+def test_frame_pairs_compete_with_side_images_without_losing_frames(content, expected):
+    from xml.etree import ElementTree as ET
+
+    from video_report_agent.next_report.light import _pair_stills
+
+    body = ET.Element("root")
+    for kind in content.split():
+        if kind == "chapter":
+            ET.SubElement(body, "h2").text = "后续"
+            continue
+        if kind == "side":
+            ET.SubElement(body, "p").text = "观察状态。"
+        ET.SubElement(body, "div", {"class": "moment", "data-layout": kind})
+    frames = body.findall("div")
+    _pair_stills(body)
+    assert body.findall(".//div[@class='moment']") == frames
+    assert [n.get("data-layout") or n.get("class") for n in body.findall("div")] == expected
 
 
 @pytest.mark.parametrize("brief", [True, False])

@@ -18,7 +18,7 @@ BINDABLE = set("h3 article p li div tr th td pre blockquote dd dt table ol ul fi
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
         "param", "source", "track", "wbr"}
 DECORATION = {"meta", "section-time", "num"}
-STILL_LAYOUTS = {"still-side": "side", "still-compact": "compact"}
+STILL_LAYOUTS = {"still-side": "side", "still-compact": "compact", "still-pair": "pair"}
 MEDIA_CLASSES = {"diagram", "still", *STILL_LAYOUTS}
 COMPONENTS = {"callout", "keyline", "stat", "value", "mapping-row", "mapping-arrow"}
 PARENTS = {

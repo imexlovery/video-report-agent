@@ -822,6 +822,12 @@ class Writer:
                 + "\n".join(f"{i} {line}" for i, line in enumerate(lines, 1))
             )
         if not s.brief and not self.draft and not self.rejected:
+            if s.original:
+                rules.append(
+                    '交稿前检查读者最需要对照、逐项查找或追踪变化的一处。带稿动作 JSON 用 "visual" '
+                    "简记这处关系及所选组件，正文在对应位置直接用上。若连贯叙述更清楚，"
+                    "简记理由并保留原句。无需额外调用，正文不写选择过程。"
+                )
             closing = "" if chronological else (
                 "交稿前从片尾倒查各条主线，缺的回应、反例、限制和后果补回相应段落。"
             )

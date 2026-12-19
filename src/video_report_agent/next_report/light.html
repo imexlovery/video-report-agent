@@ -109,6 +109,24 @@ main[data-mode=standard] ol.steps{padding-left:2em}
 main[data-mode=standard] ol.steps>li{padding-left:.5em;break-inside:avoid}
 main[data-mode=standard] ol.steps>li::marker{font:500 14px var(--mono)}
 main[data-mode=standard] ol.steps>li+li{border-top:1px solid var(--line);padding-top:10px}
+main[data-mode=standard] ol.route{list-style:none;padding:0;margin:20px 0 24px}
+.route>li{position:relative;padding-left:24px}
+.route>li+li{margin-top:12px}
+.route>li::before{content:"";position:absolute;left:4px;top:.9em;bottom:calc(-.9em - 12px);border-left:1px solid var(--line)}
+.route>li:last-child::before{display:none}
+.route>li::after{content:"";position:absolute;left:1px;top:calc(.9em - 3px);width:7px;height:7px;background:var(--muted);border-radius:50%}
+main[data-mode=standard] dl.mapping{border:0}
+dl.mapping>div{grid-template-columns:minmax(6em,26%) minmax(0,1fr);gap:16px;padding:10px 0}
+dl.mapping dt{color:var(--ink);font-size:16px}
+dl.mapping dd{border-left:2px solid var(--line);padding-left:16px}
+@container (max-width:480px){
+  dl.mapping>div{grid-template-columns:1fr;gap:3px}
+  dl.mapping dd{border-left:0;padding:0}
+}
+@container (min-width:520px){
+  .frame-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:20px 0}
+  .frame-pair .moment{margin:0}
+}
 img{display:block;width:100%;height:auto}
 .moment,figure{margin:18px 0 22px}
 .still-image{border-radius:9px;box-shadow:0 0 0 1px #1a285617}
@@ -166,7 +184,7 @@ body:has(dialog[open]){overflow:hidden}
 @media(max-width:370px){body{font-size:16px}.masthead{font-size:11px}.brand{font-size:15px}h2{font-size:20px}}
 @media print{
   .report-theme-toggle,dialog{display:none}
-  .moment,figure,.split{break-inside:avoid}
+  .moment,figure,.split,.frame-pair{break-inside:avoid}
   h2{break-after:avoid}
   body{font-size:12pt}
   section{padding:12px 0 8px}
