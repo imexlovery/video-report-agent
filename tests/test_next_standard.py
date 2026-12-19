@@ -40,6 +40,7 @@ def test_editor_is_preloaded_and_not_the_full_template(tmp_path, model):
     prompt = calls[0][0]
     assert prompt.count("单人自述保持第一人称视角") == 1
     assert prompt.count(T) == 1 and "viewpoints" in prompt and "definitions" in prompt
+    assert '<dl class="pairs">' in prompt and '<strong class="diff">' in prompt
     assert "<style>" not in prompt
     assert "只输出语义 HTML 正文片段" not in prompt
     page = (s.output / "report.html").read_text()
@@ -64,6 +65,7 @@ def test_brief_keeps_its_previous_reader(tmp_path, model):
     s.run(T)
     assert calls[0][0].count("单人自述保持第一人称视角") == 1
     assert "viewpoints" not in calls[0][0] and "本次为速览" in calls[0][0]
+    assert 'class="pairs"' not in calls[0][0] and 'class="diff"' not in calls[0][0]
     assert 'class="paper"' not in (s.output / "report.html").read_text()
 
 
@@ -201,6 +203,7 @@ def test_all_items_are_preserved_with_bindings(count):
         '<dl class="definitions"><div><dt>空</dt></div></dl>',
         '<dl class="viewpoints"><div><dt>人</dt><dd> </dd></div></dl>',
         '<dl class="metrics"><div>遗落文本<dt>金额</dt><dd>30</dd></div></dl>',
+        '<dl class="pairs"><div><dt>条件</dt><dd> </dd></div></dl>',
         "<div><h2>嵌套标题</h2></div>",
     ],
 )
@@ -254,6 +257,10 @@ def test_real_browser_theme_sources_times_and_reflow():
             assert p.locator(".comparison h3").count() == 2
             assert p.locator(".evidence-body").count() == 3
             assert p.locator(".stats .value").count() == 3
+            positions = p.locator(".stats .value").evaluate_all(
+                "nodes => nodes.map(e => e.getBoundingClientRect().y)"
+            )
+            assert len(set(positions)) == (3 if width == 390 else 1)
             assert (
                 p.locator(".branches>ul>li").evaluate(
                     "el => getComputedStyle(el,'::before').borderTopWidth"
@@ -383,6 +390,48 @@ def test_long_category_reflow_never_drops_items():
     )
     assert "categories-detailed" in r and r.count('class="category"') == 9
     assert r.count(f'data-source-units="{V}"') == 9
+
+
+def test_light_reader_keeps_unclassified_lists_and_plain_emphasis():
+    source = Evidence(T)
+    source.original_duration = 110
+    draft = (
+        START + '<dl class="pairs"><dt>状态</dt>'
+        '<dd><strong class="diff">已完成</strong></dd></dl>'
+    )
+    article = Article(draft, source, imported=False, standard=True)
+    assert "<dl><dt>状态</dt><dd><strong>已完成</strong></dd></dl>" in article.html
+
+
+def test_local_comparisons_use_the_width_of_their_parent_and_preserve_sources():
+    pairs = group("pairs", 3, "约 12 秒")
+    draft = (
+        START
+        + f'<ul class="branches"><li data-source-units="{U}">试用记录{pairs}</li></ul>'
+        + group("comparison", 2, "设置" + pairs, uid=U)
+        + '<table><tr><th scope="row">范围</th>'
+        + f'<td data-source-units="{V}"><strong class="diff other" style="display:none">'
+        + "仅当前页</strong></td></tr></table>"
+        + group("pairs", 5)
+    )
+    article = parse(draft)
+    html = render_standard(article, public=True)
+    assert '<strong class="diff">仅当前页</strong>' in html
+    assert "<script" not in html and 'style="display:none"' not in html
+    assert Article(html, article.source, imported=True).references == article.references
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        page = browser.new_page(offline=True)
+        page.set_content(html)
+        for width in (1440, 390):
+            page.set_viewport_size({"width": width, "height": 900})
+            values = page.locator(".pairs dd").all_text_contents()
+            assert values == ["约 12 秒"] * 9 + ["这是说明"] * 5
+            assert page.locator(".pairs").evaluate_all(
+                """groups => groups.map(dl => new Set(
+                    [...dl.children].map(el => el.getBoundingClientRect().top)
+                ).size)"""
+            ) == [1 if width == 1440 else 3, 3, 3, 5]
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
 def test_percent_scale_is_independent_of_label_length():

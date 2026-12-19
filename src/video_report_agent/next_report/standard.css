@@ -24,6 +24,12 @@ nav.report-nav{overscroll-behavior:contain}
 .paper .comparison>div>div{font-size:16px;line-height:1.8}
 .paper .stats>div{min-width:0;padding-inline:8px}
 .paper .stats .caption{margin:0 0 5px}
+.paper dl.stats{container:metrics / inline-size}
+@container metrics (width < 28em){
+ .paper .stats:has(>.stat:nth-child(3))>.stat{grid-column:1/-1;display:flex;align-items:baseline;justify-content:space-between;gap:12px;border:0;padding:0;text-align:left}
+ .paper .stats:has(>.stat:nth-child(3)) .caption{margin:0;color:var(--ink);font-size:16px}
+ .paper .stats:has(>.stat:nth-child(3)) .value{text-align:right;font-size:21px}
+}
 /* All rows share the value column so a longer number never shortens its scale. */
 .paper .percent{display:grid;grid-template-columns:minmax(100px,24%) minmax(0,1fr) fit-content(40%);gap:13px 22px}
 .paper .percent>div{grid-column:1/-1;display:grid;grid-template-columns:minmax(100px,24%) minmax(0,1fr);grid-template-columns:subgrid;column-gap:inherit;align-items:center}

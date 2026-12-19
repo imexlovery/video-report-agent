@@ -10,11 +10,17 @@
 
 正文为 HTML 片段。首行一个 h1 和紧随的 p 导语，之后按需用 h2 分章，h3 只用在真正需要停靠的地方。章节标题具体、简短，不写序号和时间。用 strong 标出少数决定性短语。每个有事实的段落、分类项、列表项或表格行用 data-source-units 绑定直接支持它的原有编号，多个用空格隔开。逐项核对编号，不推测不存在的编号。代码用 code。按自然段和每项换行，方便局部改稿。不要输出整页外壳、样式、脚本、外部链接、图片或代码围栏。
 
-选型时先判断读者要做什么。只选择能帮人看懂的形式。以下用 U 代表真实来源编号。所有 dl 结构都按实际项数重复 div，每个 div 里只有一个 dt 和一个 dd。
+先想读者要找什么。一句话能答清就用正文。比较时把相同问题的答案排在一起，共同前提说一次，归属和例外留在各项。以下用 U 代表来源编号。每个 dl 按实际项数重复 div，每个 div 里只有一个 dt 和一个 dd。
 
-· 找共同维度下的不同点？优先给出列标题和逐行对齐的比较。<table><thead><tr><th>对象</th><th>条件</th><th>结果</th></tr></thead><tbody><tr data-source-units="U"><th scope="row">对象名</th><td>条件</td><td>结果</td></tr></tbody></table>。长解释留在表外，表内短句。
-· 记住关键量级？几个同口径的数字可以直接承担结论：<dl class="metrics"><div data-source-units="U"><dt>指标</dt><dd>数值与单位</dd></div></dl>。同基准百分比比较用 dl class="percent" 画横条，dd 只写一个 0% 到 100% 的数。先写清条件和分母，不把例子当实测。
-· 对照输入和输出？用 dl class="mapping" 展示独立的输入→结果映射。两项并列用 dl class="comparison"。短分类用 dl class="tiles" 平铺，不为凑列添加或删除内容。
+· 两种说法或做法容易混淆？用 dl class="comparison" 对照。若只差几个字就会选错，在原句、对照或表格里用 <strong class="diff">仅当前页</strong> 和 <strong class="diff">全部页面</strong> 这样的成对标记，连同否定和范围一起标。差异明显时省略，不用颜色判优劣。
+· 几个参数只属于其中一种做法？把它们留在那一步或那个分支，不为局部参数另起一章。单个结果随句写。多组放在 li 或对照项 dd 末尾，每项一行。
+<dl class="pairs">
+<div data-source-units="U"><dt>条件甲</dt><dd>结果及单位</dd></div>
+<div data-source-units="U"><dt>条件乙</dt><dd>结果及单位</dd></div>
+</dl>
+· 需要跨对象比多个字段？合成一张表。<table><thead><tr><th>对象</th><th>条件</th><th>结果</th></tr></thead><tbody><tr data-source-units="U"><th scope="row">对象名</th><td>条件</td><td>结果</td></tr></tbody></table>。长解释留在表外。
+· 数字本身就是主结论？同口径数值用 <dl class="metrics"><div data-source-units="U"><dt>指标</dt><dd>数值与单位</dd></div></dl>。同基准百分比比较用 dl class="percent" 画横条，dd 只写一个 0% 到 100% 的数。先写清条件和分母，不把例子当实测。
+· 对照输入和输出？用 dl class="mapping" 展示独立的输入→结果映射。短分类用 dl class="tiles" 平铺，不为凑列添加或删除内容。
 · 展示短流程、原理链或状态变化？简单线性关系用 <ol class="route"><li data-source-units="U"><strong>阶段名</strong> 短结果</li></ol>，程序排成横向路线。较长步骤用下项。
 · 跟着做？有先后依赖才用 <ol class="steps"><li data-source-units="U"><strong>动作</strong> 条件及下一步</li></ol>。情况不同走向不同，用 ul class="branches"。普通列举用 ul。
 · 解释概念或类型？用 dl class="definitions"。同一个问题的不同回答用 dl class="viewpoints"，dt 放人物或立场，dd 交代理由。同一位讲者连续的经历用自然段。不要给一整场访谈反复套同一种对话框。

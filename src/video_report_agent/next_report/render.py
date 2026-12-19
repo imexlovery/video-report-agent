@@ -175,8 +175,9 @@ class Article(HTMLParser):
         if self.standard:
             from .standard import component_for
 
-            component = component_for(tag, classes)
-            if tag == "p" and self.source.original_duration is not None:
+            light = self.source.original_duration is not None
+            component = component_for(tag, classes, light=light)
+            if tag == "p" and light:
                 for name, layout in STILL_LAYOUTS.items():
                     if name in classes:
                         component = "still"

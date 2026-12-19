@@ -19,18 +19,22 @@ COMPONENTS = {
         "evidence",
         "viewpoints",
         "comparison",
+        "pairs",
         "metrics",
         "percent",
         "mapping",
         "tiles",
     ),
     "p": ("callout", "keyline", "diagram", "still"),
+    "strong": ("diff",),
     "ul": ("branches",),
     "ol": ("route", "steps"),
 }
 
 
-def component_for(tag, classes):
+def component_for(tag, classes, *, light=False):
+    if light:
+        classes = classes - {"pairs", "diff"}
     return next((item for item in COMPONENTS.get(tag, ()) if item in classes), "")
 
 
