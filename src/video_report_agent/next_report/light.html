@@ -88,6 +88,27 @@ li::marker{color:var(--blue);font-weight:650;font-variant-numeric:tabular-nums}
   dl>div{grid-template-columns:1fr;gap:3px}
   th,td{padding:9px 8px}
 }
+/* Keep short comparisons in the text flow, without cards or extra headings. */
+main[data-mode=standard] dl.comparison dt{font-size:16px;color:var(--heading)}
+main[data-mode=standard] dl.metrics>div{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:9px 0}
+main[data-mode=standard] dl.metrics dt{font-size:15px;font-weight:450;color:var(--muted)}
+main[data-mode=standard] dl.metrics dd{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums;text-align:right}
+@container (min-width:520px){
+  main[data-mode=standard] dl:is(.comparison,.metrics):has(>div:nth-child(2):last-child),
+  main[data-mode=standard] dl.metrics:has(>div:nth-child(3):last-child){
+    display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);
+    margin:22px 0;border:0;break-inside:avoid;
+    &>div{display:grid;grid-template-columns:minmax(0,1fr);grid-row:span 2;grid-template-rows:subgrid;gap:0;border:0;padding:0 20px}
+    &>div+div{border-left:1px solid var(--line)}
+    &>div:first-child{padding-left:0}
+    &>div:last-child{padding-right:0}
+    &>div>dd{margin-top:3px;text-align:left}
+  }
+}
+main[data-mode=standard] ol.steps{padding-left:2em}
+main[data-mode=standard] ol.steps>li{padding-left:.5em;break-inside:avoid}
+main[data-mode=standard] ol.steps>li::marker{font:500 14px var(--mono)}
+main[data-mode=standard] ol.steps>li+li{border-top:1px solid var(--line);padding-top:10px}
 img{display:block;width:100%;height:auto}
 .moment,figure{margin:18px 0 22px}
 .still-image{border-radius:9px;box-shadow:0 0 0 1px #1a285617}

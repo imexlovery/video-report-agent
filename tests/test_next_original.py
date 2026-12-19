@@ -1722,6 +1722,9 @@ def test_original_light_components_keep_sources_and_reflow(tmp_path, movie, brie
     assert prompt.count("单人自述保持第一人称视角") == 1
     assert "回读导语和各节" in prompt
     assert "按内容选用轻量结构" in prompt
+    assert ('<dl class="comparison">' in prompt) == (not brief)
+    assert ('<dl class="metrics">' in prompt) == (not brief)
+    assert ('<ol class="steps">' in prompt) == (not brief)
     assert ("配图数量由内容决定" in prompt) == (not brief)
     assert "少量最有解释力" not in prompt and "不要每节都配图" not in prompt
     assert result.references == [[f"unit-{sec:06}"] for sec in (5, 5, 9, 5, 9, 9)]
@@ -1762,3 +1765,49 @@ def test_original_light_components_keep_sources_and_reflow(tmp_path, movie, brie
             if brief:
                 lead = page.locator("h1+p")
                 assert lead.evaluate("p=>getComputedStyle(p).borderLeftWidth") == "4px"
+
+
+def test_light_comparison_metrics_and_steps_keep_the_reading_order(tmp_path, movie):
+    from playwright.sync_api import sync_playwright
+
+    from video_report_agent.next_report.evidence import Evidence
+    from video_report_agent.next_report.light import render_light
+    from video_report_agent.next_report.render import Article
+
+    order = Evidence.writing_rules(standard=True, original=True, chronological=True)
+    assert '<dl class="comparison">' in order and '<ol class="steps">' in order
+    pair = (
+        '<div data-source-units="5"><dt>启动前</dt><dd>灯灭。</dd></div>'
+        '<div data-source-units="9"><dt>启动后</dt><dd>绿灯亮起。</dd></div>'
+    )
+    numbers = "".join(
+        f'<div data-source-units="9"><dt>{label}</dt><dd>{i} 秒</dd></div>'
+        for i, label in enumerate(["甲", "第二次在相同条件下重新启动", "丙"], start=1)
+    )
+    draft = (
+        DRAFT + '<h2>比较</h2>'
+        + f'<dl class="comparison">{pair}</dl><dl class="metrics">{numbers}</dl>'
+        + '<ol class="steps" start="2"><li data-source-units="5"><strong>启动</strong>。</li>'
+        + '<li data-source-units="9">检查指示灯。</li></ol>'
+        + f'<dl class="comparison">{pair}{pair}</dl>'
+    )
+    s = session(tmp_path, [(draft, [READ])])
+    article = s.run(None, video=movie.path, original=True)
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        page = browser.new_page(offline=True)
+        for public in (True, False):
+            html = render_light(article, public=public)
+            assert Article(html, article.source, imported=True).references == article.references
+            assert ("<script" not in html) == public
+            page.set_content(html)
+            assert page.locator(".steps").get_attribute("start") == "2"
+            assert page.locator(".metrics dd").all_text_contents() == ["1 秒", "2 秒", "3 秒"]
+            for width in (1360, 680, 390, 320):
+                page.set_viewport_size({"width": width, "height": 940})
+                rows = page.locator("main>section>dl").evaluate_all(
+                    """groups => groups.map(g => new Set(
+                        [...g.querySelectorAll('dd')].map(el => el.getBoundingClientRect().top)
+                    ).size)"""
+                )
+                assert rows == ([1, 1, 4] if width >= 680 else [2, 3, 4])
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
