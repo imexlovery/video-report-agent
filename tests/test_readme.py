@@ -5,6 +5,7 @@ import re
 import shlex
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import unquote
 
 import pytest
 
@@ -52,7 +53,11 @@ def test_documented_defaults(monkeypatch):
     monkeypatch.delenv("VREPORT_RUNTIME", raising=False)
     monkeypatch.delenv("VREPORT_MAX_CALLS", raising=False)
     sample = (ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
-    assert f"VREPORT_RUNTIME={config.runtime()}" in sample
+    runtime = config.runtime()
+    assert runtime == "pi"
+    assert f"VREPORT_RUNTIME={runtime}" in sample
+    assert f"未设置 `VREPORT_RUNTIME` 时默认使用 {runtime.capitalize()}，" in PAGES[0]
+    assert f"**{runtime.capitalize()}** is the default when `VREPORT_RUNTIME` is unset." in PAGES[1]
     assert f"# VREPORT_MAX_CALLS={config.max_calls()}" in sample
     for key, value in (("PI_PROVIDER", pi.DEFAULT_PROVIDER), ("PI_MODEL", pi.DEFAULT_MODEL)):
         assert f"# {key}={value}" in sample
@@ -68,9 +73,19 @@ def test_skill_download():
         assert f"/skill-zip-{version}/video-report-skill-{version}.zip)" in page
 
 
-@pytest.mark.parametrize("page", PAGES, ids=["zh", "en"])
-def test_local_references(page):
-    for link in re.findall(r'(?:\]\(|href="|src=")([^)"\s]+)', page):
-        path = link.split("#")[0]
-        if path and "://" not in path:
-            assert (ROOT / path).exists(), link
+def test_local_references():
+    """Check local files and the Markdown heading forms used by these guides."""
+    for page in [*ROOT.glob("*.md"), *(ROOT / "docs").rglob("*.md")]:
+        for link in re.findall(r'(?:\]\(|href="|src=")([^)"\s]+)', page.read_text()):
+            path, _, anchor = unquote(link).partition("#")
+            if ":" in path:
+                continue
+            target = page.parent / path if path else page
+            assert target.exists(), (page, link)
+            if anchor and target.suffix == ".md":
+                text = target.read_text()
+                anchors = set(re.findall(r'(?:name|id)="([^"]+)"', text))
+                for title in re.findall(r"^#+ (.*)$", text, re.M):
+                    slug = re.sub(r"[^\w -]", "", title.lower()).strip().replace(" ", "-")
+                    anchors.add(slug)
+                assert anchor in anchors, (page, link)

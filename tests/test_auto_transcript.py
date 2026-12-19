@@ -98,6 +98,7 @@ def test_auto_service_login_supplements_public_source(
     tmp_path, monkeypatch, login, prepared, anonymous_author, anonymous_ai, chosen,
 ):
     anonymous = snapshot(anonymous_author, anonymous_ai)
+    anonymous["description"] = "首次预检取得的简介"
     monkeypatch.delenv("BILIBILI_SESSDATA", raising=False)
     monkeypatch.delenv("BILIBILI_SUBTITLE_BROWSER", raising=False)
     if login == "BILIBILI_SUBTITLE_BROWSER":
@@ -142,6 +143,7 @@ def test_auto_service_login_supplements_public_source(
     assert result["state"] == "TRANSCRIPT_READY", result
     assert result["transcript_primary_source"] == chosen
     assert result["asr_performed"] is False
+    assert json.loads((run / "input.json").read_text())["description"] == anonymous["description"]
     assert calls == (["authenticated subtitles"] if chosen == "bilibili_ai" else [])
 
 

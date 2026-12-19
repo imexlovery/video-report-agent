@@ -1,18 +1,9 @@
 // Synthetic Pi tool harness. All HTTP requests are intercepted; no provider is contacted.
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { createRequire } from "node:module";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
-
-const root = process.env.TERM_TEST_PI_ROOT;
-const require = createRequire(join(root, "package.json"));
-const { createJiti } = await import(pathToFileURL(join(root, "dist/core/extensions/jiti-loader.js")));
-const jiti = createJiti(import.meta.url, { moduleCache: false, alias: {
-  typebox: require.resolve("typebox"),
-} });
-const extension = await jiti.import(process.env.TERM_TEST_EXTENSION);
+import extension from "./load_term_extension.mjs";
 const tools = new Map();
 const api = {
   registerTool(tool) { tools.set(tool.name, tool); },

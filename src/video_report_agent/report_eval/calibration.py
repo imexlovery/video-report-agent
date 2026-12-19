@@ -52,6 +52,27 @@ def outcome(row, review, test):
     return status
 
 
+def complete_review(row, review):
+    """Reject partial or ambiguously numbered saved reviews on re-export."""
+    rounds = [item.get("round") for item in row["reviews"]]
+    if row.get("expected_rounds", len(rounds)) != len(rounds):
+        return False
+    if any(type(n) is not int for n in rounds) or sorted(rounds) != list(range(1, len(rounds) + 1)):
+        return False
+    if row["scope"] != "full":
+        return True
+    receipt = review.get("receipt") or {}
+    if receipt.get("status") != "validated" or receipt.get("stop_reason", "stop") != "stop":
+        return False
+    reader = receipt.get("reader")
+    if reader and (
+        reader.get("status") != "validated" or reader.get("stop_reason", "stop") != "stop"
+    ):
+        return False
+    keys = {item["check"] for item in review["checks"]}
+    return bool(keys) and keys == set(row.get("titles", {}))
+
+
 def calibrate(rows, expected):
     results = []
     for e in expected:
@@ -64,10 +85,18 @@ def calibrate(rows, expected):
             and r["variant"] == e["variant"]
             and r["repeat"] == e.get("repeat", 1)
         ]
-        r = matches[0] if matches else None
+        r = matches[0] if len(matches) == 1 else None
         reviews = (r and r["reviews"]) or [None]
-        for i, review in enumerate(reviews, 1):
-            status = outcome(r, review, e) if review else "missing"
+        for review in reviews:
+            if len(matches) > 1:
+                status = "ambiguous"
+            elif (
+                not review or r.get("errors") or _finding_errors(review)
+                or not complete_review(r, review)
+            ):
+                status = "missing"
+            else:
+                status = outcome(r, review, e)
             if status == "misread":
                 category = "misread"
             elif status in ("missing", "ambiguous"):
@@ -82,7 +111,8 @@ def calibrate(rows, expected):
                 category = "miss"
             else:
                 category = "overclaim"
-            results.append(dict(**e, round=i, actual=status, category=category))
+            number = review.get("round") if review else None
+            results.append(dict(**e, round=number, actual=status, category=category))
     return dict(counts=dict(Counter(r["category"] for r in results)), items=results)
 
 

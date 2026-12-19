@@ -36,6 +36,7 @@ def test_saved_runs_independent_and_safe(tmp_path):
     row = load(out / "results.json")[0]
     assert not row["errors"]
     assert row["scope"] == "browser"
+    assert row["expected_rounds"] == 1
     assert all(c["status"] == "review" for c in row["reviews"][0]["checks"])
     pairs = {(f["check"], f["status"]) for f in row["rules"]}
     assert {
@@ -315,6 +316,9 @@ def test_pi_generation_uses_declared_settings_without_touching_source(tmp_path, 
 def test_anchor_must_match_the_actual_issue_not_another_sentence():
     r = sample()
     r["scope"] = "full"
+    r["titles"] = {"fidelity.logic": "顺序"}
+    for review in r["reviews"]:
+        review["receipt"] = {"status": "validated"}
     r["blocks"]["b1"]["text"] = "先启动计时器。利率是30%。"
     e = dict(case="a", variant="b", check="fidelity", want="fail")
     assert calibrate([r], [dict(e, anchor="利率")])["counts"] == {"miss": 2}
@@ -451,3 +455,55 @@ def test_comparison_clamps_page_after_locating_different_viewport(tmp_path):
         assert not errors
         assert page.locator(".mobile img").count() == 2
         browser.close()
+
+
+@pytest.mark.parametrize("missing", ["cases", "reviews", "checks"])
+def test_export_cannot_pass_without_a_review(tmp_path, missing):
+    row = dict(sample(), scope="full", has_input=True, errors=[])
+    row["reviews"] = [] if missing == "reviews" else [dict(round=1, checks=[], errors=[])]
+    save(tmp_path / "results.json", [] if missing == "cases" else [row])
+    save(tmp_path / "profile.json", {})
+    assert export(tmp_path) == 1
+
+
+def test_calibration_does_not_pick_a_winner_from_duplicate_inputs():
+    row = sample()
+    expected = dict(case="a", variant="b", check="fidelity", want="fail")
+    assert calibrate([row, deepcopy(row)], [expected])["counts"] == {"invalid": 1}
+
+
+def test_invalid_evidence_is_not_a_successful_calibration():
+    row = sample()
+    row["reviews"][0]["errors"] = ["引文无法定位"]
+    expected = dict(case="a", variant="b", check="fidelity", want="fail")
+    assert calibrate([row], [expected])["counts"] == {"invalid": 1, "match": 1}
+
+
+@pytest.mark.parametrize("defect", ["invalid", "gap", "duplicate", "partial", "truncated", "none"])
+def test_full_export_requires_complete_review_evidence(tmp_path, defect):
+    row = dict(sample(), scope="full", has_input=True, errors=[], titles={"fidelity.logic": "顺序"})
+    for review in row["reviews"]:
+        review["receipt"] = dict(status="validated", stop_reason="stop")
+        review["checks"][0].update(status="pass", severity="none", origin="judge")
+    if defect == "invalid":
+        row["reviews"][0]["receipt"]["status"] = "invalid"
+    elif defect == "gap":
+        row["reviews"].pop(0)
+    elif defect == "duplicate":
+        row["reviews"][1]["round"] = 1
+    elif defect == "truncated":
+        row["expected_rounds"] = 3
+    elif defect == "partial":
+        row["titles"]["fidelity.numbers"] = "数字"
+    save(tmp_path / "results.json", [row])
+    save(tmp_path / "profile.json", {})
+    assert export(tmp_path) == (0 if defect == "none" else 1)
+    if defect == "none":
+        save(tmp_path / "results.json", [row, deepcopy(row)])
+        assert export(tmp_path) == 1
+    expected = dict(case="a", variant="b", check="fidelity.logic", want="pass")
+    result = calibrate([row], [expected])
+    assert result["counts"].get("invalid", 0) == {
+        "invalid": 1, "gap": 1, "duplicate": 2, "partial": 2, "truncated": 2, "none": 0
+    }[defect]
+    assert [item["round"] for item in result["items"]] == [r["round"] for r in row["reviews"]]

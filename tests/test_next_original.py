@@ -197,7 +197,9 @@ def test_original_standard_follows_original_order(tmp_path, movie, route, second
     resumed = writer.prompt(3)
     assert "5 绿灯亮起" in resumed
     for text in (first, resumed):
-        assert "沿用原片讲述和展示的顺序" in text and "每项单独绑定" in text
+        # Check the complete instruction, including polarity, on initial and resumed turns.
+        assert "。沿用原片讲述和展示的顺序，包括倒叙、交替叙事。" in text
+        assert "每项单独绑定" in text
         assert "优先保留原顺序和分组" in text and "原编号、名称和适用版本" in text
         assert "交代全片范围" in text and "具体发现和意义" not in text
         assert "概览帧没拍清" in text and "单人自述保持第一人称视角" in text
@@ -1108,7 +1110,10 @@ def test_cropped_frame_never_selects_a_different_full_frame(
 
     monkeypatch.setattr(original, "frame", decode)
     draft = DRAFT + '<p class="still" data-source-units="5">灯光变化。</p>'
-    reads = [dict(READ, frames=full), dict(READ, frames=[crop], cropped=True)]
+    call, result = hosted_media()
+    call["frames"] = {"crop": {"x": 10, "y": 10, "width": 80, "height": 60}}
+    result["output"]["frames"] = [{"timestamp_seconds": crop}]
+    reads = [dict(READ, frames=full), *hosted_reads([call, result], "file-video", movie)]
     s = session(tmp_path, [(draft, reads)])
     s.run(None, video=movie.path, original=True, stills=True)
     html = (s.output / "report.html").read_text()

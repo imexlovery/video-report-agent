@@ -69,11 +69,12 @@ def test_roi_validation_and_containing_pixel_crop() -> None:
 
 def test_visual_change_filter_keeps_only_perceptually_changed_frames(tmp_path: Path) -> None:
     cv2 = pytest.importorskip("cv2")
+    np = pytest.importorskip("numpy")
     frames: list[SampledFrame] = []
     for index, value in enumerate((0, 0, 255, 255)):
         path = tmp_path / f"frame-{index:06d}.jpg"
-        image = value * (cv2.UMat(32, 32, cv2.CV_8UC1).get() + 1)
-        cv2.imwrite(str(path), image)
+        image = np.full((32, 32), value, dtype=np.uint8)
+        assert cv2.imwrite(str(path), image)
         frames.append(SampledFrame(index * 500, path))
 
     retained = filter_changed_frames(frames, (0.0, 0.0, 1.0, 1.0))
@@ -85,6 +86,7 @@ def test_explicit_ocr_merges_repeated_samples_and_retains_provenance(
     tmp_path: Path, monkeypatch
 ) -> None:
     cv2 = pytest.importorskip("cv2")
+    np = pytest.importorskip("numpy")
     video_path = tmp_path / "sample.mp4"
     video_path.write_bytes(b"local placeholder")
 
@@ -94,8 +96,8 @@ def test_explicit_ocr_merges_repeated_samples_and_retains_provenance(
         frames = []
         for index, value in enumerate((0, 80, 160, 240)):
             path = output_dir / f"frame-{index:06d}.jpg"
-            image = value * (cv2.UMat(48, 96, cv2.CV_8UC1).get() + 1)
-            cv2.imwrite(str(path), image)
+            image = np.full((48, 96), value, dtype=np.uint8)
+            assert cv2.imwrite(str(path), image)
             frames.append(SampledFrame(index * 500, path))
         return frames
 
@@ -252,6 +254,7 @@ def test_rapidocr_adapter_requests_ppocrv6_small_onnxruntime(
 
 def test_auto_roi_selects_a_recurring_lower_sentence_band(tmp_path: Path, monkeypatch) -> None:
     cv2 = pytest.importorskip("cv2")
+    np = pytest.importorskip("numpy")
     video_path = tmp_path / "sample.mp4"
     video_path.write_bytes(b"local placeholder")
 
@@ -261,8 +264,8 @@ def test_auto_roi_selects_a_recurring_lower_sentence_band(tmp_path: Path, monkey
         frames = []
         for index, value in enumerate((0, 80, 160)):
             path = output_dir / f"frame-{index:06d}.jpg"
-            image = value * (cv2.UMat(100, 200, cv2.CV_8UC1).get() + 1)
-            cv2.imwrite(str(path), image)
+            image = np.full((100, 200), value, dtype=np.uint8)
+            assert cv2.imwrite(str(path), image)
             frames.append(SampledFrame(index * 500, path))
         return frames
 

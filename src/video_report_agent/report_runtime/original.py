@@ -73,6 +73,9 @@ def request_summary(call):
         summary["requested"] = [m for m in ("audio", "frames") if m in modalities]
     options = call.get("frames")
     if isinstance(options, dict):
+        # Keep the restriction across hosted reads without storing crop coordinates.
+        if options.get("crop") is not None:
+            summary["cropped"] = True
         size = options.get("size")
         for key in ("fps", "width", "height"):
             source = options if key == "fps" else size

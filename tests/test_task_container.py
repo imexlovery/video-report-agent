@@ -20,7 +20,21 @@ from video_report_agent.pi import PiError, PiRunner
 from video_report_agent.task_cleaner import CLEANUP_GRACE_SECONDS
 
 IMAGE = os.getenv("PI_TASK_TEST_IMAGE")
+# Docker Desktop exposes the VM socket as root. On Linux it belongs to docker.
+SOCKET_GROUP = str(Path("/var/run/docker.sock").stat().st_gid) if (
+    IMAGE and sys.platform == "linux"
+) else "0"
 docker_test = pytest.mark.skipif(not IMAGE, reason="Set PI_TASK_TEST_IMAGE for real Docker checks")
+
+
+@pytest.fixture(scope="module")
+def fixture_host():
+    if sys.platform != "linux":
+        return "host.docker.internal"
+    return subprocess.check_output([
+        "docker", "network", "inspect", "bridge",
+        "--format", "{{(index .IPAM.Config 0).Gateway}}",
+    ], text=True).strip()
 
 
 @pytest.fixture(scope="module")
@@ -33,7 +47,7 @@ def cleaner():
     command = [
         "docker", "run", "--detach", "--rm", "--init", "--name", name,
         "--read-only", "--network", "none", "--cap-drop=ALL",
-        "--security-opt=no-new-privileges", "--group-add", "0",
+        "--security-opt=no-new-privileges", "--group-add", SOCKET_GROUP,
         "--memory", "256m", "--cpus", "0.5", "--pids-limit", "32",
         "--tmpfs", "/tmp:rw,nosuid,nodev,size=16m,mode=1777",
         "--label", f"video-report.cleaner={scope}",
@@ -62,6 +76,9 @@ def cleaner():
 
 @pytest.fixture
 def inputs(tmp_path, monkeypatch, cleaner):
+    # Loopback model fixtures must never be routed through a workstation proxy.
+    for key in task_container.PROXY_ENV:
+        monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("PI_TASK_IMAGE", IMAGE or "missing-isolation-image")
     monkeypatch.setenv("PI_TASK_SCOPE", cleaner or "isolation-test-no-daemon")
     monkeypatch.delenv("PI_TASK_RUNS_VOLUME", raising=False)
@@ -425,12 +442,13 @@ def test_real_pi_rpc_loads_only_task_credentials(inputs, final):
 
 @docker_test
 @pytest.mark.parametrize("auth", ["key_to_key", "runtime_key"])
-def test_real_docker_diagram_model_credentials(inputs, tmp_path, monkeypatch, auth):
+def test_real_docker_diagram_model_credentials(inputs, tmp_path, monkeypatch, auth, fixture_host):
     import test_diagram as diagram_tests
 
     evidence = {}
     diagram_tests.test_real_pi_isolated_diagram_and_default_interface(
-        tmp_path, monkeypatch, True, False, auth, isolation="docker", evidence=evidence,
+        tmp_path, monkeypatch, True, False, auth, isolation="docker",
+        evidence=evidence, docker_host=fixture_host,
     )
     assert evidence["isolation"] == "docker"
     run = Path(evidence["run"])
@@ -601,7 +619,7 @@ time.sleep(120)
         docker('run', '--rm', '--network', 'none', '--user', '0', '--entrypoint', 'chown',
                '--mount', f'type=volume,src={volume},dst=/app/runs', IMAGE,
                '10001:10001', '/app/runs')
-        docker('run', '-d', '--init', '--name', controller, '--group-add', '0',
+        docker('run', '-d', '--init', '--name', controller, '--group-add', SOCKET_GROUP,
                '--mount', f'type=volume,src={volume},dst=/app/runs',
                '--mount', 'type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock',
                '-e', f'PI_TASK_RUNS_VOLUME={volume}', '-e', 'PI_TASK_RUNS_ROOT=/app/runs',
@@ -653,7 +671,7 @@ def test_cleaner_handles_late_create_without_deleting_other_resources(cleaner, t
     names = ['video-report-task-' + uuid.uuid4().hex for _ in range(4)]
     late, foreign, active, unrelated = names
     expiry = time.time() + 1
-    sockpath = '/private/tmp/cleaner-' + uuid.uuid4().hex[:12] + '.sock'
+    sockpath = '/tmp/cleaner-' + uuid.uuid4().hex[:12] + '.sock'
     context = subprocess.run(
         ['docker', 'context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'],
         check=True, capture_output=True, text=True,
@@ -793,11 +811,13 @@ def test_stage_inputs_supplies_task_description_to_inspection(tmp_path):
 
 @docker_test
 @pytest.mark.parametrize("has_routing", [False, True])
-def test_real_docker_style_source_lookup_edit_and_usage(inputs, tmp_path, monkeypatch, has_routing):
+def test_real_docker_style_source_lookup_edit_and_usage(
+    inputs, tmp_path, monkeypatch, has_routing, fixture_host
+):
     from test_style_edit import test_real_pi_edit_session_with_source_lookup_and_usage
 
     test_real_pi_edit_session_with_source_lookup_and_usage(
-        tmp_path, monkeypatch, has_routing, isolation="docker",
+        tmp_path, monkeypatch, has_routing, isolation="docker", docker_host=fixture_host,
     )
     assert not (tmp_path / "run/.style-config").exists()
     scope_filter = f"label=video-report.scope={os.environ['PI_TASK_SCOPE']}"

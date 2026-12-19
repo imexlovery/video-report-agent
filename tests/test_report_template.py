@@ -1,7 +1,11 @@
+import json
+import re
 from pathlib import Path
 
 import pytest
 from playwright.sync_api import sync_playwright
+
+from video_report_agent.report_content import fill_video_description
 
 TEMPLATE = (
     Path(__file__).parents[1]
@@ -9,27 +13,62 @@ TEMPLATE = (
 )
 
 
-def test_video_description_placeholder_reuses_source_details_contract():
+@pytest.mark.parametrize("width", [390, 1440])
+def test_rendered_description_footer_and_navigation(tmp_path, width):
+    description = "第一行\nhttps://example.test/" + "x" * 180
+    (tmp_path / "input.json").write_text(json.dumps({"description": description}))
+    report = tmp_path / "report.html"
     template = TEMPLATE.read_text()
-
-    assert "{{VIDEO_DESCRIPTION}}" in template
-    assert "<details><summary>来源说明</summary>{{SOURCES}}</details>" in template
-    assert (
-        ".video-description-text{white-space:pre-wrap;overflow-wrap:anywhere;"
-        "word-break:break-word}"
-    ) in template
-
-
-def test_footer_keeps_report_label_left_and_domain_right():
-    template = TEMPLATE.read_text()
-
-    assert "footer{display:flex;align-items:baseline;justify-content:space-between;" in template
-    assert (
-        '<footer><span>视频报告·精读</span>'
-        '<a class="footer-link" href="https://vreport.tri4t.xyz/">'
-        "vreport.tri4t.xyz</a></footer>"
-    ) in template
-    assert ".footer-link,.footer-link:hover{color:inherit;text-decoration:underline}" in template
+    example = re.search(r'<nav class="report-nav".*?</nav>', template).group()
+    body = example + '<section id="s1">出发</section><section id="s2">到达</section>'
+    report.write_text(template.replace("{{BODY}}", body))
+    fill_video_description(report, tmp_path)
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        page = browser.new_page(viewport={"width": width, "height": 860}, color_scheme="light")
+        page.goto(report.as_uri())
+        header = page.locator(".intro").bounding_box()
+        details = page.locator(".intro + details")
+        gap = details.bounding_box()["y"] - header["y"] - header["height"]
+        assert gap == pytest.approx(24, abs=1)
+        text = details.locator(".video-description-text")
+        assert not text.is_visible()
+        details.locator("summary").click()
+        assert text.inner_text() == description
+        assert text.evaluate("el => el.scrollWidth <= el.clientWidth")
+        assert page.get_by_text("来源说明", exact=True).is_visible()
+        label = page.locator("footer span")
+        link = page.locator("footer a")
+        assert label.inner_text() == "视频报告·精读"
+        assert link.inner_text() == "vreport.tri4t.xyz"
+        assert link.get_attribute("href") == "https://vreport.tri4t.xyz/"
+        left, right = label.bounding_box(), link.bounding_box()
+        assert left["x"] + left["width"] < right["x"]
+        assert left["y"] == pytest.approx(right["y"], abs=1)
+        for state in ("normal", "hover"):
+            if state == "hover":
+                link.hover()
+            assert link.evaluate("""el => getComputedStyle(el).textDecorationLine === 'underline'
+                && getComputedStyle(el).color === getComputedStyle(el.parentNode).color""")
+        nav = page.locator('nav[aria-label="章节导航"]')
+        assert nav.is_visible() == (width == 1440)
+        if width == 1440:
+            box = nav.bounding_box()
+            assert box["x"] + box["width"] <= page.locator(".paper").bounding_box()["x"]
+            assert nav.evaluate("el => getComputedStyle(el).position") == "fixed"
+            assert nav.get_by_text("目录", exact=True).is_visible()
+            counter = nav.locator("a").first.evaluate(
+                'link => getComputedStyle(link, "::before").content'
+            )
+            assert "counter(report-nav, decimal-leading-zero)" in counter
+            page.set_viewport_size({"width": 1600, "height": 860})
+            assert nav.bounding_box()["x"] == pytest.approx(800 - 724, abs=1)
+            for viewport in [1195, 1194, 920]:
+                page.set_viewport_size({"width": viewport, "height": 860})
+                assert nav.is_visible() == (viewport >= 1195)
+            page.set_viewport_size({"width": width, "height": 860})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.emulate_media(media="print")
+        assert not nav.is_visible()
 
 
 def test_header_contract_keeps_summary_and_full_source_metadata():
@@ -42,18 +81,15 @@ def test_header_contract_keeps_summary_and_full_source_metadata():
     assert ".meta a{color:inherit;text-decoration:underline}" in template
 
 
-def test_template_keeps_paper_white_and_canvas_light_gray():
-    template = TEMPLATE.read_text()
-
-    assert "--paper:#fff;--canvas:#f2f5f7;" in template
-
-
 def test_standard_theme_follows_system_until_reader_selects(tmp_path):
     report = tmp_path / "report.html"
     report.write_text(TEMPLATE.read_text())
     with sync_playwright() as playwright, playwright.chromium.launch() as browser:
         page = browser.new_page(color_scheme="light")
         page.goto(report.as_uri())
+        assert page.evaluate("getComputedStyle(document.body).backgroundColor") == (
+            "rgb(242, 245, 247)"
+        )
         toggle = page.get_by_role("button", name="深色模式")
         assert page.locator(".paper .report-theme-toggle").count() == 0
         assert toggle.evaluate("element => getComputedStyle(element).position") == "fixed"
@@ -76,19 +112,6 @@ def test_standard_theme_follows_system_until_reader_selects(tmp_path):
             page.locator(".paper").evaluate("element => getComputedStyle(element).backgroundColor")
             == "rgb(255, 255, 255)"
         )
-
-
-def test_standard_navigation_lives_outside_paper_and_hides_for_long_image():
-    template = TEMPLATE.read_text()
-
-    assert ".report-nav{counter-reset:report-nav;position:fixed;" in template
-    assert "left:calc(50vw - 724px);" in template
-    assert ".report-nav-title{display:block;" in template
-    assert ".report-nav>a::before{content:counter(report-nav,decimal-leading-zero);" in template
-    assert "@media(max-width:1194px){.report-nav{display:none}}" in template
-    assert "@media print{.report-nav{display:none}}" in template
-    assert '<nav class="report-nav" aria-label="章节导航">' in template
-    assert '<span class="report-nav-title">目录</span>' in template
 
 
 def test_standard_table_keeps_short_groups_together_in_data_columns():

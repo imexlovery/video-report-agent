@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 git diff --cached --check
-if ! git diff --cached --quiet -- src pyproject.toml .env.example &&
+if ! git diff --cached --quiet -- src scripts .github/workflows .githooks uv.lock pyproject.toml .env.example &&
    git diff --cached --quiet -- README.md README.en.md docs; then
     echo "提示：本次未更新说明。若入口、默认值或使用方式变化，请同步中英文 README 和相关文档。" >&2
 fi

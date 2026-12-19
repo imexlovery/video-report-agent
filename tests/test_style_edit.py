@@ -220,7 +220,7 @@ def test_interrupted_inspection_does_not_replace_original_candidate(tmp_path):
 @pytest.mark.skipif(shutil.which("pi") is None, reason="Pi is not installed")
 @pytest.mark.parametrize("has_routing", [False, True])
 def test_real_pi_edit_session_with_source_lookup_and_usage(
-    tmp_path, monkeypatch, has_routing, *, isolation="local",
+    tmp_path, monkeypatch, has_routing, *, isolation="local", docker_host="host.docker.internal",
 ):
     class Handler(BaseHTTPRequestHandler):
         calls = 0
@@ -263,7 +263,7 @@ def test_real_pi_edit_session_with_source_lookup_and_usage(
     thread.start()
     config = tmp_path / "config"
     config.mkdir()
-    host = "host.docker.internal" if isolation == "docker" else "127.0.0.1"
+    host = docker_host if isolation == "docker" else "127.0.0.1"
     (config / "models.json").write_text(json.dumps({"providers": {"style-local": {
         "baseUrl": f"http://{host}:{server.server_port}/v1", "api": "openai-completions",
         "apiKey": "local-only", "models": [{"id": "style-stub", "name": "Style stub",

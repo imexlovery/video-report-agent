@@ -232,7 +232,8 @@ def test_invalid_drawing_configuration_is_rejected(selection):
     (True, False, "legacy_no_input"),
 ])
 def test_real_pi_isolated_diagram_and_default_interface(
-    tmp_path, monkeypatch, enabled, cancel, auth, *, isolation="local", evidence=None,
+    tmp_path, monkeypatch, enabled, cancel, auth, *, isolation="local",
+    docker_host="host.docker.internal", evidence=None,
     child_failure=False, transient_failure=None, failure_status=503, cancel_in_retry=False,
     overlap=False, parallel_inspection=False, invalid_first=False,
 ):
@@ -358,7 +359,7 @@ def test_real_pi_isolated_diagram_and_default_interface(
     if drawing_provider == provider:
         drawing_key = key
     models, credentials = {}, {}
-    host = "host.docker.internal" if isolation == "docker" else "127.0.0.1"
+    host = docker_host if isolation == "docker" else "127.0.0.1"
     roles = [(provider, "diagram-stub", key)]
     if independent:
         roles.append((drawing_provider, drawing_model, drawing_key))

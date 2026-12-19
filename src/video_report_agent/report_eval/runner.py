@@ -140,7 +140,8 @@ def evaluate(case, root, out, profile, rounds, generate=False, adapter=None):
                 if focus and v.get("probes")
                 else ("browser" if focus or not profile else "full")
             )
-            for n in range(rounds if row["scope"] != "browser" else 1):
+            row["expected_rounds"] = rounds if row["scope"] != "browser" else 1
+            for n in range(row["expected_rounds"]):
                 dest = folder / f"review-{n + 1}"
                 dest.mkdir()
                 quality = None

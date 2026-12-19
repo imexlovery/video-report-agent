@@ -42,3 +42,8 @@ def test_rhythm_skips_footer():
 
     r = rhythm("<main><p>正文。</p></main><footer><p>我。我。我。</p></footer>")
     assert r["paragraphs"] == 1 and r["repeated_first_person"] == 0 and r["fragment_runs"] == 0
+
+
+def test_omitted_fact_cannot_silently_discard_a_quote():
+    with pytest.raises(ValueError, match="遗漏"):
+        check_probes("<p>约三毫米</p>", ["尺寸约三毫米"], '[["遗漏","约三毫米"],4]')

@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
-from .calibration import calibrate, stability
+from .calibration import calibrate, complete_review, stability
 from .judge import ROOT, FullAnswer, load, material, references, save
 from .reliability import mark_pairs, reliability
 from .runner import evaluate, record_settings
@@ -147,6 +147,12 @@ def export(out, expected=None):
     print(out / "index.html", report["calibration"]["counts"])
     if any(r["errors"] or any(a["errors"] for a in r["reviews"]) for r in rows):
         return 2
+    samples = {(r["case"], r["variant"], r["repeat"]) for r in rows}
+    if not rows or len(samples) != len(rows) or any(
+        not row["reviews"] or any(not complete_review(row, a) for a in row["reviews"])
+        for row in rows
+    ):
+        return 1
     if labels:
         return int(any(e["category"] != "match" for e in report["calibration"]["items"]))
     return int(

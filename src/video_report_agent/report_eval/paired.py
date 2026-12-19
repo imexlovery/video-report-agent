@@ -82,9 +82,11 @@ def check_probes(article, facts, raw):
         label, quote = item
         if label not in ("命中", "遗漏", "错误") or not isinstance(quote, str):
             raise ValueError("核验标签无效")
+        if label == "遗漏" and quote:
+            raise ValueError("遗漏项的引文须为空串")
         if label != "遗漏" and (not quote.strip() or quote not in text):
             raise ValueError("核验引文无法定位")
-        checks.append(dict(fact=fact, label=label, quote=quote if label != "遗漏" else ""))
+        checks.append(dict(fact=fact, label=label, quote=quote))
     return dict(
         items=checks,
         readability=readability,

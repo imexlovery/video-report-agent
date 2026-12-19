@@ -1,18 +1,9 @@
 // Synthetic Responses API + real Pi extension/Python evidence flow; no live requests.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
-
-const root = process.env.TERM_TEST_PI_ROOT;
-const require = createRequire(join(root, "package.json"));
-const { createJiti } = await import(pathToFileURL(join(root, "dist/core/extensions/jiti-loader.js")));
-const jiti = createJiti(import.meta.url, { moduleCache: false, alias: {
-  typebox: require.resolve("typebox"),
-} });
-const extension = await jiti.import(process.env.TERM_TEST_EXTENSION);
+import extension from "./load_term_extension.mjs";
 process.env.TERM_SEARCH_PROVIDER = "openai";
 process.env.OPENAI_SEARCH_MODEL = "gpt-6.1-sol";
 process.env.OPENAI_SEARCH_API_KEY = "openai-fixture-secret";

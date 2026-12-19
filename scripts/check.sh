@@ -17,7 +17,21 @@ fi
 
 uv build --wheel --out-dir .local/ci-dist
 if [[ $1 == push ]]; then
-    uv run --no-sync pytest -q tests/test_readme.py tests/test_report_modes.py tests/test_next_bridge.py
+    uv run --no-sync pytest -q tests/test_readme.py tests/test_report_modes.py tests/test_next_bridge.py \
+        tests/test_paired.py
 else
-    uv run --no-sync pytest -q -rs
+    uv run --no-sync pytest -q -rs --junitxml=.local/ci-tests.xml
+    if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+        uv run --no-sync python - <<'PYTHON'
+from xml.etree import ElementTree as ET
+
+for case in ET.parse(".local/ci-tests.xml").iter("testcase"):
+    skipped = case.find("skipped")
+    if skipped is None:
+        continue
+    if not (case.get("classname", "").split(".")[-1] == "test_task_container" and
+            skipped.get("message") == "Set PI_TASK_TEST_IMAGE for real Docker checks"):
+        raise SystemExit(f"Unexpected skip: {case.get('name')}: {skipped.get('message')}")
+PYTHON
+    fi
 fi

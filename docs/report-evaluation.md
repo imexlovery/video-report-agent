@@ -54,7 +54,7 @@ uv run --offline --frozen report-eval summarize .local/evals/experiment \
 
 `report_eval.paired` 提供离线协议。对同一对匿名正文用 `preference(a,b)` 和相反顺序各独立请求一次，交换位置后还原为原选项。把人工选择与两次原始选项组成三元组交给 `calibration`。保留平局、双弃和位置分歧。报告全部选择的精确一致数、双向稳定数、双方都明确选择的分母及其命中数。偏好一致性低时不据此自动替人选稿。相同文章的多次对比并非独立样本。
 
-评测前单独冻结每题的事实清单，只传给评价侧。`probe_prompt` 和 `check_probes` 将命中、遗漏、错误与评委看过核验点后的可读印象分开；命中和错误须逐字定位，定位失败视为无效评审。引文存在不能证明判读正确，需要复核争议项。独立检查渲染、引用合法性与费用，失败稿不算低成本胜出。
+评测前单独冻结每题的事实清单，只传给评价侧。`probe_prompt` 和 `check_probes` 将命中、遗漏、错误与评委看过核验点后的可读印象分开；命中和错误须逐字定位，遗漏的引文必须为空串。标记和引文冲突时拒绝整份判读，保留原始回复供复核。引文存在不能证明判读正确，需要复核争议项。独立检查渲染、引用合法性与费用，失败稿不算低成本胜出。
 
 ### 输入约定
 
@@ -198,6 +198,10 @@ uv run report-eval --manifest .local/evals/my-set/manifest.json \
 3. 以退出码 0 和 `generation.json` 中的 `{"status":"complete","generation_seconds":8,"usage":{"tokens":1200}}` 确认交付。可另填 preprocess_seconds、actual_settings。端到端耗时由入口实测。缺失、失败、超时均保留失败样本。合成例和测试适配器不证明具体原生模型可用。
 
 ## 校准与人工验收
+
+离线回归可运行 `uv run pytest -q tests/test_paired.py tests/test_report_eval.py tests/test_report_quality.py tests/test_report_benchmark.py`。使用合成材料与固定评审回复，验证工具本身。真实质量评审另取未参与调参的固定样本，在看稿前冻结事实、单位、条件、顺序、归属与来源位置。按命中、遗漏、错误分别记录，人工复核证据不足和正反顺序结论不一致的条目，单列可读性与版面结果。
+
+同一 case、variant、repeat 对应多条样本时，校准记为含糊。样本出错或本轮核验证据无效时不计命中。导出要求轮号从 1 连续且唯一，全文评审还要有有效回执并覆盖请求的检查键。新结果保存计划轮数 `expected_rounds`，旧结果只能核对留存的轮号，无法证明最后一轮未丢失。空实验、重复样本和不完整的评审均不能通过。单独的质量评分仍按各维度的证据判断。
 
 [预期例](../evals/report-review/benchmark-smoke/expected.json)与输入清单分离。按 case、variant、repeat、检查键和可选唯一 anchor 比较。可另约束 block、reading 或 input_status。指定 anchor 时报告引文本身须覆盖该短语，重复位置需指定 block。相同类别在别处报错不算命中。全文扫描未在该处报告问题记为 clear，表示未报该处；定向评审未覆盖预期位置则是缺项。分开统计误报、漏报、未决、缺失或含糊、读数不符、过度断言。重复对比按第一轮逐检查核对状态、严重性、问题位置、引文、输入归因和结构化读数，排除浏览器和固定表达重放。结论稳定仍可能反复判断错误。
 

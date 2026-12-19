@@ -330,16 +330,21 @@ def test_docker_staging_patch_and_export(workspace, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("proxy", [False, True])
 @pytest.mark.parametrize("legacy_permission", ["0", "1"])
 @pytest.mark.parametrize("provider", ["deepseek", "openai"])
 def test_docker_search_credentials_are_scoped_and_not_in_command(
-    workspace, tmp_path, monkeypatch, enabled, legacy_permission, provider,
+    workspace, tmp_path, monkeypatch, enabled, legacy_permission, provider, proxy,
 ):
     from video_report_agent import task_container
 
     (workspace / "input.json").write_text(json.dumps({
         "term_correction": enabled, "search_provider": provider, "search_model": "gpt-6.1-sol",
     }))
+    for name in task_container.PROXY_ENV:
+        monkeypatch.delenv(name, raising=False)
+    if proxy:
+        monkeypatch.setenv("HTTPS_PROXY", "http://proxy.test:3128")
     monkeypatch.setenv("PI_TERM_EVIDENCE_ALLOW_PAID_SEARCH", legacy_permission)
     monkeypatch.setenv("DEEPSEEK_SEARCH_API_KEY", "private-search-fixture")
     monkeypatch.setenv("OPENAI_SEARCH_API_KEY", "private-openai-fixture")
@@ -353,6 +358,22 @@ def test_docker_search_credentials_are_scoped_and_not_in_command(
     assert "private-search-fixture" not in " ".join(command)
     assert "private-openai-fixture" not in " ".join(command)
     assert "PI_TERM_EVIDENCE_ALLOW_PAID_SEARCH" not in " ".join(command)
+    # Exercise the environment bootstrap only. Do not execute Docker or Pi.
+    if proxy:
+        start = command.index("-I")
+        bootstrap = [sys.executable, *command[start:start + 4]]
+    else:
+        bootstrap = ["/usr/bin/env", *command[command.index("-i"):command.index("sh")]]
+    probe = (
+        "import json,os; print(json.dumps([os.getenv(k) for k in "
+        "('TERM_SEARCH_PROVIDER','OPENAI_SEARCH_MODEL','HTTPS_PROXY')]))"
+    )
+    actual = json.loads(subprocess.check_output([*bootstrap, sys.executable, "-c", probe]))
+    assert actual == [
+        provider if enabled else None,
+        "gpt-6.1-sol" if enabled and provider == "openai" else None,
+        "http://proxy.test:3128" if proxy else None,
+    ]
     key = config / "term-search-key"
     assert key.exists() is enabled
     if key.exists():
@@ -360,10 +381,7 @@ def test_docker_search_credentials_are_scoped_and_not_in_command(
             "private-search-fixture" if provider == "deepseek" else "private-openai-fixture"
         )
         assert key.stat().st_mode & 0o777 == 0o600
-        assert f"TERM_SEARCH_PROVIDER={provider}" in command
         assert f"export {provider.upper()}_SEARCH_API_KEY=" in " ".join(command)
-        if provider == "openai":
-            assert "OPENAI_SEARCH_MODEL=gpt-6.1-sol" in command
 
 
 def test_cli_passes_explicit_flag(tmp_path, monkeypatch):
@@ -402,13 +420,9 @@ def test_extension_search_fetch_and_tools_with_fake_http(workspace, fixture):
     node, pi = shutil.which("node"), shutil.which("pi")
     if not node or not pi:
         pytest.skip("Installed Pi and Node needed for offline extension loading")
-    pi_root = next((p for p in Path(pi).resolve().parents
-                    if (p / "dist/core/extensions/jiti-loader.js").is_file()), None)
-    if not pi_root:
-        pytest.skip("Pi extension loader not available")
     harness = Path(__file__).with_name(fixture)
     env = {**os.environ, "VIDEO_REPORT_PYTHON": sys.executable,
-           "TERM_TEST_PI_ROOT": str(pi_root), "TERM_TEST_RUN": str(workspace),
+           "TERM_TEST_PI_ENTRY": str(Path(pi).resolve()), "TERM_TEST_RUN": str(workspace),
            "TERM_TEST_EXTENSION": str(Path(__file__).parents[1] /
                "src/video_report_agent/term_correction.ts")}
     result = subprocess.run([node, str(harness)], env=env, capture_output=True, text=True,
