@@ -103,6 +103,17 @@ def job(tmp_path, monkeypatch):
     return s, lambda: s.run(None, video=video, original=True)
 
 
+def test_client_video_guidance_uses_the_existing_bookmark(job, monkeypatch):
+    s, run = job
+    note = '{"action":"bookmark","guides":["逐项"]}\n5 绿灯亮起'
+    seen = stub(monkeypatch, [[call()], [answer(note)], [call("next")], [answer()]])
+    run()
+    first, resumed = [seen[i]["input"][0]["content"][1]["text"] for i in (0, 2)]
+    assert '"guides"' in first and "共用题干" not in first
+    assert "共用题干" in resumed and "测试配置" not in resumed
+    assert s.turns_used == 2 and len(seen) == 4
+
+
 def test_client_protocol_replay_and_resume(job, monkeypatch):
     s, run = job
     note = '{"action":"bookmark"}\n5 绿灯亮起'

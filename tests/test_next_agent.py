@@ -60,6 +60,7 @@ def test_no_mandatory_steps(tmp_path, movie):
     s, calls = session(tmp_path, [D], terms=True, verify=True)
     s.run(TEXT, video=movie)
     assert len(calls) == 1 and not calls[0][1]
+    assert '"guides"' not in calls[0][0] and "沿用原片讲述和展示的顺序" not in calls[0][0]
     assert s.stages[0]["status"] == "submitted" and not s.windows
     assert (s.output / "draft.txt").read_text() == D
 

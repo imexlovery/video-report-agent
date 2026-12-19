@@ -208,7 +208,10 @@ def test_original_standard_follows_original_order(tmp_path, movie, route, second
         assert "data-source-units" in text
         assert ("video_read" in text) == hosted and ("movie.watch" in text) != hosted
         assert "各级标题以短语或陈述句为主" in text
+        assert "连读标题、导语和段首" in text and "省去问号" in text
+        assert "回看完整题头" in text and "别跨项合并" in text
         assert "标在正文上" in text and "配图数量由内容决定" in text
+        assert "清晰原帧" in text
         assert "still-pair" in text and '用 "visual"' in text and 'class="route"' in text
         assert "不代人自称" in text and "不把相邻发言拼成承诺或因果" in text
         assert "倒叙" in text and "交替叙事" in text and "口述和画面有冲突" in text
@@ -224,6 +227,7 @@ def test_original_standard_follows_original_order(tmp_path, movie, route, second
     assert "候选配图" not in brief and "同秒画面笔记" not in brief
     assert "still-pair" not in brief and '用 "visual"' not in brief
     assert "画黄线" not in brief
+    assert '"guides"' not in brief and "共用题干" not in brief
     transcript = Evidence.writing_rules(standard=True)
     assert "合并散落" in transcript and "画黄线" not in transcript
 
@@ -602,6 +606,95 @@ def test_player_distinguishes_broad_replay_and_requested_detail(movie, monkeypat
     assert len(player.seen) == 4
 
 
+def test_one_turn_uses_the_same_writing_rules_without_offering_guides(tmp_path, movie):
+    from video_report_agent.next_report.evidence import Evidence
+    from video_report_agent.report_runtime.agent import Writer
+
+    rules = Evidence.writing_rules(standard=True, original=True)
+    for provider, client in [(config.CODEX, False), (config.RESPONSES, False),
+                             (config.RESPONSES, True)]:
+        s = Session(
+            tmp_path, None, config.ASTRA, "low", native=True, provider=provider,
+            client_video=client, strategy="agent", max_calls=1,
+        )
+        s.original = Original(movie, provider == config.RESPONSES, client=client)
+        s.media = [dict(type="original_mp4", source=s.original)]
+        prompt = Writer(s, repair=True).prompt(1)
+        assert prompt.count(rules) == 1
+        assert "清晰原帧" not in prompt and "still-side" not in prompt
+        assert '"guides"' not in prompt and "共用题干" not in prompt
+        assert '"action":"bookmark"' not in prompt
+
+
+def test_guide_catalog_keeps_each_detail_out_of_the_first_prompt(tmp_path, movie):
+    from video_report_agent.next_report.guidance import GUIDES, read_guides
+
+    s = session(tmp_path, [(DRAFT, [READ])])
+    s.run(None, video=movie.path, original=True)
+    prompt = (s.output / "request-1.txt").read_text()
+    assert len(s.calls) == 1 and "guides" not in s.stages[0]
+    for key in GUIDES:
+        detail = read_guides([key], {})
+        assert key in prompt and detail.strip() and detail not in prompt
+
+
+def test_original_reads_only_requested_guides_across_turns(tmp_path, movie):
+    s = session(tmp_path, [
+        ('{"action":"bookmark","guides":["逐项","推导"]}\n5 观察指示灯。', [READ]),
+        ('{"action":"review"}\n' + DRAFT, [READ]),
+        ('{"action":"submit"}', None),
+    ])
+    s.run(None, video=movie.path, original=True)
+    first, resumed, last = [(s.output / f"request-{i}.txt").read_text() for i in (1, 2, 3)]
+    assert '"guides"' in first and "逐项" in first
+    assert "共用题干" not in first and "推导跳步" not in first
+    for text in (resumed, last):
+        assert "5 观察指示灯。" in text and "沿用原片讲述和展示的顺序" in text
+        assert text.count("共用题干") == text.count("推导跳步") == 1
+        assert "测试配置" not in text and '"guides"' not in text
+    receipt = json.loads((s.output / "receipt.json").read_text())
+    assert receipt["stages"][0]["guides"] == ["逐项", "推导"]
+    assert len(s.calls) == 3 and "共用题干" not in (s.output / "report.html").read_text()
+
+
+@pytest.mark.parametrize("bad", [["../writing"], ["逐项", "对照", "推导"], "逐项", [{}], None])
+def test_invalid_guide_does_not_discard_valid_notes(tmp_path, movie, bad):
+    action = json.dumps(dict(action="bookmark", guides=bad))
+    s = session(tmp_path, [(action + "\n5 绿灯。", [READ]), (DRAFT, [READ])])
+    s.max_calls = 2
+    s.run(None, video=movie.path, original=True)
+    prompt = (s.output / "request-2.txt").read_text()
+    assert "5 绿灯。" in prompt and "共用题干" not in prompt and '"guides"' not in prompt
+    assert "合并散落" not in prompt and s.stages[0]["guides_ignored"]
+    assert "guides" not in s.stages[0]
+
+
+def test_guide_repeated_on_a_later_bookmark_preserves_both_notes(tmp_path, movie):
+    action = '{"action":"bookmark","guides":["逐项"]}\n'
+    s = session(tmp_path, [
+        (action + "5 绿灯。", [READ]),
+        (action + "9 红灯。", [READ]),
+        (DRAFT, [READ]),
+    ])
+    s.max_calls = 3
+    s.run(None, video=movie.path, original=True)
+    prompt = (s.output / "request-3.txt").read_text()
+    assert "5 绿灯。" in prompt and "9 红灯。" in prompt
+    assert prompt.count("共用题干") == 1
+
+
+def test_original_review_can_select_without_an_extra_video_read(tmp_path, movie):
+    s = session(tmp_path, [
+        ('{"action":"review","guides":["对照"]}\n' + DRAFT, [READ]),
+        ('{"action":"submit"}', None),
+    ])
+    s.max_calls = 2
+    s.run(None, video=movie.path, original=True)
+    assert "测试配置" not in (s.output / "request-1.txt").read_text()
+    assert "测试配置" in (s.output / "request-2.txt").read_text()
+    assert len(s.calls) == 2 and len(s.original.reads) == 1
+
+
 def test_bookmark_keeps_notes_and_all_evidence_without_raw_replay(tmp_path, movie):
     s = session(
         tmp_path,
@@ -926,6 +1019,8 @@ def test_disabled_stills_stays_text_even_with_model_request(tmp_path, movie, mon
     shot = '<p class="still" data-source-units="5">原文成立。</p>'
     s = session(tmp_path, [(DRAFT + shot, [READ])])
     s.run(None, video=movie.path, original=True)
+    prompt = (s.output / "request-1.txt").read_text()
+    assert "清晰原帧" not in prompt and "still-side" not in prompt
     html = (s.output / "report.html").read_text()
     assert "原文成立" in html and "data:image/jpeg" not in html and "<dialog" not in html
 
@@ -1747,6 +1842,8 @@ def test_long_original_layout_preserves_every_paragraph(tmp_path, movie, monkeyp
     s = session(tmp_path, [(draft, reads), (reply, None)])
     result = s.run(None, video=movie.path, original=True)
     assert "严禁改动" in (s.output / "request-2.txt").read_text()
+    layout = (s.output / "request-2.txt").read_text()
+    assert "各级标题以短语或陈述句为主" in layout and "省去问号" in layout
     assert ("<h3" in result.html) == (change == "heading")
     assert "unit-000012" not in result.html
     assert result.html.count("绿灯") == draft.count("绿灯")

@@ -6,6 +6,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
+from .guidance import HEADING_RULE
+
 UNIT = re.compile(r"\[(unit-\d+) \| (\d+(?:\.\d{1,3})?)–(\d+(?:\.\d{1,3})?)s\] (.+)")
 LINE = Annotated[str, Field(min_length=1, pattern=r"^[^\r\n]+$")]
 CHANNELS = {"audio": "听到", "screen": "画面", "subtitle": "字幕", "media": "取材记录"}
@@ -74,7 +76,8 @@ class Evidence:
     @staticmethod
     def writing_rules(*, standard=False, original=False) -> str:
         if standard and original:
-            rules = Path(__file__).with_name("chronological.txt").read_text().strip()
+            template = Path(__file__).with_name("chronological.txt").read_text()
+            rules = template.strip().format(headings=HEADING_RULE)
         else:
             rules = Path(__file__).with_name("writing.txt").read_text()
             if standard:
@@ -83,20 +86,17 @@ class Evidence:
         if standard:
             mode = "light.txt" if original else "standard.txt"
             rules += "\n\n" + Path(__file__).with_name(mode).read_text()
-        if original:
+        if original and not standard:
             rules += (
                 "回读导语和各节，检查相邻句里重复的“我”。主语清楚时直接接动作或结果，"
                 "如“我想试试续航，跑完一圈，我用了半格电”改成“想试试续航，跑完一圈用了半格电”。"
                 "保留个人感受的范围和语气，不把体验写成定论。"
+                "以短段落为主，按内容选用轻量结构。同一口径多项比较用有表头的 table。"
+                "两种做法、立场或前后变化可用 dl 对照，每项写成"
+                '<div data-source-units="秒数"><dt>短标签</dt><dd>差异与条件</dd></div>。'
+                "有先后依赖的操作用 ol，每个 li 写清动作和判断信号。"
+                "每个表格数据行、对照项或步骤各自绑定依据。已经说清的内容不在段落里重复。"
             )
-            if not standard:
-                rules += (
-                    "以短段落为主，按内容选用轻量结构。同一口径多项比较用有表头的 table。"
-                    "两种做法、立场或前后变化可用 dl 对照，每项写成"
-                    '<div data-source-units="秒数"><dt>短标签</dt><dd>差异与条件</dd></div>。'
-                    "有先后依赖的操作用 ol，每个 li 写清动作和判断信号。"
-                    "每个表格数据行、对照项或步骤各自绑定依据。已经说清的内容不在段落里重复。"
-                )
         return rules
 
     def prompt(self) -> str:

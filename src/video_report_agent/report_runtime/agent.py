@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..failures import MissingOriginalEvidence, UnintelligibleContent
 from ..next_report.evidence import Evidence
+from ..next_report.guidance import HEADING_RULE, MENU, NO_SELECTION, read_guides, split_note
 from ..next_report.render import Article
 from ..trace import RunTrace
 from . import attempts, media, shared_material
@@ -96,6 +97,7 @@ class Writer:
         self.attachments = session.media
         self.feedback = ""
         self.notes = []
+        self.guidance = ""
         self.screen_notes = []
         self.tools = {
             "save": Tool(
@@ -605,6 +607,14 @@ class Writer:
         self.notes.append(body)
         self.attachments = self.s.media
 
+    def select_guides(self, selection, row):
+        # A repeated optional field must never invalidate the accompanying note or draft.
+        if selection is not NO_SELECTION:
+            if self.guidance:
+                row["guides_ignored"] = True
+            else:
+                self.guidance = read_guides(selection, row)
+
     def prompt(self, remaining, missing=None):
         s = self.s
         can_read = not s.client_video or s.video_extras_left > 1
@@ -639,12 +649,19 @@ class Writer:
                 "不配图，不为达到上限扩写。"
             )
         if s.original and not s.brief:
+            if self.guidance:
+                writing += "\n" + self.guidance + "\n"
+            elif remaining >= 2:
+                actions = "bookmark 或 review" if "bookmark" in self.tools else "review"
+                writing += (
+                    f"\n续读或审稿时{MENU}。在 {actions} 动作中加"
+                    ' "guides":["逐项"] 等，下一轮按所选细则写。能直接成稿就不另开一轮。\n'
+                )
             # Roughly one third of the runtime at 350 Chinese characters/minute.
             target = max(100, round(s.original.movie.duration * 2 / 100) * 100)
             writing += (
                 f"本片正文争取在 {target} 个汉字以内，图注、标签和来源编号不计。"
-                "这是取舍参考，非配额。能更短就收笔，必要证据和条件优先。"
-                "材料齐全时直接在本轮 submit 完整成稿，不预交长稿再另起一轮压缩。"
+                "不凑字数，必要证据和条件优先。材料齐全直接 submit。"
             )
         rules = [
             "" if s.original else s.indexed or s.shared or shared_material(s.source.transcript),
@@ -815,9 +832,8 @@ class Writer:
         if not s.brief and not self.draft and not self.rejected:
             if s.original:
                 rules.append(
-                    '交稿前检查读者最需要对照、逐项查找或追踪变化的一处。带稿动作 JSON 用 "visual" '
-                    "简记这处关系及所选组件，正文在对应位置直接用上。若连贯叙述更清楚，"
-                    "简记理由并保留原句。无需额外调用，正文不写选择过程。"
+                    '带稿动作 JSON 用 "visual" 简记最需对照、查找或追踪的一处及所用组件，'
+                    "保留自然段就简记理由。正文直接呈现，不写选择过程。"
                 )
             closing = "" if s.original else (
                 "交稿前从片尾倒查各条主线，缺的回应、反例、限制和后果补回相应段落。"
@@ -872,6 +888,12 @@ class Writer:
         readings = action.pop("observations", [])
         if not isinstance(readings, list) or len(readings) > len(self.pending):
             raise ValueError("记录数量超出本轮音画范围")
+        selection = NO_SELECTION
+        if (
+            self.s.original and not self.s.brief
+            and remaining > 1 and name in ("bookmark", "review")
+        ):
+            selection = action.pop("guides", NO_SELECTION)
         args = tool.schema.model_validate(action)
         if not tool.body and body.strip():
             raise ValueError("这个动作只接受一行 JSON")
@@ -888,7 +910,9 @@ class Writer:
             row["submit"] = args.submit
         if isinstance(args, Edit):
             row.update(start=args.start, end=args.end)
-        return tool.execute(args, body.strip())
+        result = tool.execute(args, body.strip())
+        self.select_guides(selection, row)
+        return result
 
     def request_layout_edit(self, result, row, remaining):
         from ..next_report.standard import dense_passages
@@ -915,7 +939,7 @@ class Writer:
             (self.s.output / f"draft-{len(self.s.calls)}.txt").write_text(draft)
         if self.headings_only:
             heading_hint = (
-                "点明下文的对象或变化，不复述结论。少用问句，避免连续设问。"
+                HEADING_RULE
                 if self.s.original
                 else "单看小标题就能知道下文在回答什么，不要复述结论。"
             )
@@ -977,6 +1001,11 @@ class Writer:
                 prompt += "\n记下关键画面的全片整数秒和实际看到的细节，供最后写稿时引用。"
             if not s.brief:
                 prompt += "\n按原片顺序保留各段起止时间、分组和每个独立条目的名称、要点与定位。"
+                if not self.guidance:
+                    prompt += (
+                        f"\n可为末段写稿{MENU}，在笔记前单列一行，例如"
+                        '{"action":"bookmark","guides":["逐项"]}。'
+                    )
             # Reserve one request per remaining file, including the final writing turn.
             reserve = len(s.original.parts) - number
             retry = ""
@@ -1013,7 +1042,11 @@ class Writer:
                     )
                     continue
                 try:
-                    self.bookmark(Args(), note.strip())
+                    body, selection = note.strip(), NO_SELECTION
+                    if not s.brief:
+                        body, selection = split_note(body)
+                    self.bookmark(Args(), body)
+                    self.select_guides(selection, row)
                 except ValueError as exc:
                     row.update(status="failed", reason=str(exc))
                     if previous == "note" or s.max_calls - s.turns_used <= reserve:

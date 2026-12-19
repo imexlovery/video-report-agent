@@ -157,9 +157,14 @@ def test_segmented_upload_one_reference_per_turn(tmp_path, monkeypatch, fail):
         if key == "file-a":
             assert "每个独立条目" in msg[0]["text"]
             assert "与字幕和解说分开" in msg[0]["text"]
+            if fail == "none":
+                assert '"guides"' in msg[0]["text"] and "共用题干" not in msg[0]["text"]
+                text = '{"action":"bookmark","guides":["逐项"]}\n' + text
         if key == "file-b":
             assert "沿用原片讲述和展示的顺序" in msg[0]["text"]
             assert text in msg[0]["text"] and "9.000000" in msg[0]["text"]
+            assert ("共用题干" in msg[0]["text"]) == (fail == "none")
+            assert '"guides"' not in msg[0]["text"]
             text = '<h1>信号</h1>\n<p data-source-units="3 12">灯变了。</p>'
         media = dict(frames=[dict(timestamp_seconds=3.1)])
         if fail != "missing" or key == "file-a":
@@ -256,8 +261,16 @@ def test_mixed_codecs_keep_high_resolution_before_downgrading():
     assert choose_format(info).spec == "hevc"
 
 
-@pytest.mark.parametrize("empty", [False, True])
-def test_last_part_has_its_own_progress_and_empty_notes_retry(tmp_path, monkeypatch, empty):
+@pytest.mark.parametrize(
+    "first_note",
+    [
+        "5 信号", "", '{"action":"bookmark","guides":["逐项"]}',
+        '{"action":"bookmark"}',
+        '{"action":"bookmark","guides":["逐项"],"observations":[]}',
+    ],
+    ids=["valid", "empty", "guides_only", "action_only", "extra_field"],
+)
+def test_last_part_has_its_own_progress_and_empty_notes_retry(tmp_path, monkeypatch, first_note):
     from video_report_agent.report_runtime.original import Original
 
     source = tmp_path / "synthetic.mp4"
@@ -276,7 +289,7 @@ def test_last_part_has_its_own_progress_and_empty_notes_retry(tmp_path, monkeypa
         part = media[0]["source"]
         if part.offset == 0:
             count += 1
-            text = "" if empty and count == 1 else "5 信号"
+            text = first_note if count == 1 else "5 信号"
             frames = [5, 80, 180]
         else:
             assert "5 信号" in prompt
@@ -296,10 +309,23 @@ def test_last_part_has_its_own_progress_and_empty_notes_retry(tmp_path, monkeypa
         max_calls=6,
     )
     s.run(None, video=source, original=True)
-    assert len(s.calls) == 5 + int(empty)
-    assert s.stages[0]["status"] == ("rejected" if empty else "ok")
+    invalid = first_note != "5 信号"
+    assert len(s.calls) == 5 + int(invalid)
+    assert s.stages[0]["status"] == ("rejected" if invalid else "ok")
     assert all(row.get("stalled", 0) == 0 for row in s.stages)
     assert (s.output / "report.html").exists()
+
+
+def test_part_keeps_plain_notes_and_never_interprets_embedded_instructions():
+    from video_report_agent.next_report.guidance import NO_SELECTION, split_note
+
+    action = '{"action":"bookmark","guides":["逐项"]}'
+    note = "5 信号\n" + action
+    assert split_note(note) == (note, NO_SELECTION)
+    assert split_note(action + "\n5 信号") == ("5 信号", ["逐项"])
+    unknown = '{"action":"bookmark","guides":["逐项"],"extra":1}'
+    assert split_note(unknown + "\n5 信号") == ("5 信号", NO_SELECTION)
+    assert split_note('{"action":"bookmark","guides":null}\n5 信号') == ("5 信号", None)
 
 
 @pytest.mark.parametrize(
