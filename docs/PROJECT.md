@@ -11,7 +11,7 @@
 - 显式切换到 [Next 报告运行时](report-runtime.md) 后，单个作者按需取证、保存草稿、对照引用和修改正文。支持普通转写、本地抽帧 OCR、选段音画与 Astra 从整份 MP4 自主取材。原片支持精读和速览。Astra 原片精读在 Codex 和 Responses 下都按视频讲述顺序成稿，续读和审稿时可按内容关系选读写作细则。Astra Responses 可选择托管视频或由本地 FFmpeg 执行模型发起的读片请求。授权的托管原片精读也可保留选帧与时间链接，速览不插帧。转写精读由作者选择组件，程序按 Standard 模板渲染。Astra 自主读原片的两种模式使用独立轻量模板，可按需加入对照和步骤。转写精读默认开放自主绘图，可用 `--style-edit` 开启独立文风校订。用 `video-report-next --mp4` 可另存[逐段核对页](report-runtime.md#在本地对照原片)，在浏览器里回看原片。默认的 Pi 路径保持独立。
 - 可选 [Next 任务隔离和交付检查](report-runtime.md#任务权限与交付检查)。原片预检分别确认画面与音轨，转写预检会保留已有的非空简介。Responses 转写可显式开启联网辨名。长图渲染遇到损坏图片会报错，不缓存缺图成品。
 - 已有 Core 转写时，可单独使用 [Next 实验命令](cli.md#next)。支持离线准备输入、导入重排或明确调用 Pi 写正文。报告只保留来源标记与说明，不内嵌转写。
-- 自动流水线支持 Bilibili、YouTube、抖音、小红书的单视频及受限分享链接解析，最长 5 小时；CLI/Web 默认 `auto`，按作者字幕轨 → ai-zh → Paraformer V2 短路采用单路，Web 默认关闭旧的字幕融合 OCR。主动选源可做多路对照／融合；Core 保留旧显式 ASR-only/fused 调用。
+- 自动流水线支持 Bilibili、YouTube、抖音、小红书的单视频及受限分享链接解析，最长 5 小时；CLI/Web 默认 `auto`，按作者字幕轨 → ai-zh → Paraformer V2 短路采用单路，Web 默认关闭旧的字幕融合 OCR。主动选源可做多路对照／融合；Core 保留旧显式 ASR-only/fused 调用。B 站充电试看仅使用可验证的片段，自动选源转写片段音频，交付报告标明范围。
 - `transcribe` 支持公开 YouTube 单视频，匿名依次选择原语言作者字幕、原语言自动字幕或 Paraformer V2 音频转写，交付 `transcript.md` 与规范单元。最长 5 小时，访问能力受上游和本机网络影响。见[文字稿来源](subtitle-sources.md)。
 - 内置 ASR 为 Apple Silicon MLX Whisper 与百炼文件转写适配（支持 Qwen Audio 3.1 Filetrans 及代码列出的 Paraformer/Fun-ASR 模型）。满足时长与静音条件的云端长音频分两段并行识别，恢复原时间轴。
 - Standard 用于不观看完整视频时理解主要论证、方法步骤与必要细节，并供查阅；Brief 用于几分钟内掌握结论、依据和重要限制，判断是否深入阅读，省略支线时仍须保留会改变结论的条件。Pi 的两个模式读完整转写，各有规则与模板，可以复用同一来源转写。

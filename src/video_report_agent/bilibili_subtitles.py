@@ -250,6 +250,8 @@ class BilibiliSubtitles:
             raise SubtitleError("SUBTITLE_FETCH_FAILED", "B站接口返回了无效数据。") from None
 
     def video_info(self, source):
+        from .bilibili_preview import locked
+
         data = self._json("/x/web-interface/view", params={"bvid": source.bvid})
         pages = data.get("pages", [])
         if not isinstance(pages, list):
@@ -275,6 +277,7 @@ class BilibiliSubtitles:
             "cid": cid,
             "page": source.page_number,
             "duration_ms": round(duration * 1000),
+            **({"upower_locked": True} if locked(data) else {}),
             "title": title,
             "description": data.get("desc") or "",
             "uploader": uploader,

@@ -15,6 +15,7 @@ from yt_dlp.cookies import YoutubeDLCookieJar
 
 from .asr import AsrError, transcribe_audio
 from .audio import AudioExtractionError, extract_audio
+from .bilibili_preview import mark_report
 from .bilibili_subtitles import SubtitleError, fetch_subtitles, validate_sources
 from .diagram import diagram_model_config
 from .failures import MissingOriginalEvidence, RequestDeadline, UnintelligibleContent, asr_failure
@@ -43,7 +44,13 @@ from .reuse import (
     valid_asr_payload,
     validated_transcript,
 )
-from .source_access import download_source_audio, prepare_source, resolve_source
+from .source_access import (
+    download_preview,
+    download_source_audio,
+    prepare_source,
+    prepare_source_result,
+    resolve_source,
+)
 from .storage import CacheProductionFailed, Store
 from .style_edit import STYLE_DOCUMENTS, edit_report, recover_interrupted_style
 from .term_correction import TERM_DOCUMENTS, search_config
@@ -52,6 +59,8 @@ from .transcript import build_transcript
 from .transcript_foundation import parse_roi
 from .visual import VISUAL_DOCUMENTS, describe_frames, fetch_video, sample_frames
 from .youtube_subtitles import fetch_youtube_subtitles
+
+SOURCE_FIELDS = ("title", "description", "uploader", "attribution", "duration_ms", "preview")
 
 
 def write_json(path: Path, data: dict) -> None:
@@ -288,9 +297,8 @@ def create_run(
         ),
     }
     if prepared_source is not None:
-        metadata.update({key: prepared_source["snapshot"][key] for key in (
-            "title", "description", "uploader", "attribution", "duration_ms",
-        ) if key in prepared_source["snapshot"]})
+        snapshot = prepared_source["snapshot"]
+        metadata.update({key: snapshot[key] for key in SOURCE_FIELDS if key in snapshot})
     store = Store(database_path or root / "state.sqlite3", initialize=db is None)
     content = Path(subtitle_file).read_text() if subtitle_file else subtitle_content
     if content is not None:
@@ -336,8 +344,7 @@ def generate(
 
     trace = RunTrace(run)
 
-    def prepare_transcript():
-        documents = store.documents(run.name)
+    def load_prepared(documents):
         prepared = json.loads(documents["source-preparation.json"]) if (
             documents.get("source-preparation.json")
         ) else None
@@ -345,6 +352,11 @@ def generate(
             store.document(run.name, "source-preparation.json", json.dumps(
                 {k: v for k, v in prepared.items() if k != "download_info"}, ensure_ascii=False,
             ))
+        return prepared
+
+    def prepare_transcript():
+        documents = store.documents(run.name)
+        prepared = load_prepared(documents)
         automatic = metadata.get("transcript_mode") == "auto"
         selected = metadata.get("transcript_sources")
         needs_asr = selected is None or "asr" in selected
@@ -426,6 +438,7 @@ def generate(
                         automatic
                         and isinstance(source, BilibiliSource)
                         and source_cookies is not None
+                        and not subtitle_snapshot.get("preview")
                         and (
                             os.getenv("BILIBILI_SESSDATA", "").strip()
                             or os.getenv("BILIBILI_SUBTITLE_BROWSER", "").strip()
@@ -457,10 +470,7 @@ def generate(
                 metadata.update(
                     {
                         key: subtitle_snapshot[key]
-                        for key in (
-                            "title", "description", "uploader", "attribution", "duration_ms"
-                        )
-                        if key in subtitle_snapshot
+                        for key in SOURCE_FIELDS if key in subtitle_snapshot
                     }
                 )
                 status["transcript_source_status"] = {
@@ -534,6 +544,7 @@ def generate(
                             run,
                             request_subtitles=request_subtitles,
                             audio_only=audio_only,
+                            preview=metadata.get("preview"),
                             database_path=store.path,
                         )
                         if downloaded is not None:
@@ -762,7 +773,22 @@ def generate(
             source = resolve_source(metadata["url"])
             update("DOWNLOADING")
             with trace.span("download", input={"video_id": metadata["video_id"]}) as detail:
-                downloaded = download_original_video(source, run)
+                prepared = load_prepared(store.documents(run.name))
+                if (not prepared and metadata.get("source_access")
+                        and isinstance(source, BilibiliSource)):
+                    # Local original-video submissions have no hosted quote.
+                    checked = prepare_source_result(source.canonical_url, original=True)
+                    prepared = checked["material"]
+                    if prepared and prepared["snapshot"].get("preview"):
+                        snapshot = prepared["snapshot"]
+                        metadata.update({k: snapshot[k] for k in SOURCE_FIELDS if k in snapshot})
+                    elif (checked["public"].get("preview")
+                          or checked["public"]["access"] == "LOGIN_REQUIRED"):
+                        raise UrlIngestError("LOGIN_REQUIRED", "无法确认可用的试看范围。")
+                if metadata.get("preview"):
+                    downloaded = download_preview(source, run, metadata, prepared, original=True)
+                else:
+                    downloaded = download_original_video(source, run)
                 video = downloaded.media_path
                 store.artifact(run.name, "download/" + video.name, video, "media")
                 metadata.update(title=downloaded.title, uploader=downloaded.uploader,
@@ -795,9 +821,14 @@ def generate(
                         ),
                         None,
                     )
-                    if metadata.get("download_audio_only"):
+                    if metadata.get("download_audio_only") and not metadata.get("preview"):
                         video = None
-                    if video is None:
+                    if video is None and metadata.get("preview"):
+                        # A cached transcript may have no local video. Stay within its scope.
+                        media = download_preview(source, run, metadata, None, original=True)
+                        video = media.media_path
+                        store.artifact(run.name, "download/" + video.name, video, "media")
+                    elif video is None:
                         media, reused = reuse_download(
                             source,
                             run,
@@ -893,7 +924,12 @@ def generate(
                               style_model={key: style[key] for key in
                                            ("provider", "model", "thinking") if key in style},
                               style_elapsed_ms=round(elapsed * 1000, 3))
-            store.save_report(run, execution_id, (run / "report.html").read_text())
+            report = run / "report.html"
+            html = report.read_text()
+            if metadata.get("preview"):
+                html = mark_report(html, metadata["preview"])
+                report.write_text(html)
+            store.save_report(run, execution_id, html)
             for asset in (run / "assets").rglob("*"):
                 if asset.is_file() and not asset.is_symlink():
                     store.artifact(run.name, str(asset.relative_to(run)), asset, "resource")

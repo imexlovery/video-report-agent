@@ -4,7 +4,7 @@
 
 Turn a video or transcript into a self-contained HTML report. Choose **Standard** for a detailed explanation or **Brief** for the conclusions, evidence, and caveats.
 
-- **Video links** Core accepts single videos from Bilibili, YouTube, Douyin, and Xiaohongshu. It looks for subtitles first. If none are usable, it transcribes the audio with Paraformer V2 by default. You can [switch to Qwen or use local MLX Whisper](docs/cli.en.md#configure-the-model-and-asr).
+- **Video links** Core accepts single videos from Bilibili, YouTube, Douyin, and Xiaohongshu. It looks for subtitles first. If none are usable, it transcribes the audio with Paraformer V2 by default. You can [switch to Qwen or use local MLX Whisper](docs/cli.en.md#configure-the-model-and-asr). For supporter-only Bilibili videos with a verified preview, automatic selection can produce a report labeled with the preview range.
 - **Local MP4 files** [Astra](#astra-mp4) can listen to the original audio and inspect frames without a transcript. For a chart or a live demo, you can keep selected frames alongside the explanation and revisit the relevant passages in a local player.
 - **Existing text** Give the [`video-report` Skill](src/video_report_agent/skills/video-report/SKILL.md) and your transcript, subtitles, or long-form text to your own AI agent. The Skill includes editing guidance, source checks, and templates for both modes.
 

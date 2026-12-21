@@ -27,6 +27,8 @@ def previous_runs(run: Path, video_id: str, *, database_path=None):
 
 def cache_key(kind, metadata, documents=None):
     identity = {"video_id": metadata["video_id"], "processing_version": 1}
+    if metadata.get("preview"):
+        identity["preview"] = metadata["preview"]
     if kind == "download":
         identity.update(
             audio_only=bool(metadata.get("transcript_sources"))
@@ -210,11 +212,12 @@ def validated_transcript(candidate: Path, metadata: dict):
 
 
 def reuse_download(
-    source, run: Path, *, request_subtitles: bool, audio_only: bool = False, database_path=None
+    source, run: Path, *, request_subtitles: bool, audio_only: bool = False, database_path=None,
+    preview=None,
 ):
     store = Store(database_path or run.parent / "state.sqlite3", initialize=False)
     for candidate, metadata in previous_runs(run, source.video_id, database_path=store.path):
-        if not metadata.get("asr_model"):
+        if metadata.get("preview") != preview or not metadata.get("asr_model"):
             continue
         if request_subtitles and metadata.get("transcript_mode", "asr-only") != "fused":
             continue

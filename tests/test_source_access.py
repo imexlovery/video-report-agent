@@ -63,6 +63,9 @@ def test_preview_does_not_count_as_available_audio(monkeypatch):
         def __exit__(self, *a):
             pass
 
+        def add_info_extractor(self, extractor):
+            self.extractor = extractor
+
         def extract_info(self, *a, **kw):
             self.logger.warning("supporter-only video, only the preview will be extracted")
             return {"duration": 30, "formats": [{"url": "https://media.test/preview.mp4"}]}

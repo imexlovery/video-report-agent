@@ -14,6 +14,7 @@ from yt_dlp.cookies import YoutubeDLCookieJar
 from yt_dlp.networking import Request
 from yt_dlp.utils import DownloadError
 
+from .bilibili_preview import BiliBiliIE
 from .bilibili_subtitles import BilibiliSubtitles, SubtitleError
 from .douyin import extract_douyin, validate_douyin_url
 from .ingest import (
@@ -138,7 +139,9 @@ def inspect_source(source, *, cookies=None, check_audio=True, on_metadata=None,
 
     def notify(snapshot):
         nonlocal metadata_sent
-        if on_metadata and not metadata_sent:
+        if on_metadata and not metadata_sent and not (
+            snapshot.get("upower_locked") and not snapshot.get("preview")
+        ):
             metadata_sent = True
             on_metadata(_public_metadata(source, snapshot))
 
@@ -155,7 +158,11 @@ def inspect_source(source, *, cookies=None, check_audio=True, on_metadata=None,
         subtitle_login = exc.category == "SUBTITLE_LOGIN_REQUIRED"
     except UrlIngestError:
         pass
-    if any(x.get("status") == "READY" for x in snapshot["sources"].values()):
+    if snapshot.get("upower_locked"):
+        # Caption access and coverage may differ from the playable segment.
+        snapshot["sources"] = {name: {"status": "SKIPPED", "count": 0}
+                               for name in snapshot["sources"]}
+    elif any(x.get("status") == "READY" for x in snapshot["sources"].values()):
         notify(snapshot)
         return snapshot, jar, "READY", "SKIPPED"
     logger = AccessLogger()
@@ -165,6 +172,10 @@ def inspect_source(source, *, cookies=None, check_audio=True, on_metadata=None,
     with YoutubeDL(options) as ydl:
         ydl.cookiejar = jar
         key = None
+        bili = None
+        if isinstance(source, BilibiliSource):
+            bili = BiliBiliIE()
+            ydl.add_info_extractor(bili)
         if isinstance(source, DouyinSource):
             key, extract = "Douyin", extract_douyin
         elif isinstance(source, XiaohongshuSource):
@@ -181,8 +192,19 @@ def inspect_source(source, *, cookies=None, check_audio=True, on_metadata=None,
                 "login required", "log in", "登录", "充电专属",
             ))
             return snapshot, jar, "LOGIN_REQUIRED" if login else "UNAVAILABLE", "FAILED"
-        if logger.preview:
-            return snapshot, jar, "LOGIN_REQUIRED", "PREVIEW_ONLY"
+        if bili and (snapshot.get("upower_locked") or bili.restricted or
+                     logger.preview or bili.preview_label):
+            full_ms = snapshot.get("duration_ms") or bili.full_ms or round(
+                (info.get("duration") or 0) * 1000)
+            preview = bili.preview(full_ms)
+            if not preview:
+                return snapshot, jar, "LOGIN_REQUIRED", "PREVIEW_ONLY"
+            snapshot["preview"] = preview
+            info["duration"] = preview["duration_ms"] / 1000
+            # Bilibili's progressive preview MP4 omits codec fields in yt-dlp.
+            for fmt in info.get("formats") or []:
+                if fmt.get("ext") == "mp4" and not (fmt.get("acodec") or fmt.get("vcodec")):
+                    fmt.update(acodec="unknown", vcodec="unknown")
         if info.get("is_live") or info.get("live_status") == "is_live":
             return snapshot, jar, "UNAVAILABLE", "LIVE_UNSUPPORTED"
         if not original and isinstance(source, YouTubeSource):
@@ -219,6 +241,8 @@ def inspect_source(source, *, cookies=None, check_audio=True, on_metadata=None,
                     snapshot["sources"] = {"subtitle_track": track}
                 if track["status"] == "READY":
                     return snapshot, jar, "READY", "SKIPPED"
+        if capture is not None and (not original or snapshot.get("preview")):
+            capture["download_info"] = _download_info(info)
         if original:
             from .report_runtime.playback import MAX_SECONDS
 
@@ -227,8 +251,6 @@ def inspect_source(source, *, cookies=None, check_audio=True, on_metadata=None,
             ready = _original_available(ydl, info)
             return ((snapshot, jar, "READY", "READY") if ready
                     else (snapshot, jar, "UNAVAILABLE", "FAILED"))
-        if capture is not None:
-            capture["download_info"] = _download_info(info)
         available = (_open_media(ydl, info.get("formats") or []) if check_audio
                      else bool(info.get("formats")))
         return snapshot, jar, ("READY" if available else
@@ -243,6 +265,7 @@ def _public_metadata(source, snapshot):
         "page_number": getattr(source, "page_number", 1),
         "title": snapshot.get("title", "视频取材检查"),
         "duration": snapshot.get("duration_ms", 0) / 1000,
+        **({"preview": snapshot["preview"]} if snapshot.get("preview") else {}),
     }
 
 
@@ -294,7 +317,9 @@ def preflight_source(value):
 def prepare_source(value, *, browser=None, cookie_file=None, allow_login=True):
     source = resolve_source(value)
     snapshot, cookies, access, _ = inspect_source(source)
-    if access == "LOGIN_REQUIRED":
+    if access == "LOGIN_REQUIRED" or (
+        snapshot.get("preview") and allow_login and (browser or cookie_file)
+    ):
         if not allow_login:
             raise UrlIngestError("LOGIN_REQUIRED", "该视频需要在有访问权限的账号所在电脑取材。")
         key = platform_key(source)
@@ -307,7 +332,36 @@ def prepare_source(value, *, browser=None, cookie_file=None, allow_login=True):
     return source, snapshot, cookies
 
 
+def download_preview(source, output, snapshot, prepared, *, original=False):
+    from .audio import probe_media_duration_ms
+
+    # Never fall back to a fresh, unrestricted download after a preview quote.
+    for attempt in range(2):
+        if (attempt or not prepared or not prepared.get("download_info")
+                or time.time() - prepared.get("prepared_at", 0) >= 600):
+            prepared = prepare_source_result(source.canonical_url, original=original)["material"]
+        if not prepared or prepared["snapshot"].get("preview") != snapshot["preview"]:
+            raise UrlIngestError("DOWNLOAD_ERROR", "试看范围已变化，请重新确认。")
+        # yt-dlp otherwise retries the webpage without rechecking the preview range.
+        info = prepared["download_info"].copy()
+        info.pop("webpage_url", None)
+        try:
+            result = _download_video(
+                source, output, media_metadata=snapshot, resolved_info=info,
+                audio_only=not original, allow_muxed_audio=True, original=original,
+            )
+            break
+        except UrlIngestError as exc:
+            if attempt or exc.category != "DOWNLOAD_ERROR":
+                raise
+    if abs(probe_media_duration_ms(result.media_path) - snapshot["preview"]["duration_ms"]) > 2000:
+        raise UrlIngestError("DOWNLOAD_ERROR", "实际媒体与确认的试看时长不符，请重新提交。")
+    return result
+
+
 def download_source_audio(source, output, snapshot, cookies, *, prepared=None):
+    if snapshot.get("preview"):
+        return download_preview(source, output, snapshot, prepared)
     with tempfile.TemporaryDirectory(prefix="video-report-source-") as directory:
         path = Path(directory) / "cookies.txt"
         path.touch(mode=0o600)

@@ -1294,7 +1294,8 @@ def test_original_brief_uses_audio_and_picture_without_stills(tmp_path, movie):
 
 @pytest.mark.parametrize("mode", ["standard", "brief"])
 @pytest.mark.parametrize("hosted", [True, False])
-def test_original_url_does_not_transcribe(tmp_path, movie, mode, monkeypatch, hosted):
+@pytest.mark.parametrize("preview", [False, True])
+def test_original_url_does_not_transcribe(tmp_path, movie, mode, monkeypatch, hosted, preview):
     from types import SimpleNamespace
 
     from video_report_agent import pipeline
@@ -1317,10 +1318,22 @@ def test_original_url_does_not_transcribe(tmp_path, movie, mode, monkeypatch, ho
         path.write_bytes(b"fixture")
         return SimpleNamespace(media_path=path, title="试车", uploader="甲", attribution=ORIGIN)
 
+    def preview_download(source, run, metadata, prepared, *, original):
+        assert original and metadata["title"] == "试车" and metadata["uploader"] == "甲"
+        return download(source, run)
+
+    material = dict(version=1, video_id="bilibili-BV1qxn16yEvP-p1", snapshot=dict(
+        preview=dict(duration_ms=20000, full_duration_ms=100000),
+        duration_ms=20000, title="试车", uploader="甲", attribution=ORIGIN,
+    ))
+    monkeypatch.setattr(pipeline, "prepare_source_result", lambda *a, **kw: {"material": material})
+    monkeypatch.setattr(pipeline, "download_preview", preview_download)
     monkeypatch.setattr(pipeline, "download_original_video", download)
     run = pipeline.create_run(
         tmp_path,
         "BV1qxn16yEvP",
+        prepared_source=material if preview and hosted else None,
+        source_access=preview,
         runtime_name="next",
         original_video=True,
         hosted=hosted,
@@ -1336,6 +1349,7 @@ def test_original_url_does_not_transcribe(tmp_path, movie, mode, monkeypatch, ho
     store = Store(tmp_path / "state.sqlite3", initialize=False)
     html = store.html(run.name)
     assert "绿灯亮起" in html
+    assert ("仅包含试看部分" in html) == preview
     assert 'class="masthead"' in html and f'data-mode="{mode}"' in html
     assert "<nav" not in html and "report-nav" not in html
     assert html.count('href="https://vreport.tri4t.xyz"') == 1

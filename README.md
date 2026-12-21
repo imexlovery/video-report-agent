@@ -4,7 +4,7 @@
 
 把视频或文字稿整理成一份可以离线阅读的 HTML 报告。想看完整论证和操作步骤，选 **Standard 精读**。想先了解结论、依据和限制，选 **Brief 速览**。
 
-- **视频链接**　支持 B 站、YouTube、抖音和小红书的单视频。Core 优先取字幕，缺少可用字幕时默认用百炼 Paraformer V2 转写音频。也可以[切换到 Qwen 或在本机使用 MLX Whisper](docs/cli.md#配置模型与转写)。
+- **视频链接**　支持 B 站、YouTube、抖音和小红书的单视频。Core 优先取字幕，缺少可用字幕时默认用百炼 Paraformer V2 转写音频。也可以[切换到 Qwen 或在本机使用 MLX Whisper](docs/cli.md#配置模型与转写)。B 站充电专属视频有可核实的试看段时，自动选源可生成标注范围的试看报告。
 - **本地 MP4**　[Astra](#astra-mp4) 可以直接听原声、看画面。遇到图表或操作演示，精读报告可以把关键画面放在讲解旁边，还能另存核对页，逐段回看原片。
 - **已有文字稿**　把转写、字幕或长篇文本连同 [`video-report` Skill](src/video_report_agent/skills/video-report/SKILL.md) 交给自己的 AI Agent。Skill 提供内容取舍、来源核对规则和两套阅读模板。
 

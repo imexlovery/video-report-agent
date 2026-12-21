@@ -134,7 +134,7 @@ Bilibili short links on `b23.tv` and `bili2233.cn` are supported. `preflight` an
 
 `transcribe` and `generate` use the same acquisition path in automatic mode. If the platform explicitly requires login, run `fetch-source`, `transcribe` or `generate` on your computer with `--browser edge` or `--cookies LOCAL_FILE`. Manual source selection and visual enhancement are available only for Bilibili. Embedded callers enable `source_access=True`; login additionally requires `source_login=True` and execution-only `VIDEO_SOURCE_BROWSER` / `VIDEO_SOURCE_COOKIE_FILE` settings. Credentials are not persisted in run metadata.
 
-Local acquisition requires Core and FFmpeg. The acquired files stay on your computer. Bilibili supporter-only videos require the account's actual entitlement. Core rejects preview-only media. This path has yet to be tested with a real paid-video sample.
+Local acquisition requires Core and FFmpeg. The acquired files stay on your computer. For a playable Bilibili supporter preview, preflight returns READY with preview metadata and sets duration to the available segment. Automatic selection transcribes that segment and labels the report with both durations. An unverifiable preview cannot proceed. An explicitly selected browser or cookie file can retry with account entitlements. Full paid access remains unverified.
 
 ## Douyin and Xiaohongshu acquisition
 

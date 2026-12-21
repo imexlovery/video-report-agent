@@ -280,7 +280,8 @@ def test_streaming_quota_is_not_a_transient_error(monkeypatch):
     assert attempts.failure(exc.value, None)["failure_category"] == "auth_or_quota_failure"
 
 
-def test_hosted_screen_text_only(tmp_path, monkeypatch):
+@pytest.mark.parametrize("preview", [False, True])
+def test_hosted_screen_text_only(tmp_path, monkeypatch, preview):
     from video_report_agent.report_runtime import media
 
     monkeypatch.setenv("VREPORT_PROVIDER", "openai-codex")
@@ -296,7 +297,20 @@ def test_hosted_screen_text_only(tmp_path, monkeypatch):
         path.write_bytes(b"fixture")
         return path
 
-    monkeypatch.setattr(pipeline, "fetch_video", movie)
+    material = source()
+    if preview:
+        from types import SimpleNamespace
+
+        def preview_video(source, run, metadata, prepared, *, original):
+            assert original and metadata["preview"]["duration_ms"] == 3000
+            return SimpleNamespace(media_path=movie(source, run))
+
+        material["snapshot"]["preview"] = dict(duration_ms=3000, full_duration_ms=30000)
+        monkeypatch.setattr(pipeline, "download_preview", preview_video)
+        monkeypatch.setattr(pipeline, "reuse_download", lambda *a, **k: pytest.fail("full cache"))
+        monkeypatch.setattr(pipeline, "fetch_video", lambda *a: pytest.fail("full video"))
+    else:
+        monkeypatch.setattr(pipeline, "fetch_video", movie)
     seen = []
 
     def writer(model, effort, prompt, parts, limit):
@@ -315,7 +329,7 @@ def test_hosted_screen_text_only(tmp_path, monkeypatch):
         hosted=True,
         screen_ocr=True,
         transcript_mode="auto",
-        prepared_source=source(),
+        prepared_source=material,
     )
     result = pipeline.generate(run, render_image=False)
     assert result["state"] == "RENDERED", result
