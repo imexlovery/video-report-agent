@@ -23,6 +23,7 @@ IMAGE_PYTHON = "/app/web-service/.venv/bin/python"
 IMAGE_PATH = "/app/web-service/.venv/bin:/usr/local/bin:/usr/bin:/bin"
 PROXY_ENV = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
 OUTPUTS = ("report.html", "assets", "sessions", "inspection", *TERM_DOCUMENTS)
+PROXY_ENV = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
 
 
 def stage_inputs(run: Path) -> Path:
@@ -150,6 +151,7 @@ def launch_command(
         f"VIDEO_REPORT_PYTHON={IMAGE_PYTHON}",
         *([] if next_task else ["PI_CODING_AGENT_DIR=/tmp/pi-agent"]),
         *search_env,
+        *[f"{name}={os.environ[name]}" for name in PROXY_ENV if os.environ.get(name)],
     ]
     bootstrap = [] if next_task else [
         "sh",
