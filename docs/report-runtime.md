@@ -27,7 +27,7 @@ Next 使用一个写作 Agent。用户先选择输入模式，模型决定如何
 
 Next 的 `--list-models`、`--describe`、`--doctor` 和提交校验共用模型档位。Codex 先读 `CODEX_HOME`（默认 `~/.codex`）中的 `models_cache.json`，缺失时回退到内置或已更新的模型目录。其他接口按供应商和模型读取目录，DeepSeek 另支持关闭思考。目录未提供档位时沿用各协议的兼容选项。目录不代表账号权限。显式指定不支持的档位会报错，不自动改档。
 
-通用 Chat 填受信任的 HTTPS 基址（如以 /v1 结尾），或填写完整 /chat/completions。回环主机允许 HTTP。远程 HTTP 仅在 VREPORT_CHAT_HTTP_BASE_URL 与基址完全一致且 VREPORT_CHAT_API_KEY 为字面值 placeholder 时可用。此时转写和提示词会以明文传输，仅用于受信网络。不可在地址中放账号、密钥、查询参数。拒绝重定向。兼容服务支持 reasoning_effort 时才明确选择档位。若不接受 max_tokens，设 `VREPORT_CHAT_TOKEN_FIELD=max_completion_tokens` 或 `omit`；后者由服务端控制长度。只接受单个 stop 完成的文本消息，tool_calls、拒答、截断和中断都不会触发换线路重试。
+接入第三方 Chat Completions 服务时，使用 VREPORT_CHAT_BASE_URL 配置基址（如以 /v1 结尾）或完整的 /chat/completions 地址，按供应商要求填写 VREPORT_CHAT_API_KEY。客户端按原值发送 Bearer 凭据。默认使用 HTTPS，回环主机允许 HTTP。远程 HTTP 需用 VREPORT_CHAT_HTTP_BASE_URL 明确允许同一地址，凭据、转写和提示词都会明文传输，仅用于受信网络。不可在地址中放账号、密钥、查询参数。拒绝重定向。兼容服务支持 reasoning_effort 时才明确选择档位。若不接受 max_tokens，设 `VREPORT_CHAT_TOKEN_FIELD=max_completion_tokens` 或 `omit`；后者由服务端控制长度。只接受单个 stop 完成的文本消息，tool_calls、拒答、截断和中断都不会触发换线路重试。
 
 ### 并发调用
 

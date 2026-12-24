@@ -218,22 +218,24 @@ def test_chat_writer_budget(monkeypatch, tmp_path, field, brief, cap, limit):
     assert sent["reasoning_effort"] == "high"
 
 
-def test_http_chat_requires_exact_endpoint_and_placeholder(monkeypatch):
+@pytest.mark.parametrize("key", ["fixture-key", "gateway-token", "placeholder"])
+def test_http_chat_uses_configured_key_at_explicit_endpoint(monkeypatch, tmp_path, key):
     from video_report_agent.report_runtime.container import task_settings
 
     base = "http://gateway.invalid:8053/v1"
     monkeypatch.setenv("VREPORT_CHAT_BASE_URL", base)
-    monkeypatch.setenv("VREPORT_CHAT_API_KEY", "placeholder")
+    monkeypatch.setenv("VREPORT_CHAT_API_KEY", key)
     with pytest.raises(ValueError):
         config.credential(config.CHAT)
     monkeypatch.setenv("VREPORT_CHAT_HTTP_BASE_URL", base)
     assert config.chat_url() == base + "/chat/completions"
     settings = task_settings(dict(model_selection={"provider": config.CHAT}, next_runtime={}))
     assert settings["VREPORT_CHAT_HTTP_BASE_URL"] == base
-    monkeypatch.setenv("VREPORT_CHAT_API_KEY", "fixture-private")
-    with pytest.raises(ValueError):
-        config.credential(config.CHAT)
-    monkeypatch.setenv("VREPORT_CHAT_API_KEY", "placeholder")
+    requests = install(monkeypatch, [D])
+    spec = config.selection("custom", provider=config.CHAT)
+    build_session(tmp_path / "out", spec).run(T)
+    assert str(requests[0].url) == base + "/chat/completions"
+    assert requests[0].headers["Authorization"] == "Bearer " + key
     monkeypatch.setenv("VREPORT_CHAT_BASE_URL", base + "/other")
     with pytest.raises(ValueError):
         config.credential(config.CHAT)
