@@ -36,7 +36,10 @@ def task_settings(metadata):
     if provider == config.CHAT:
         names.extend(
             "VREPORT_CHAT_" + s
-            for s in ("BASE_URL", "TOKEN_FIELD", "RATES", "METADATA", "CATALOG", "IMAGE_MODELS")
+            for s in (
+                "BASE_URL", "HTTP_BASE_URL", "TOKEN_FIELD", "RATES", "METADATA", "CATALOG",
+                "IMAGE_MODELS",
+            )
         )
     if options.get("standby"):
         names.extend(

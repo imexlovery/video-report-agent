@@ -27,7 +27,7 @@ Next 使用一个写作 Agent。用户先选择输入模式，模型决定如何
 
 Next 的 `--list-models`、`--describe`、`--doctor` 和提交校验共用模型档位。Codex 先读 `CODEX_HOME`（默认 `~/.codex`）中的 `models_cache.json`，缺失时回退到内置或已更新的模型目录。其他接口按供应商和模型读取目录，DeepSeek 另支持关闭思考。目录未提供档位时沿用各协议的兼容选项。目录不代表账号权限。显式指定不支持的档位会报错，不自动改档。
 
-通用 Chat 填受信任的 HTTPS 基址（如以 /v1 结尾），或填写完整 /chat/completions。回环主机允许 HTTP。不可在地址中放账号、密钥、查询参数。拒绝重定向。兼容服务支持 reasoning_effort 时才明确选择档位。若不接受 max_tokens，设 `VREPORT_CHAT_TOKEN_FIELD=max_completion_tokens` 或 `omit`；后者由服务端控制长度。只接受单个 stop 完成的文本消息，tool_calls、拒答、截断和中断都不会触发换线路重试。
+通用 Chat 填受信任的 HTTPS 基址（如以 /v1 结尾），或填写完整 /chat/completions。回环主机允许 HTTP。远程 HTTP 仅在 VREPORT_CHAT_HTTP_BASE_URL 与基址完全一致且 VREPORT_CHAT_API_KEY 为字面值 placeholder 时可用。此时转写和提示词会以明文传输，仅用于受信网络。不可在地址中放账号、密钥、查询参数。拒绝重定向。兼容服务支持 reasoning_effort 时才明确选择档位。若不接受 max_tokens，设 `VREPORT_CHAT_TOKEN_FIELD=max_completion_tokens` 或 `omit`；后者由服务端控制长度。只接受单个 stop 完成的文本消息，tool_calls、拒答、截断和中断都不会触发换线路重试。
 
 ### 并发调用
 
@@ -265,7 +265,7 @@ Astra 读转写、实验性 `--native` 分段取材及其他模型继续使用�
 - 程序从通过校验的语义 HTML 重建正文。分类、依据、观点、对比、同口径数字与百分比均用 `dl` 表达，每个 `div` 包含一对 `dt` 与 `dd`，定位在正文项上。组件不限制同组项数。长定义改用整组通栏详解。百分比横条共用 0–100% 刻度和等宽轨道，数字单独对齐。任一项缺少单个有效百分数时整组回到文字。列表、表格、解释框和归纳框同样按内容选用。模型不能传入 CSS、脚本和任意页面属性。
 - 在步骤、分支或对照项中，作者可用 `dl.pairs` 就地列出短条件和结果。句中或单元格内的 `strong.diff` 只强调有意义的差异。见[组合示例与适用范围](standard-components.md#在读者需要比较的地方呈现差异)。原有 `dl.metrics` 在窄栏里有三项及以上时按行对齐名称和数值。
 - [程序渲染器](../src/video_report_agent/next_report/standard.py)直接复用 Pi 的 Standard 母版，补齐题头、归属、章节链接和深浅主题。章节时间取本章所引原文的最早起点和最晚终点。报告保留内部来源标识、章节时间、导航和图示缩放。公开导出不带脚本。
-- 标签和引用出错时反馈正文行号。表格可在行或具体单元格标注依据，逐个校验。初稿未通过时，作者可以根据行号执行 `edit` 或 `revise` 后直接提交。连续修正不丢失前一步，已有有效稿只有在新稿通过后才会更新。启用 `--repair` 时本地还可去除紧贴强调标签开头的零宽空格。已识别 GPT 型号通过 Responses 生成精读时，每轮输出上限为 16000 token，含推理。其余传输和速览沿用原有长度策略，订阅以客户端回执为准。
+- 标签和引用出错时反馈正文行号。表格可在行或具体单元格标注依据，逐个校验。初稿未通过时，作者可以根据行号执行 `edit` 或 `revise` 后直接提交。连续修正不丢失前一步，已有有效稿只有在新稿通过后才会更新。启用 `--repair` 时本地还可去除紧贴强调标签开头的零宽空格。Next agent 使用兼容 Chat 或已识别 GPT 型号的 Responses 时，精读写稿每轮最多 16000 token，含推理。兼容 Chat 仍受模型目录的上下文和最大输出限制。设置 VREPORT_CHAT_TOKEN_FIELD=omit 时由网关控制输出长度。速览写稿和 workflow 写稿沿用 6000 token 预算，订阅以客户端回执为准。
 
 ### 可选图示与来源说明
 

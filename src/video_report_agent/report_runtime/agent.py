@@ -20,7 +20,7 @@ from ..next_report.guidance import HEADING_RULE, MENU, NO_SELECTION, read_guides
 from ..next_report.render import Article
 from ..trace import RunTrace
 from . import attempts, media, shared_material
-from .config import MODELS, RESPONSES
+from .config import CHAT, MODELS, RESPONSES
 from .drawing import usable_observation
 from .normalize import normalize
 from .playback import READ_SECONDS
@@ -1089,7 +1089,8 @@ class Writer:
                 self.attachments = []
             attachments = self.attachments
             # Full Standard drafts include citations and reasoning in the output budget.
-            limit = 16000 if not s.brief and s.provider == RESPONSES and s.model in MODELS else 6000
+            long_draft = s.provider == CHAT or (s.provider == RESPONSES and s.model in MODELS)
+            limit = 16000 if not s.brief and long_draft else 6000
             prompt = (
                 self.layout_prompt()
                 if submitted and self.headings_only

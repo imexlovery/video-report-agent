@@ -196,6 +196,50 @@ def test_thinking(monkeypatch, tmp_path, provider, level, expected):
 
 
 @pytest.mark.parametrize(
+    "field,brief,cap,limit",
+    [
+        ("max_completion_tokens", False, None, 16000),
+        ("max_completion_tokens", True, None, 6000),
+        ("max_tokens", False, None, 16000),
+        ("max_tokens", False, 8192, 8192),
+    ],
+)
+def test_chat_writer_budget(monkeypatch, tmp_path, field, brief, cap, limit):
+    requests = install(monkeypatch, [D])
+    monkeypatch.setenv("VREPORT_CHAT_TOKEN_FIELD", field)
+    if cap:
+        metadata = {"gpt-6.2-sol": {"max_output": cap}}
+        monkeypatch.setenv("VREPORT_CHAT_METADATA", json.dumps(metadata))
+    spec = config.selection("gpt-6.2-sol", "high", provider=config.CHAT)
+    session = build_session(tmp_path / "out", spec, brief=brief, strategy="agent")
+    session.run(T)
+    sent = json.loads(requests[0].content)
+    assert sent[field] == limit
+    assert sent["reasoning_effort"] == "high"
+
+
+def test_http_chat_requires_exact_endpoint_and_placeholder(monkeypatch):
+    from video_report_agent.report_runtime.container import task_settings
+
+    base = "http://gateway.invalid:8053/v1"
+    monkeypatch.setenv("VREPORT_CHAT_BASE_URL", base)
+    monkeypatch.setenv("VREPORT_CHAT_API_KEY", "placeholder")
+    with pytest.raises(ValueError):
+        config.credential(config.CHAT)
+    monkeypatch.setenv("VREPORT_CHAT_HTTP_BASE_URL", base)
+    assert config.chat_url() == base + "/chat/completions"
+    settings = task_settings(dict(model_selection={"provider": config.CHAT}, next_runtime={}))
+    assert settings["VREPORT_CHAT_HTTP_BASE_URL"] == base
+    monkeypatch.setenv("VREPORT_CHAT_API_KEY", "fixture-private")
+    with pytest.raises(ValueError):
+        config.credential(config.CHAT)
+    monkeypatch.setenv("VREPORT_CHAT_API_KEY", "placeholder")
+    monkeypatch.setenv("VREPORT_CHAT_BASE_URL", base + "/other")
+    with pytest.raises(ValueError):
+        config.credential(config.CHAT)
+
+
+@pytest.mark.parametrize(
     "provider,variable",
     [
         ("deepseek", "DEEPSEEK_API_KEY"),

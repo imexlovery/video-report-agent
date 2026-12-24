@@ -141,6 +141,10 @@ def chat_url():
     except ValueError:
         raise ValueError("Chat API 地址无效") from None
     local = host in ("localhost", "127.0.0.1", "::1")
+    placeholder_http = (
+        base == scope.get("VREPORT_CHAT_HTTP_BASE_URL")
+        and scope.get("VREPORT_CHAT_API_KEY") == "placeholder"
+    )
     if (
         not host
         or url.username is not None
@@ -151,9 +155,9 @@ def chat_url():
         or port == 0
         or any(c.isspace() for c in base)
         or not base.isprintable()
-        or url.scheme not in (("http", "https") if local else ("https",))
+        or (url.scheme != "https" and not (url.scheme == "http" and (local or placeholder_http)))
     ):
-        raise ValueError("VREPORT_CHAT_BASE_URL 需为无凭据 HTTPS 地址，本机可用 HTTP")
+        raise ValueError("Chat 需使用 HTTPS，远程 HTTP 仅允许显式指定的地址和占位凭据")
     return base if base.endswith("/chat/completions") else base + "/chat/completions"
 
 
