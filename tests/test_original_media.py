@@ -6,6 +6,7 @@ import subprocess
 
 import httpx
 import pytest
+from next_fixtures import ASTRA
 
 from video_report_agent import video_formats
 from video_report_agent.report_runtime import Session, config, upload_media
@@ -182,7 +183,7 @@ def test_segmented_upload_one_reference_per_turn(tmp_path, monkeypatch, fail):
             dict(type="message", content=[dict(type="output_text", text=text)]),
         ]
         obj = dict(
-            model=config.ASTRA,
+            model=ASTRA,
             status="completed",
             output=output,
             usage=dict(input_tokens=10, output_tokens=5),
@@ -195,7 +196,7 @@ def test_segmented_upload_one_reference_per_turn(tmp_path, monkeypatch, fail):
     s = Session(
         tmp_path / "out",
         responses("fake"),
-        config.ASTRA,
+        ASTRA,
         "low",
         provider=config.RESPONSES,
         max_calls=budget,
@@ -301,7 +302,7 @@ def test_last_part_has_its_own_progress_and_empty_notes_retry(tmp_path, monkeypa
     s = Session(
         tmp_path / "out",
         read,
-        config.ASTRA,
+        ASTRA,
         "low",
         provider=config.RESPONSES,
         native=True,
@@ -454,7 +455,7 @@ def test_caption_repair_does_not_read_wrong_segment(tmp_path, monkeypatch, targe
     s = Session(
         tmp_path / "out",
         read,
-        config.ASTRA,
+        ASTRA,
         "low",
         provider=config.RESPONSES,
         native=True,

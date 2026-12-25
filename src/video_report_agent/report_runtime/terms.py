@@ -5,8 +5,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from ..report_eval.direct import auth_headers
-from . import config, scope
+from ..api_auth import auth_headers
+from . import config
 from .attempts import request_timeout
 
 
@@ -14,7 +14,7 @@ def search(model, effort, prompt, media, limit):
     """Only the short term reaches the search tool. Never fetch arbitrary URLs here."""
     response = httpx.post(
         config.endpoint(config.RESPONSES),
-        headers=auth_headers(scope.get(config.KEYS[config.RESPONSES])),
+        headers=auth_headers(config.credential(config.RESPONSES)),
         json=dict(
             model=model,
             store=False,

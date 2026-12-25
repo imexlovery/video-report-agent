@@ -5,6 +5,7 @@ import threading
 
 import httpx
 import pytest
+from next_fixtures import ASTRA, change
 from test_next_agent import act, session
 from test_next_illustration import FIG, SVG
 from test_next_standard import T
@@ -111,9 +112,10 @@ def test_hosted_check_records_only_confirmed_reasons(
 def test_check_respects_provider_and_lower_settings(
     tmp_path, monkeypatch, level, low_supported, expected
 ):
-    monkeypatch.setattr(
-        "video_report_agent.report_runtime.config.levels",
-        lambda *_: ("high", "low") if low_supported else ("high",),
+    change(
+        config.RESPONSES,
+        ASTRA,
+        stage_efforts={"check": "low"} if low_supported and level == "medium" else {},
     )
     s, _ = writer(tmp_path, [act("submit", DRAFT, check=[1]), "[]"])
     s.effort = level
@@ -257,8 +259,8 @@ def test_codex_drawing_and_check_can_overlap_without_mixing_artifacts(tmp_path, 
     s.backend = respond
     from video_report_agent.report_runtime import scope
 
-    policy = {s.provider: {s.model: {"budgets": {"diagram": 3251}}}}
-    with scope.bind({"VREPORT_MODEL_CONFIG": json.dumps(policy)}):
+    row = config.profile(s.provider, s.model).model_copy(update={"budgets": {"diagram": 3251}})
+    with scope.bind(row):
         s.run(T)
     html = (s.output / "report.html").read_text()
     assert "三组" in html and "data:image/svg+xml" in html

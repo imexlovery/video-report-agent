@@ -5,11 +5,12 @@ import os
 
 import httpx
 import pytest
+from next_fixtures import ASTRA, change
 from test_next_bridge import URL, source
 from test_runtime import D, T
 
 from video_report_agent import pipeline, usage
-from video_report_agent.report_runtime import build_session, config, providers
+from video_report_agent.report_runtime import build_session, config, models, providers, scope
 from video_report_agent.report_runtime.__main__ import main
 from video_report_agent.report_runtime.codex import environment
 
@@ -17,9 +18,12 @@ from video_report_agent.report_runtime.codex import environment
 @pytest.fixture(autouse=True)
 def isolated(monkeypatch):
     for name in list(os.environ):
-        if name.startswith(("VREPORT_", "PI_")):
+        if name.startswith(("VREPORT_", "PI_")) and name not in (
+            "VREPORT_MODELS_FILE",
+            "VREPORT_MODEL",
+        ):
             monkeypatch.delenv(name)
-    for env in ("OPENAI_API_KEY", "VREPORT_CHAT_API_KEY", "DEEPSEEK_API_KEY"):
+    for env in ("OPENAI_API_KEY", "MOCK_CHAT_KEY", "DEEPSEEK_API_KEY"):
         monkeypatch.setenv(env, env + "-private")
     monkeypatch.setenv("VREPORT_CHAT_BASE_URL", "https://mock.invalid/gateway/v1")
 
@@ -111,7 +115,7 @@ def install(monkeypatch, texts, *, status=200, finish="stop", model=None):
     "provider,model,host,key",
     [
         ("openai-responses", "gpt-6.2-sol", "api.openai.com", "OPENAI_API_KEY"),
-        ("openai-chat", "org/long-chat", "mock.invalid", "VREPORT_CHAT_API_KEY"),
+        ("openai-chat", "org/long-chat", "mock.invalid", "MOCK_CHAT_KEY"),
         ("deepseek", "deepseek-flash", "api.deepseek.com", "DEEPSEEK_API_KEY"),
     ],
 )
@@ -205,7 +209,8 @@ def test_one_writer(tmp_path, monkeypatch, provider):
 )
 def test_thinking(monkeypatch, tmp_path, provider, level, expected):
     requests = install(monkeypatch, [D])
-    monkeypatch.setenv("VREPORT_CHAT_TOKEN_FIELD", "max_completion_tokens")
+    if provider == config.CHAT:
+        change(provider, "custom", token_field="max_completion_tokens")
     spec = config.selection(model="custom", provider=provider, thinking=level)
     build_session(tmp_path / "out", spec).run(T)
     sent = json.loads(requests[0].content)
@@ -230,10 +235,12 @@ def test_thinking(monkeypatch, tmp_path, provider, level, expected):
 )
 def test_chat_writer_budget(monkeypatch, tmp_path, model, field, brief, cap, limit):
     requests = install(monkeypatch, [D])
-    monkeypatch.setenv("VREPORT_CHAT_TOKEN_FIELD", field)
-    if cap:
-        metadata = {model: {"max_output": cap}}
-        monkeypatch.setenv("VREPORT_CHAT_METADATA", json.dumps(metadata))
+    change(
+        config.CHAT,
+        model,
+        token_field=field,
+        max_output_tokens=cap or (16000 if model == "gpt-6.1-terra" else 64000),
+    )
     spec = config.selection(model, "high", provider=config.CHAT)
     session = build_session(tmp_path / "out", spec, brief=brief, strategy="agent")
     session.run(T)
@@ -247,22 +254,27 @@ def test_http_chat_uses_configured_key_at_explicit_endpoint(monkeypatch, tmp_pat
     from video_report_agent.report_runtime.container import task_settings
 
     base = "http://gateway.invalid:8053/v1"
-    monkeypatch.setenv("VREPORT_CHAT_BASE_URL", base)
-    monkeypatch.setenv("VREPORT_CHAT_API_KEY", key)
+    from video_report_agent.report_runtime.models import Profile
+
+    fields = dict(model="custom", provider=config.CHAT, base_url=base, api_key=key)
     with pytest.raises(ValueError):
-        config.credential(config.CHAT)
-    monkeypatch.setenv("VREPORT_CHAT_HTTP_BASE_URL", base)
-    assert config.chat_url() == base + "/chat/completions"
-    settings = task_settings(dict(model_selection={"provider": config.CHAT}, next_runtime={}))
-    assert settings["VREPORT_CHAT_HTTP_BASE_URL"] == base
-    requests = install(monkeypatch, [D])
-    spec = config.selection("custom", provider=config.CHAT)
-    build_session(tmp_path / "out", spec).run(T)
-    assert str(requests[0].url) == base + "/chat/completions"
-    assert requests[0].headers["Authorization"] == "Bearer " + key
-    monkeypatch.setenv("VREPORT_CHAT_BASE_URL", base + "/other")
+        Profile(**fields)
+    with scope.bind(Profile(**fields, allow_http=True)):
+        assert config.endpoint(config.CHAT) == base + "/chat/completions"
+        spec = config.selection()
+        settings = task_settings(
+            dict(
+                model_selection=spec,
+                next_runtime=config.settings(provider=config.CHAT, model="custom"),
+            )
+        )
+        assert json.loads(settings[scope.JOB])["primary"]["base_url"] == base
+        requests = install(monkeypatch, [D])
+        build_session(tmp_path / "out", spec).run(T)
+        assert str(requests[0].url) == base + "/chat/completions"
+        assert requests[0].headers["Authorization"] == "Bearer " + key
     with pytest.raises(ValueError):
-        config.credential(config.CHAT)
+        Profile(**dict(fields, base_url=base + "/other"))
 
 
 @pytest.mark.parametrize(
@@ -270,12 +282,12 @@ def test_http_chat_uses_configured_key_at_explicit_endpoint(monkeypatch, tmp_pat
     [
         ("deepseek", "DEEPSEEK_API_KEY"),
         ("openai-responses", "OPENAI_API_KEY"),
-        ("openai-chat", "VREPORT_CHAT_API_KEY"),
+        ("openai-chat", "MOCK_CHAT_KEY"),
     ],
 )
 def test_no_credential_fallback(monkeypatch, tmp_path, provider, variable):
     monkeypatch.delenv(variable)
-    with pytest.raises(ValueError, match=variable):
+    with pytest.raises(ValueError, match="API Key"):
         build_session(tmp_path / "out", config.selection("any", provider=provider))
 
 
@@ -291,7 +303,9 @@ def test_one_attempt_only(tmp_path, monkeypatch, status):
 
 def test_reject_partial_and_record_cost(monkeypatch, tmp_path):
     req = install(monkeypatch, [D], finish="length")
-    session = build_session(tmp_path / "out", config.selection(provider=config.RESPONSES))
+    session = build_session(
+        tmp_path / "out", config.selection("gpt-6.2-sol", provider=config.RESPONSES)
+    )
     with pytest.raises(ValueError):
         session.run(T, repair=True)
     assert session.calls[0]["cost"] and len(req) == 1
@@ -306,7 +320,7 @@ def test_reject_route_drift(tmp_path, monkeypatch):
         model_selection=config.selection("x", provider=config.CHAT),
         prepared_source=source(),
     )
-    monkeypatch.setenv("VREPORT_CHAT_BASE_URL", "https://another.invalid")
+    change(config.CHAT, "x", base_url="https://another.invalid")
     assert pipeline.generate(run, render_image=False)["state"] == "FAILED"
 
 
@@ -321,25 +335,25 @@ def test_reject_route_drift(tmp_path, monkeypatch):
     ],
 )
 def test_reject_bad_endpoints(monkeypatch, base):
-    monkeypatch.setenv("VREPORT_CHAT_BASE_URL", base)
     with pytest.raises(ValueError):
-        config.credential(config.CHAT)
+        models.Profile(provider=config.CHAT, model="a", base_url=base)
 
 
 def test_validation_and_doctor(tmp_path, capsys):
-    assert not {"OPENAI_API_KEY", "DEEPSEEK_API_KEY", "VREPORT_CHAT_API_KEY"} & environment().keys()
+    assert not {"OPENAI_API_KEY", "DEEPSEEK_API_KEY", "MOCK_CHAT_KEY"} & environment().keys()
     main(["--doctor", "--provider", "openai-chat", "--model", "custom"])
     output = json.loads(capsys.readouterr().out)
-    assert output["credential_source"] == "VREPORT_CHAT_API_KEY"
+    assert output["credential_source"] == "models.json"
     assert not output["network_checked"] and output["billing"] == "api"
     with pytest.raises(ValueError):
-        build_session(tmp_path, config.selection(config.ASTRA, provider=config.CHAT), native=True)
+        build_session(tmp_path, config.selection(ASTRA, provider=config.CHAT), native=True)
     with pytest.raises(ValueError):
         config.selection(provider="unconfigured")
 
 
 def test_no_implicit_provider(tmp_path, monkeypatch):
-    with pytest.raises(ValueError, match="VREPORT_PROVIDER"):
+    monkeypatch.delenv("VREPORT_MODEL", raising=False)
+    with pytest.raises(ValueError, match="别名"):
         config.selection()
     monkeypatch.setenv("VREPORT_PROVIDER", "deepseek")
     monkeypatch.setenv("VREPORT_MODEL", "deepseek-flash")
@@ -395,7 +409,9 @@ def test_gemini_truncation(monkeypatch, tmp_path):
         )
 
     monkeypatch.setattr(httpx.Client, "send", send)
-    s = build_session(tmp_path / "gemini", config.selection(provider=config.GEMINI))
+    s = build_session(
+        tmp_path / "gemini", config.selection("gemini-3.8-flash", provider=config.GEMINI)
+    )
     with pytest.raises(ValueError):
         s.run(T)
     assert s.calls[0]["failure_reason"] == "MAX_TOKENS"
@@ -412,7 +428,7 @@ def test_mock_native_responses(tmp_path, monkeypatch):
     )
     s = build_session(
         tmp_path / "raw",
-        config.selection(config.ASTRA, "low", provider=config.RESPONSES),
+        config.selection(ASTRA, "low", provider=config.RESPONSES),
         native=True,
     )
     s.run(None, video=tmp_path / "input", plugins=[media.direct_video()])
@@ -470,7 +486,9 @@ def test_reject_mislabelled_receipt(tmp_path, monkeypatch):
         "codex",
         lambda *a: dict(model="gpt-6.2-sol", text=D, usage=None, status="completed"),
     )
-    session = build_session(tmp_path / "out", config.selection(provider=config.CODEX))
+    session = build_session(
+        tmp_path / "out", config.selection("gpt-6.2-sol", provider=config.CODEX)
+    )
     with pytest.raises(ValueError, match="计费渠道"):
         session.run(T)
 
@@ -478,7 +496,7 @@ def test_reject_mislabelled_receipt(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     "provider,model",
     [
-        ("openai-responses", config.ASTRA),
+        ("openai-responses", ASTRA),
         ("openai-chat", "org/test"),
         ("deepseek", "deepseek-flash"),
     ],
@@ -519,8 +537,14 @@ def test_old_queue_keeps_workflow(tmp_path, monkeypatch):
     monkeypatch.setenv("VREPORT_NEXT_STRATEGY", "agent")
     (tmp_path / "transcript.md").write_text(T)
     metadata = dict(
-        model_selection=config.selection(provider=config.DEEPSEEK),
-        next_runtime=dict(terms=True, verify=False, max_calls=3, public=False),
+        model_selection=config.selection("deepseek-flash", provider=config.DEEPSEEK),
+        next_runtime=dict(
+            route_ref=config.profile(config.DEEPSEEK, "deepseek-flash").reference(),
+            terms=True,
+            verify=False,
+            max_calls=3,
+            public=False,
+        ),
         report_mode="standard",
     )
     session = generate_report(tmp_path, metadata)
@@ -542,7 +566,7 @@ def test_native_cli_has_no_asr_or_transcript(tmp_path, monkeypatch, capsys):
             "--provider",
             config.RESPONSES,
             "--model",
-            config.ASTRA,
+            ASTRA,
             "--output",
             str(tmp_path / "report"),
         ]
@@ -643,7 +667,7 @@ def test_chat_stream_trace(monkeypatch, tmp_path, case, reason):
 @pytest.mark.parametrize("strategy", ["agent", "workflow"])
 def test_operator_output_is_writer_budget(monkeypatch, tmp_path, strategy):
     requests = install(monkeypatch, [D])
-    monkeypatch.setenv("VREPORT_CHAT_METADATA", '{"unlisted":{"max_output":48765}}')
+    change(config.CHAT, "unlisted", max_output_tokens=48765)
     spec = config.selection("unlisted", provider=config.CHAT)
     session = build_session(tmp_path / "out", spec, strategy=strategy)
     session.run(T)
@@ -662,12 +686,12 @@ def test_operator_output_is_writer_budget(monkeypatch, tmp_path, strategy):
 def test_model_config_on_wire(monkeypatch, tmp_path, provider, field):
     requests = install(monkeypatch, [D, D])
     policy = dict(
-        max_output=49500,
+        max_output_tokens=49500,
         budgets={"brief": 7654, "check": 3000},
         stage_efforts={"check": "high"},
         inputs=["text", "image"],
     )
-    monkeypatch.setenv("VREPORT_MODEL_CONFIG", json.dumps({provider: {"custom": policy}}))
+    change(provider, "custom", **policy)
     session = build_session(
         tmp_path / "out",
         config.selection("custom", "high", provider=provider),
@@ -684,21 +708,22 @@ def test_model_config_on_wire(monkeypatch, tmp_path, provider, field):
 
 
 def test_new_video_model_and_overrides_are_protocol_scoped(monkeypatch):
-    video = dict(inputs=["text", "audio", "video"], explicit_cache=True, thinking="medium")
+    video = dict(inputs=["text", "audio", "video"], explicit_cache=True, effort="medium")
     opt = {
         config.RESPONSES: {
             "custom": video,
-            config.ASTRA: dict(inputs=["text"], explicit_cache=False),
+            ASTRA: dict(inputs=["text"], explicit_cache=False),
         }
     }
-    monkeypatch.setenv("VREPORT_MODEL_CONFIG", json.dumps(opt))
+    for k, row in opt[config.RESPONSES].items():
+        change(config.RESPONSES, k, **row)
     assert config.original_capable(config.RESPONSES, "custom")
     assert config.explicit_cache(config.RESPONSES, "custom")
     assert config.selection("custom", provider=config.RESPONSES)["thinking"] == "medium"
-    assert not config.media_capable(config.RESPONSES, config.ASTRA)
-    assert not config.explicit_cache(config.RESPONSES, config.ASTRA)
+    assert not config.media_capable(config.RESPONSES, ASTRA)
+    assert not config.explicit_cache(config.RESPONSES, ASTRA)
     assert not config.original_capable(config.CHAT, "custom")
-    assert config.original_capable(config.CODEX, config.ASTRA)
+    assert config.original_capable(config.CODEX, ASTRA)
 
 
 @pytest.mark.parametrize(
@@ -707,15 +732,15 @@ def test_new_video_model_and_overrides_are_protocol_scoped(monkeypatch):
         {"budgets": {"typo": 500}},
         {"budgets": {"check": 0}},
         {"inputs": ["image"]},
-        {"max_output": True},
-        {"reasoning": False, "efforts": ["high"]},
+        {"max_output_tokens": True},
+        {"thinking": False, "effort": "high"},
         {"inputs": ["text", "audio"]},
         {"stage_efforts": {"diagram": "unsupported"}},
         {"api_key": "untrusted"},
     ],
 )
 def test_reject_invalid_model_options(monkeypatch, options):
-    monkeypatch.setenv("VREPORT_MODEL_CONFIG", json.dumps({config.CHAT: {"custom": options}}))
+    change(config.CHAT, "custom", **options)
     with pytest.raises(ValueError):
         config.selection("custom", provider=config.CHAT)
 
@@ -726,10 +751,10 @@ def test_chat_thinking_stream_and_context(monkeypatch, tmp_path):
         stream=False,
         thinking_format="thinking",
         efforts=["none", "strong"],
-        context=11000,
-        max_output=57000,
+        context_window=11000,
+        max_output_tokens=57000,
     )
-    monkeypatch.setenv("VREPORT_MODEL_CONFIG", json.dumps({config.CHAT: {"custom": options}}))
+    change(config.CHAT, "custom", **options)
     s = build_session(tmp_path / "out", config.selection("custom", "none", provider=config.CHAT))
     s.run(T)
     body = json.loads(requests[0].content)
@@ -740,10 +765,13 @@ def test_chat_thinking_stream_and_context(monkeypatch, tmp_path):
 
 def test_gemini_custom_settings(monkeypatch, tmp_path):
     monkeypatch.setenv("GEMINI_API_KEY", "fixture")
-    monkeypatch.setenv("VREPORT_GEMINI_BASE_URL", "https://gemini.invalid/v1")
-    monkeypatch.setenv(
-        "VREPORT_MODEL_CONFIG",
-        '{"gemini":{"custom":{"max_output":44000,"efforts":["strong"],"thinking":"strong"}}}',
+    change(
+        config.GEMINI,
+        "custom",
+        base_url="https://gemini.invalid/v1",
+        efforts=["strong"],
+        effort="strong",
+        max_output_tokens=44000,
     )
 
     def send(client, request, **kwargs):
@@ -764,51 +792,42 @@ def test_gemini_custom_settings(monkeypatch, tmp_path):
 def test_worker_settings_and_resume_guard(monkeypatch):
     from video_report_agent.report_runtime import bridge, container
 
-    monkeypatch.setenv("VREPORT_RESPONSES_BASE_URL", "https://proxy.invalid/v1")
-    monkeypatch.setenv(
-        "VREPORT_MODEL_CONFIG", '{"openai-responses":{"custom":{"max_output":30000}}}'
-    )
-    spec = config.selection("custom", provider=config.RESPONSES)
-    meta = dict(
-        model_selection=spec,
-        next_runtime=config.settings(provider=config.RESPONSES, model="custom"),
-    )
-    env = container.task_settings(meta)
-    assert env["VREPORT_RESPONSES_BASE_URL"] == "https://proxy.invalid/v1"
-    assert "VREPORT_MODEL_CONFIG" in env and "DEEPSEEK_API_KEY" not in env
-    assert "proxy.invalid" not in json.dumps(meta)
-    bridge.validate_route(meta)
-    for key in ["VREPORT_MODEL_CONFIG", "VREPORT_RESPONSES_BASE_URL"]:
-        with monkeypatch.context() as patch:
-            patch.delenv(key)
-            with pytest.raises(bridge.NativeFailure):
-                bridge.validate_route(meta)
+    change(config.RESPONSES, "custom", base_url="https://proxy.invalid/v1", max_output_tokens=30000)
+    row = config.profile(config.RESPONSES, "custom")
+    with scope.bind(row):
+        meta = dict(
+            model_selection=row.selection(),
+            next_runtime=config.settings(provider=row.provider, model=row.model),
+        )
+        env = container.task_settings(meta)
+        assert set(env) == {scope.JOB}
+        assert "proxy.invalid" in env[scope.JOB] and "DEEPSEEK_API_KEY" not in env[scope.JOB]
+        assert "proxy.invalid" not in json.dumps(meta)
+        bridge.validate_route(meta)
+    for data in [dict(max_output_tokens=31000), dict(base_url="https://else.invalid")]:
+        with scope.bind(row.model_copy(update=data)), pytest.raises(bridge.NativeFailure):
+            bridge.validate_route(meta)
 
 
 @pytest.mark.parametrize(
     "policy,expected",
     [
-        ({"thinking": "high"}, "high"),
-        ({"reasoning": False}, "default"),
+        ({"effort": "high"}, "high"),
+        ({"thinking": False, "efforts": []}, "default"),
         ({"efforts": ["only"]}, "default"),
-        ({}, "low"),
+        ({"effort": "low"}, "low"),
     ],
 )
 def test_standby_resolves_its_own_thinking(monkeypatch, policy, expected):
-    monkeypatch.setenv("VREPORT_STANDBY_ENABLED", "1")
-    monkeypatch.setenv("VREPORT_STANDBY_MODEL", "other")
-    monkeypatch.setenv("VREPORT_STANDBY_BASE_URL", "https://standby.invalid/v1")
-    monkeypatch.setenv("VREPORT_STANDBY_API_KEY", "fixture")
-    monkeypatch.setenv("VREPORT_STANDBY_MODEL_CONFIG", json.dumps({config.CHAT: {"other": policy}}))
-    assert config.standby_route()["thinking"] == expected
+    change(config.CHAT, "other", **policy)
+    route = models.Route(primary=models.named(), standby=models.named("other"))
+    with scope.bind(route):
+        assert config.standby_route()["thinking"] == expected
 
 
 def test_omit_records_actual_wire_and_keeps_budget(monkeypatch, tmp_path):
     requests = install(monkeypatch, [D])
-    monkeypatch.setenv(
-        "VREPORT_MODEL_CONFIG",
-        '{"openai-chat":{"custom":{"token_field":"omit","max_output":44000}}}',
-    )
+    change(config.CHAT, "custom", token_field="omit", max_output_tokens=44000)
     s = build_session(
         tmp_path / "out", config.selection("custom", provider=config.CHAT), strategy="agent"
     )
@@ -816,3 +835,24 @@ def test_omit_records_actual_wire_and_keeps_budget(monkeypatch, tmp_path):
     assert not {"max_tokens", "max_completion_tokens"} & json.loads(requests[0].content).keys()
     assert s.calls[0]["requested_output_limit"] is None
     assert s.calls[0]["output_budget"] == 44000
+
+
+@pytest.mark.parametrize("model", ["gpt-6.2-sol", "deepseek-v4.1-flash-1214", "org/unknown"])
+def test_name_does_not_change_request(monkeypatch, tmp_path, model):
+    requests = install(monkeypatch, [D])
+    change(config.CHAT, model)
+    build_session(
+        tmp_path / "out", config.selection(model, provider=config.CHAT), strategy="agent"
+    ).run(T)
+    assert json.loads(requests[0].content)["max_tokens"] == 6000
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_chat_explicit_thinking_switch_without_effort(monkeypatch, tmp_path, enabled):
+    requests = install(monkeypatch, [D])
+    change(config.CHAT, "custom", thinking=enabled, thinking_format="thinking", efforts=[])
+    row = config.selection("custom", provider=config.CHAT)
+    build_session(tmp_path / "out", row).run(T)
+    body = json.loads(requests[0].content)
+    assert body["thinking"] == {"type": "enabled" if enabled else "disabled"}
+    assert "reasoning_effort" not in body

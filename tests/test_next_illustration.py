@@ -102,7 +102,7 @@ def test_only_one_anchored_illustration():
 
 @pytest.mark.parametrize("flag", [False, True])
 def test_next_switch_frozen_separately_from_pi(tmp_path, monkeypatch, flag):
-    monkeypatch.setenv("VREPORT_PROVIDER", config.CODEX)
+    monkeypatch.setenv("VREPORT_MODEL", "codex-gpt-6.2-sol")
     monkeypatch.setattr(config, "login", lambda: "test")
     run = pipeline.create_run(
         tmp_path,

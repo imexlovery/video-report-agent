@@ -7,11 +7,11 @@ import time
 
 import httpx
 
-from ..report_eval.direct import auth_headers
+from ..api_auth import auth_headers
 from ..video_formats import FILE_LIMIT
 from . import transport
 from .attempts import PROVIDER_CODES, request_timeout, time_left
-from .config import KEYS, RESPONSES, base_url, custom_endpoint, original_capable
+from .config import RESPONSES, base_url, credential, original_capable
 from .original import hosted_reads
 
 
@@ -21,7 +21,7 @@ def files_url():
 
 def _proof(headers, file_id):
     # Never let an edited receipt authorize a DELETE on an unrelated account/file.
-    prefix = files_url() + ":" if custom_endpoint(RESPONSES) else ""
+    prefix = files_url() + ":"
     return hmac.digest(
         headers["Authorization"].encode(),
         (prefix + "vreport-upload:" + file_id).encode(),
@@ -87,7 +87,6 @@ def finish_uploads(run, metadata):
     """Reap uploads if the author died after Files acknowledged receipt."""
     from types import SimpleNamespace
 
-    from . import scope
 
     options = metadata.get("next_runtime") or {}
     path = run / "next/receipt.json"
@@ -99,7 +98,7 @@ def finish_uploads(run, metadata):
     ):
         return
     try:
-        headers = auth_headers(scope.get(KEYS[RESPONSES]))
+        headers = auth_headers(credential(RESPONSES))
         data = json.loads(path.read_text())
         upload = data["playback"]["upload"]
         changed = False

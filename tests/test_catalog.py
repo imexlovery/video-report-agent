@@ -8,6 +8,7 @@ from decimal import Decimal
 
 import httpx
 import pytest
+from next_fixtures import ASTRA, change
 from test_runtime import D, T
 
 from video_report_agent.report_runtime import (
@@ -25,10 +26,10 @@ from video_report_agent.report_runtime.__main__ import main
 @pytest.fixture(autouse=True)
 def offline(monkeypatch, tmp_path):
     for name in list(os.environ):
-        if name.startswith("VREPORT_"):
+        if name.startswith("VREPORT_") and name not in ("VREPORT_MODELS_FILE", "VREPORT_MODEL"):
             monkeypatch.delenv(name)
     monkeypatch.setenv("VREPORT_CATALOG_PATH", str(tmp_path / "prices.gz"))
-    for name in ("GEMINI_API_KEY", "VREPORT_CHAT_API_KEY", "DEEPSEEK_API_KEY"):
+    for name in ("GEMINI_API_KEY", "MOCK_CHAT_KEY", "DEEPSEEK_API_KEY"):
         monkeypatch.setenv(name, "mock-" + name)
     monkeypatch.setattr(httpx.Client, "send", lambda *a, **k: pytest.fail("no remote calls"))
 
@@ -41,18 +42,18 @@ def test_exact_match_and_no_cross_provider(monkeypatch):
     assert config.image_capable("openai-codex", "gpt-6-luna")
     monkeypatch.setenv("VREPORT_CHAT_BASE_URL", "https://example.invalid/v1")
     assert not catalog.info(config.CHAT, "gpt-6.3-astra")["matched"]
-    monkeypatch.setenv("VREPORT_CHAT_IMAGE_MODELS", "test-model")
+    change(config.CHAT, "test-model", inputs=["text", "image"])
     assert config.image_capable(config.CHAT, "test-model")
     assert not catalog.info(config.CHAT, "test-model")["usd_per_million"]
     monkeypatch.setenv("VREPORT_CHAT_BASE_URL", "https://openrouter.ai/api/v1/chat/completions")
-    assert catalog.namespace(config.CHAT) == "openrouter"
+    change(config.CHAT, "openai/gpt-6.3-astra", inputs=["text", "image"])
     assert config.image_capable(config.CHAT, "openai/gpt-6.3-astra")
 
 
 def test_offline_description(capsys):
-    main(["--describe", "--provider", "deepseek"])
+    main(["--describe", "--model", "deepseek-flash", "--provider", "deepseek"])
     result = json.loads(capsys.readouterr().out)
-    assert result["matched"] and "image" in result["inputs"] and not result["native_video"]
+    assert "image" in result["inputs"] and not result["native_video"]
     assert result["usd_per_million"]["input"] > 0
 
 
@@ -68,7 +69,7 @@ def test_atomic_refresh(monkeypatch):
 
     monkeypatch.setattr(httpx, "get", fetch)
     assert catalog.refresh()["models"] == 3
-    assert config.image_capable("deepseek", "mock")
+    assert "image" in catalog.info("deepseek", "mock")["inputs"]
     monkeypatch.setattr(
         httpx,
         "get",
@@ -76,13 +77,14 @@ def test_atomic_refresh(monkeypatch):
     )
     with pytest.raises(ValueError):
         catalog.refresh()
-    assert config.image_capable("deepseek", "mock")
+    assert "image" in catalog.info("deepseek", "mock")["inputs"]
     catalog.cache_path().write_bytes(b"broken")
     assert config.image_capable("deepseek", "deepseek-flash")
 
 
 def test_weekend_and_peak():
     p = catalog.info("deepseek", "deepseek-flash")
+    p["usd_per_million"]=dict(p["usd_per_million"],weekday_peak_utc={"hours":[[1,4],[6,10]],"factor":2})
     raw = dict(input_tokens=1000, output_tokens=100, cached_input_tokens=500)
 
     def at(day):
@@ -98,7 +100,7 @@ def test_weekend_and_peak():
 )
 def test_real_chat_shape_with_mock_endpoint(tmp_path, monkeypatch, provider, model):
     monkeypatch.setenv("VREPORT_CHAT_BASE_URL", "https://mock.invalid/v1")
-    monkeypatch.setenv("VREPORT_CHAT_IMAGE_MODELS", "test-model")
+    change(config.CHAT, "test-model", inputs=["text", "image"])
 
     def send(client, request, **kw):
         message = json.loads(request.content)["messages"][0]["content"]
@@ -192,7 +194,9 @@ def test_gemini_mp4_inline_and_usage(tmp_path, monkeypatch):
         )
 
     monkeypatch.setattr(httpx, "post", post)
-    s = build_session(tmp_path / "out", config.selection(provider="gemini"), native=True)
+    s = build_session(
+        tmp_path / "out", config.selection("gemini-3.8-flash", provider="gemini"), native=True
+    )
     s.run(None, video=v, plugins=[media.direct_video()])
     assert s.calls[0]["usage"]["output_tokens"] == 25
     assert s.calls[0]["cost"]["total_usd"] == Decimal("0.00016875")
@@ -208,32 +212,31 @@ def test_discovery_never_switches_provider(monkeypatch):
         )
 
     monkeypatch.setattr(httpx, "get", get)
+    monkeypatch.setenv("VREPORT_MODEL", "deepseek-flash")
     assert catalog.discover("deepseek") == ["unknown"]
     assert not catalog.info("deepseek", "unknown")["matched"]
 
 
 def test_operator_rates_and_missing_counts(monkeypatch):
-    monkeypatch.setenv("VREPORT_CHAT_RATES", '{"local/vendor": [1, 0.5, 3]}')
-    entry = catalog.info(config.CHAT, "local/vendor")
+    change(config.CHAT, "local/vendor", rates=[1, 0.5, 3])
+    entry = config.quote(config.CHAT, "local/vendor")
     assert entry["rate_source"] == "operator"
     raw = dict(input_tokens=100, cached_input_tokens=20, output_tokens=10)
     assert price.price(entry, raw, 0)["total_usd"] == Decimal(".00012")
-    monkeypatch.setenv("VREPORT_CHAT_RATES", '{"local/vendor": [1, -1, 3]}')
+    change(config.CHAT, "local/vendor", rates=[1, -1, 3])
     with pytest.raises(ValueError):
         config.selection("local/vendor", provider=config.CHAT)
 
 
-def test_startup_update_opt_in(monkeypatch):
-    history = []
-    monkeypatch.setattr(catalog, "refresh", lambda: history.append(1))
-    catalog.refresh_if_due()
+def test_catalog_updates_are_only_explicit(monkeypatch,capsys):
+    history=[]
+    monkeypatch.setattr(catalog,"refresh",lambda:history.append(1))
+    monkeypatch.setenv("VREPORT_CATALOG_TTL_HOURS","24")
+    main(["--list-models"])
+    main(["--describe"])
     assert not history
-    monkeypatch.setenv("VREPORT_CATALOG_TTL_HOURS", "24")
-    catalog.refresh_if_due()
-    assert history == [1]
-    catalog.cache_path().touch()
-    catalog.refresh_if_due()
-    assert history == [1]
+    main(["--refresh-catalog"])
+    assert history==[1]
 
 
 def test_incomplete_chat_or_unknown_writes():
@@ -270,7 +273,7 @@ def test_reject_image_only_authorization_for_audio(tmp_path):
             transcript_mode="auto",
             visual_enhancement=True,
             evidence_mode="images",
-            model_selection=config.selection(provider="gemini"),
+            model_selection=config.selection("gemini-3.8-flash", provider="gemini"),
         )
 
 
@@ -302,15 +305,15 @@ def test_catalog_response_cache_writes():
             cache_write_tokens_details=dict(ttl_30m_tokens=60),
         ),
     )
-    record_result(record, config.RESPONSES, dict(model=config.ASTRA, usage=usage))
+    record_result(record, config.RESPONSES, dict(model=ASTRA, usage=usage))
     assert record["cost"]["total_usd"] == Decimal("0.001092")
-    assert record["cost"]["source"] == "models.dev"
+    assert record["cost"]["source"] == "gateway"
     usage["input_tokens_details"]["cache_write_tokens_details"] = dict(
         ttl_30m_tokens=50, ttl_12h_tokens=10
     )
-    record_result(record, config.RESPONSES, dict(model=config.ASTRA, usage=usage))
+    record_result(record, config.RESPONSES, dict(model=ASTRA, usage=usage))
     assert record["cost"]["total_usd"] == Decimal("0.001192")
-    assert record["cost"]["source"] == "built-in"
+    assert record["cost"]["source"] == "gateway"
 
 
 def test_gateway_metadata_and_output_limit(monkeypatch):
@@ -334,12 +337,22 @@ def test_gateway_metadata_and_output_limit(monkeypatch):
         )
 
     monkeypatch.setattr(httpx, "get", get)
+    change(config.CHAT, "fixture", base_url="https://example.invalid/v1")
+    monkeypatch.setenv("VREPORT_MODEL", "fixture")
     metadata = catalog.discover(config.CHAT, details_for="fixture")
     with pytest.raises(LookupError):
         catalog.discover(config.CHAT, details_for="missing")
     assert "ignored" not in metadata.model_dump_json()
-    monkeypatch.setenv("VREPORT_CHAT_METADATA", json.dumps({"fixture": metadata.model_dump()}))
-    entry = catalog.info(config.CHAT, "fixture")
+    change(
+        config.CHAT,
+        "fixture",
+        inputs=["text", "image"],
+        context_window=metadata.context,
+        max_output_tokens=metadata.max_output,
+        thinking=metadata.reasoning,
+        pricing=metadata.cost,
+    )
+    entry = dict(config.describe(**config.selection()), **config.quote(config.CHAT, "fixture"))
     assert entry["context"] == 1000000 and entry["max_output"] == 512
     assert entry["reasoning"] and "image" in entry["inputs"]
     assert not catalog.info(config.CHAT, "other")["usd_per_million"]
@@ -349,7 +362,13 @@ def test_gateway_metadata_and_output_limit(monkeypatch):
         return httpx.Response(200, request=request, json={"choices": []})
 
     monkeypatch.setattr(httpx.Client, "send", send)
-    chat.chat("fake", config.chat_url())("fixture", "default", "test", [], 1200)
+    chat.chat("fake", config.endpoint(config.CHAT))(
+        "fixture",
+        "default",
+        "test",
+        [],
+        config.call_options(config.CHAT, "fixture", "default", "turn-1")[1],
+    )
     usage = chat.usage(
         dict(
             prompt_tokens=100,
@@ -360,8 +379,8 @@ def test_gateway_metadata_and_output_limit(monkeypatch):
     result = price.price(entry, usage, 0)
     assert result["total_usd"] == Decimal("0.000160") and result["source"] == "gateway"
     assert result["cache_write"] == 5
-    monkeypatch.setenv("VREPORT_CHAT_RATES", '{"fixture":[1,0,2,3]}')
-    result = price.price(catalog.info(config.CHAT, "fixture"), usage, 0)
+    change(config.CHAT, "fixture", rates=[1, 0, 2, 3])
+    result = price.price(config.quote(config.CHAT, "fixture"), usage, 0)
     assert result["total_usd"] == Decimal("0.00014") and result["source"] == "operator"
 
 
@@ -378,7 +397,7 @@ def test_gateway_units_and_unknown_usage(monkeypatch, cost, expected):
     from video_report_agent.report_runtime.accounting import record_result
 
     meta = catalog.GatewayMetadata.from_row(dict(cost=cost))
-    monkeypatch.setenv("VREPORT_CHAT_METADATA", json.dumps({"fixture": meta.model_dump()}))
+    change(config.CHAT, "fixture", efforts=[], pricing=meta.cost if meta.priced() else {})
     for raw in [
         dict(input_tokens=1, output_tokens=2),
         dict(input_tokens=1, output_tokens=2, cached_input_tokens=0),
@@ -398,7 +417,6 @@ def test_gateway_precedence_and_partial_cache(monkeypatch):
         dict(cost=dict(input=1, output=1, currency="CNY", unit="USD/1M"))
     )
     assert not meta.priced()
-    monkeypatch.setattr(catalog, "namespace", lambda _: "example")
     monkeypatch.setattr(
         catalog,
         "database",
@@ -408,9 +426,9 @@ def test_gateway_precedence_and_partial_cache(monkeypatch):
         ),
     )
     meta = catalog.GatewayMetadata(reasoning=False, cost=dict.fromkeys(catalog.RATE_KEYS, 0))
-    monkeypatch.setenv("VREPORT_CHAT_METADATA", json.dumps({"fixture": meta.model_dump()}))
+    change(config.CHAT, "fixture", efforts=[], pricing=meta.cost if meta.priced() else {})
     assert config.levels(config.CHAT, "fixture") == ("default",)
-    entry = catalog.info(config.CHAT, "fixture")
+    entry = config.quote(config.CHAT, "fixture")
     usage = dict(
         prompt_tokens=20, completion_tokens=10, prompt_tokens_details=dict(cache_write_tokens=4)
     )
@@ -424,12 +442,10 @@ def test_gateway_precedence_and_partial_cache(monkeypatch):
 def test_explicit_rates_do_not_borrow_missing_prices(monkeypatch, custom):
     from video_report_agent.report_runtime.accounting import record_result
 
-    model = config.ASTRA
-    monkeypatch.setenv(
-        "VREPORT_MODEL_CONFIG", json.dumps({config.RESPONSES: {model: {"rates": [0, 0, 0]}}})
-    )
+    model = ASTRA
+    change(config.RESPONSES, model, rates=[0, 0, 0], search_usd=None)
     if custom:
-        monkeypatch.setenv("VREPORT_RESPONSES_BASE_URL", "https://example.invalid/v1")
+        change(config.RESPONSES, model, base_url="https://example.invalid/v1")
     usage = dict(
         input_tokens=100,
         output_tokens=10,
@@ -442,3 +458,17 @@ def test_explicit_rates_do_not_borrow_missing_prices(monkeypatch, custom):
     row = dict(name="term-search" if custom else "write")
     record_result(row, config.RESPONSES, dict(model=model, usage=usage, web_search_calls=1))
     assert "cost" not in row and row["pricing_status"] == "unknown"
+
+
+@pytest.mark.parametrize("short",[100,-1,False,4])
+@pytest.mark.parametrize("zero",[False,True])
+def test_reject_conflicting_cache_writes(short,zero):
+    rates=[0]*4 if zero else [1,2,3,4]
+    change(config.CHAT,"custom",rates=rates)
+    entry=config.quote(config.CHAT,"custom")
+    entry["usd_per_million"]["cache_write_12h"]=0 if zero else 5
+    usage=dict(input_tokens=100,output_tokens=5,input_tokens_details=dict(cache_write_tokens=10,
+      cache_write_tokens_details=dict(ttl_30m_tokens=short,ttl_12h_tokens=5)))
+    if not zero:
+        usage["cached_input_tokens"]=0
+    assert price.price(entry,usage,0) is None

@@ -13,9 +13,8 @@ from ..failures import RequestDeadline
 from ..next_report.evidence import UNIT, Evidence
 from ..next_report.render import Article, render
 from ..trace import RunTrace
-from . import attempts
+from . import attempts, scope
 from .accounting import counts, record_result
-from .config import ASTRA as ASTRA
 from .config import (
     CODEX,
     DEFAULT_MAX_CALLS,
@@ -27,6 +26,7 @@ from .config import (
     original_capable,
     sends_limit,
 )
+from .models import Route
 from .normalize import normalize
 from .original import Original
 
@@ -60,10 +60,24 @@ class Backend(Protocol):
     def __call__(self, model: str, effort: str, prompt: str, media: list, limit: int) -> dict: ...
 
 
+def _bound(method):
+    from functools import wraps
+
+    @wraps(method)
+    def call(self, *args, **kwargs):
+        if self._route is None or scope.current() is self._route:
+            return method(self, *args, **kwargs)
+        with scope.bind(self._route):
+            return method(self, *args, **kwargs)
+
+    return call
+
+
 @dataclass
 class Session:
     output: Path
     backend: Backend
+    _route: Route | None = field(default=None, kw_only=True, repr=False)
     model: str
     effort: str
     max_calls: int = DEFAULT_MAX_CALLS
@@ -159,6 +173,7 @@ class Session:
     def cancelled(self):
         return self.trace_root is not None and (self.trace_root / "cancel.requested").exists()
 
+    @_bound
     def ask(
         self,
         name,
@@ -171,7 +186,7 @@ class Session:
         optional=False,
         reserve_calls=0,
     ):
-        from . import config, scope
+        from . import config
         from .providers import bind
 
         if self.client_video and media and media[0].get("type") == "original_mp4":
@@ -511,6 +526,7 @@ class Session:
             article = Article(draft, self.source, imported=False)
         return draft, article
 
+    @_bound
     def run(
         self,
         transcript,
@@ -773,11 +789,17 @@ def build_session(
     view = indexed_material(transcript) if indexed else ""
     cacheable = max_calls > 1 and (terms or strategy == "agent")
     shared = shared_material(transcript) if transcript and (cacheable or view) else ""
+    from .config import profile
+
+    with scope.bind(scope.current() or profile(chosen["provider"], chosen["model"])):
+        route = scope.current()
+        backend = bind(chosen, (view or shared) if cacheable else "")
     return Session(
         output,
-        bind(chosen, (view or shared) if cacheable else ""),
+        backend,
         chosen["model"],
         chosen["thinking"],
+        _route=route,
         provider=chosen["provider"],
         max_calls=max_calls,
         shared=shared,

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import httpx
 
+from ..api_auth import auth_headers
 from ..next_report import Article, Evidence, render
 
 MODEL = "deepseek-flash"
@@ -68,12 +69,6 @@ def run(transcript: Path, output: Path, image: Path | None, client: httpx.Client
     (output / "draft.txt").write_text(draft)
     article = Article(draft, source, imported=False)
     (output / "report.html").write_text(render(article, origin="单次调用实验稿"))
-
-
-def auth_headers(key):
-    if not key or not key.isascii() or not key.isprintable() or " " in key:
-        raise ValueError("请检查 API 密钥格式")
-    return {"Authorization": "Bearer " + key}
 
 
 def main():

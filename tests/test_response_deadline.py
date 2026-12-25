@@ -6,6 +6,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+from next_fixtures import ASTRA, endpoint
 
 from video_report_agent.failures import RequestDeadline
 from video_report_agent.report_runtime import api, build_session, config, transport
@@ -91,7 +92,7 @@ def server(monkeypatch):
         monkeypatch.setenv("NO_PROXY", "127.0.0.1")
         monkeypatch.setenv("no_proxy", "127.0.0.1")
         monkeypatch.setenv("OPENAI_API_KEY", "fixture-only")
-        monkeypatch.setenv("VREPORT_RESPONSES_BASE_URL", root)
+        endpoint(config.RESPONSES, root)
         try:
             yield root, seen
         finally:
@@ -120,7 +121,7 @@ def test_deadline_closes_attempt_and_reaps_acknowledged_file(server, mode, tmp_p
         return 0.4 if mode == "slow" or limit == 900 else 2
 
     monkeypatch.setattr(api, "request_timeout", scaled)
-    chosen = config.selection(config.ASTRA, "low", provider=config.RESPONSES)
+    chosen = config.selection(ASTRA, "low", provider=config.RESPONSES)
     s = build_session(tmp_path / "next", chosen, native=True, strategy="agent", trace_root=tmp_path)
     s.hosted = True
     snapshots = []

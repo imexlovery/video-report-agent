@@ -5,7 +5,7 @@ import time
 
 import httpx
 
-from ..report_eval.direct import auth_headers
+from ..api_auth import auth_headers
 from . import config
 from .attempts import PROVIDER_CODES, InterruptedCall, checkpoint, request_timeout
 
@@ -47,7 +47,7 @@ def usage(raw):
     return result
 
 
-def chat(key, url, *, deepseek=False, token_field=None):
+def chat(key, url, *, deepseek=False):
     headers = auth_headers(key)
     provider = config.DEEPSEEK if deepseek else config.CHAT
 
@@ -63,16 +63,18 @@ def chat(key, url, *, deepseek=False, token_field=None):
         payload = dict(
             model=model, messages=[dict(role="user", content=content if media else prompt)]
         )
-        policy = config.chat_options(provider, model, token_field)
+        policy = config.chat_options(provider, model)
         output_field = policy["token_field"]
         if output_field != "omit":
-            payload[output_field] = config.capped_output(provider, model, limit)
+            payload[output_field] = limit
         fmt = policy["thinking_format"]
-        if effort != "default" and fmt != "omit":
-            if fmt == "thinking":
-                payload["thinking"] = {"type": "disabled" if effort == "none" else "enabled"}
-            if fmt == "reasoning_effort" or effort != "none":
-                payload["reasoning_effort"] = effort
+        if fmt == "thinking" and (effort != "default" or policy["thinking_enabled"] is not None):
+            enabled = effort != "none" if effort != "default" else policy["thinking_enabled"]
+            payload["thinking"] = {"type": "enabled" if enabled else "disabled"}
+        if effort != "default" and (
+            fmt == "reasoning_effort" or fmt == "thinking" and effort != "none"
+        ):
+            payload["reasoning_effort"] = effort
         if not policy["stream"]:
             res = httpx.post(
                 url,

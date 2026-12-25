@@ -33,3 +33,5 @@ config/pi/*
 # Real-source evaluation data belongs in the ignored .local/evals/ directory
 /evals/asr/
 /evals/private/
+
+/config/next/

@@ -4,6 +4,7 @@ import json
 
 import httpx
 import pytest
+from next_fixtures import ASTRA
 from test_next_original import DRAFT, USAGE, hosted_media
 
 from video_report_agent.report_runtime import attempts, build_session, config
@@ -16,7 +17,7 @@ def scenario(tmp_path, monkeypatch):
     video.write_bytes(b"demo")
     monkeypatch.setattr(Movie, "open", lambda p: Movie(p, 600, 640, 360))
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-only")
-    chosen = config.selection(config.ASTRA, "low", provider=config.RESPONSES)
+    chosen = config.selection(ASTRA, "low", provider=config.RESPONSES)
     session = build_session(
         tmp_path / "next", chosen, native=True, strategy="agent", trace_root=tmp_path, max_calls=6
     )
@@ -39,7 +40,7 @@ def scenario(tmp_path, monkeypatch):
             return httpx.Response(200, request=request, json=dict(id="file-video", bytes=4))
         assert request.url.path == "/v1/responses"
         payload = json.loads(request.content)
-        assert payload["model"] == config.ASTRA and payload["store"] is False
+        assert payload["model"] == ASTRA and payload["store"] is False
         content = payload["input"][0]["content"]
         assert content[-1]["file_id"] == "file-video"
         prompts.append(content[0]["text"])
@@ -95,7 +96,7 @@ def scenario(tmp_path, monkeypatch):
             result,
             dict(type="message", content=[dict(type="output_text", text=answer)]),
         ]
-        data = dict(model=config.ASTRA, status="completed", output=output, usage=USAGE)
+        data = dict(model=ASTRA, status="completed", output=output, usage=USAGE)
         event = dict(type="response.completed", response=data)
         if turn == 5:
 

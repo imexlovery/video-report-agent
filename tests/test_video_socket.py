@@ -5,19 +5,20 @@ import threading
 from contextlib import contextmanager
 
 import pytest
+from next_fixtures import ASTRA
 from test_client_video import DRAFT, USAGE, answer, call, session
 from websockets.sync.server import serve
 
 from video_report_agent.failures import RequestDeadline
-from video_report_agent.report_runtime import api, config, playback, video_socket
+from video_report_agent.report_runtime import api, playback, video_socket
 
 
 @contextmanager
 def socket_server(monkeypatch, handle):
     monkeypatch.setattr(video_socket, "_proxy", lambda: None)
     with serve(handle, "127.0.0.1", 0, ping_interval=None) as server:
-        address = f"http://127.0.0.1:{server.socket.getsockname()[1]}"
-        monkeypatch.setenv("VREPORT_RESPONSES_BASE_URL", address)
+        address = f"ws://127.0.0.1:{server.socket.getsockname()[1]}"
+        monkeypatch.setattr(video_socket,"socket_url",lambda:address)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -47,7 +48,7 @@ def job(tmp_path, monkeypatch):
 
 def complete(ws, number, output):
     response = dict(
-        id=f"resp_{number}", status="completed", model=config.ASTRA, usage=USAGE, output=output
+        id=f"resp_{number}", status="completed", model=ASTRA, usage=USAGE, output=output
     )
     ws.send(json.dumps(dict(type="response.completed", response=response)))
 
@@ -168,8 +169,7 @@ def test_socket_rejects_handshake_failure(job, monkeypatch):
         lambda ws: None, "127.0.0.1", 0, process_request=lambda ws, r: ws.respond(403, "private")
     ) as server:
         monkeypatch.setattr(video_socket, "_proxy", lambda: None)
-        monkeypatch.setenv(
-            "VREPORT_RESPONSES_BASE_URL", f"http://127.0.0.1:{server.socket.getsockname()[1]}"
+        monkeypatch.setattr(video_socket,"socket_url", lambda: f"ws://127.0.0.1:{server.socket.getsockname()[1]}"
         )
         threading.Thread(target=server.serve_forever, daemon=True).start()
         with pytest.raises(ValueError, match="握手未通过"):

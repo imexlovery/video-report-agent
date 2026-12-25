@@ -56,12 +56,14 @@ The ZIP contains the templates from the tagged release. For the latest edits, co
 
 <a name="generate-and-read"></a>**From a video link** Replace the example URL and run one of these commands from the repository root.
 
+Before using Next, create a private [config/next/models.json](docs/report-runtime.md#按模型配置参数). The command below uses the alias `writer`.
+
 ```sh
 # Pi
 uv run video-report generate 'https://www.bilibili.com/video/BV...' --runtime pi
 
 # Next
-uv run video-report generate 'https://www.bilibili.com/video/BV...' --runtime next --provider openai-codex
+uv run video-report generate 'https://www.bilibili.com/video/BV...' --runtime next --provider openai-codex --model writer
 ```
 
 Both commands use the transcript. Open `runs/<run-id>/report.html` when the run finishes. Core also tries to export a full-length PNG. Add `--report-mode brief` for a shorter report, or use [`transcribe`](docs/cli.en.md#generate-and-read) for text alone.

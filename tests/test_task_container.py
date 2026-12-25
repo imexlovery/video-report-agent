@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+from next_fixtures import ASTRA
 
 from video_report_agent import execution, pi, task_container
 from video_report_agent.pi import PiError, PiRunner
@@ -832,8 +833,8 @@ def test_next_task_container_keeps_only_the_active_route(inputs, monkeypatch):
     from video_report_agent.report_runtime import config, container
 
     run, _ = inputs
-    monkeypatch.setenv("VREPORT_CHAT_BASE_URL", "https://fixture.invalid/v1")
-    monkeypatch.setenv("VREPORT_CHAT_API_KEY", "TEST_ONLY_CHAT")
+    from next_fixtures import change
+    change(config.CHAT,"example",base_url="https://fixture.invalid/v1",api_key="TEST_ONLY_CHAT",api_key_env="")
     monkeypatch.setenv("OPENAI_API_KEY", "DO_NOT_FORWARD")
     monkeypatch.setenv("VREPORT_TASK_ISOLATION", "docker")
     (run / "transcript.md").write_text("[unit-000001 | 0.000–1.000s] 合成文字")
@@ -841,7 +842,7 @@ def test_next_task_container_keeps_only_the_active_route(inputs, monkeypatch):
         report_mode="brief",
         report_inspection=True,
         model_selection=config.selection("example", "low", provider=config.CHAT),
-        next_runtime=config.settings(provider=config.CHAT, public=True),
+        next_runtime=config.settings(provider=config.CHAT,model="example", public=True),
     )
     (run / "input.json").write_text(json.dumps(meta))
     code = """
@@ -850,7 +851,7 @@ from pathlib import Path
 from video_report_agent.report_runtime.container import main
 
 def offline(self,request,**kwargs):
-    assert request.headers['Authorization'] == 'Bearer '+os.environ["VREPORT_CHAT_API_KEY"]
+    assert request.headers['Authorization'] == "Bearer TEST_ONLY_CHAT"
     assert os.getuid() and not os.access('/',os.W_OK)
     private = {'OPENAI_API_KEY','SMTP_PASSWORD','ADMIN_TOKEN','DASHSCOPE_API_KEY'}
     assert not private.intersection(os.environ)
@@ -919,9 +920,10 @@ def test_next_isolated_original_recovery_and_layout_outage(inputs, monkeypatch, 
     monkeypatch.setenv("OPENAI_API_KEY", "synthetic-only")
     meta = dict(
         report_mode="standard",
-        model_selection=config.selection(config.ASTRA, "low", provider=config.RESPONSES),
+        model_selection=config.selection(ASTRA, "low", provider=config.RESPONSES),
         next_runtime=dict(
             strategy="agent", terms=False, verify=False, public=True,
+            route_ref=config.profile(config.RESPONSES,ASTRA).reference(),
             original=True, original_consent="upload", check_layout=True, max_calls=6,
         ),
     )
@@ -983,9 +985,10 @@ def test_next_client_video_isolation_and_retry(inputs, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "synthetic-only")
     meta = dict(
         report_mode="standard",
-        model_selection=config.selection(config.ASTRA, "low", provider=config.RESPONSES),
+        model_selection=config.selection(ASTRA, "low", provider=config.RESPONSES),
         next_runtime=dict(
             strategy="agent", terms=False, verify=False, public=True,
+            route_ref=config.profile(config.RESPONSES,ASTRA).reference(),
             original=True, original_consent="playback", video_execution="client", max_calls=2,
         ),
     )
@@ -1012,7 +1015,7 @@ async def send(client, request, **kw):
         assert read["audio"]["audio_url"].startswith("data:audio/mp4;base64,")
         text='<h1>灯光</h1><p data-source-units="5">灯亮起。</p>'
         output=[dict(type="message",content=[dict(type="output_text",text=text)])]
-    data=dict(model=config.ASTRA, status="completed", output=output,
+    data=dict(model=body["model"], status="completed", output=output,
               usage=dict(input_tokens=40,output_tokens=10))
     return httpx.Response(200, request=request,
         text="data: "+json.dumps(dict(type="response.completed",response=data))+"\n\n")

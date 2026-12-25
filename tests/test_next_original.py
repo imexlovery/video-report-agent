@@ -8,6 +8,7 @@ import sys
 
 import httpx
 import pytest
+from next_fixtures import ASTRA
 
 from video_report_agent.report_runtime import Session, build_session, codex, config
 from video_report_agent.report_runtime.__main__ import main
@@ -79,7 +80,7 @@ def session(tmp_path, replies):
     return Session(
         tmp_path / "out",
         generate,
-        config.ASTRA,
+        ASTRA,
         "low",
         native=True,
         strategy="agent",
@@ -185,7 +186,7 @@ def test_original_standard_follows_original_order(tmp_path, movie, route, second
 
     hosted, client = route != "watch", route == "client"
     s = Session(
-        tmp_path, None, config.ASTRA, "low", native=True,
+        tmp_path, None, ASTRA, "low", native=True,
         provider=config.RESPONSES if hosted else config.CODEX,
         client_video=client, strategy="agent",
     )
@@ -534,13 +535,13 @@ def test_real_mp4_stereo_to_tool_and_codex_receipt(tmp_path):
         dict(type="item.completed", item=dict(type="agent_message", text="ok")),
         dict(type="turn.completed", usage=USAGE),
     ]
-    r = codex.parse(map(json.dumps, lines), config.ASTRA, [], original=original)
+    r = codex.parse(map(json.dumps, lines), ASTRA, [], original=original)
     assert r["verified_windows"] == 1 and r["video_reads"][0]["audio"] == [[0.1, 2.6]]
     assert r["video_reads"][0]["frames"] == pytest.approx([0.1, 1.1, 2.1])
     assert "image/jpeg" not in str(r)
     event["server"] = "other"
     assert (
-        codex.parse(map(json.dumps, lines), config.ASTRA, [], original=original)["status"]
+        codex.parse(map(json.dumps, lines), ASTRA, [], original=original)["status"]
         == "failed"
     )
 
@@ -614,7 +615,7 @@ def test_one_turn_uses_the_same_writing_rules_without_offering_guides(tmp_path, 
     for provider, client in [(config.CODEX, False), (config.RESPONSES, False),
                              (config.RESPONSES, True)]:
         s = Session(
-            tmp_path, None, config.ASTRA, "low", native=True, provider=provider,
+            tmp_path, None, ASTRA, "low", native=True, provider=provider,
             client_video=client, strategy="agent", max_calls=1,
         )
         s.original = Original(movie, provider == config.RESPONSES, client=client)
@@ -750,7 +751,7 @@ def test_multiple_reads_do_not_prove_a_long_context_charge():
         record,
         config.CODEX,
         dict(
-            model=config.ASTRA,
+            model=ASTRA,
             subscription=True,
             usage=usage,
             media_reads=8,
@@ -907,7 +908,7 @@ def test_mock_hosted_mp4_full_lifecycle(tmp_path, monkeypatch, movie, failure):
             ),
         ]
         response = dict(
-            model=config.ASTRA,
+            model=ASTRA,
             status="completed",
             output=output,
             usage=None if failure == "usage" else USAGE,
@@ -924,7 +925,7 @@ def test_mock_hosted_mp4_full_lifecycle(tmp_path, monkeypatch, movie, failure):
             "video_report_agent.report_runtime.api.request_timeout",
             lambda limit, **kw: 0.3 if limit == 900 else limit,
         )
-    chosen = config.selection(config.ASTRA, "low", provider=config.RESPONSES)
+    chosen = config.selection(ASTRA, "low", provider=config.RESPONSES)
     s = build_session(tmp_path / "hosted", chosen, strategy="agent", native=True)
     if failure == "recover":
         s.hosted = True
@@ -969,7 +970,7 @@ def test_cli_rejects_preset_sampling_before_reading(tmp_path, monkeypatch):
                 "--provider",
                 config.CODEX,
                 "--model",
-                config.ASTRA,
+                "codex-"+ASTRA,
                 "--sample-seconds",
                 "12",
                 "--output",
@@ -1269,7 +1270,7 @@ def test_cli_ctrl_c_saves_real_completed_reads_then_propagates(tmp_path, movie, 
     s = Session(
         tmp_path / "stop",
         codex.codex,
-        config.ASTRA,
+        ASTRA,
         "low",
         native=True,
         strategy="agent",
@@ -1340,7 +1341,7 @@ def test_original_url_does_not_transcribe(tmp_path, movie, mode, monkeypatch, ho
         original_consent="playback" if hosted else None,
         report_mode=mode,
         transcript_mode="auto",
-        model_selection=dict(provider=config.CODEX, model=config.ASTRA, thinking="low"),
+        model_selection=dict(provider=config.CODEX, model=ASTRA, thinking="low"),
     )
     status = pipeline.generate(run, render_image=False)
     assert status["state"] == "RENDERED", status
@@ -1391,7 +1392,7 @@ def test_failed_original_keeps_only_internal_draft_and_specific_error(tmp_path, 
     run = pipeline.create_run(
         tmp_path, "BV1qxn16yEvP", runtime_name="next", original_video=True,
         hosted=True, original_consent="playback", transcript_mode="auto",
-        model_selection=dict(provider=config.CODEX, model=config.ASTRA, thinking="low"),
+        model_selection=dict(provider=config.CODEX, model=ASTRA, thinking="low"),
     )
     status = pipeline.generate(run, render_image=False)
     assert status["error_code"] == "ORIGINAL_EVIDENCE_INCOMPLETE", status
@@ -1434,7 +1435,7 @@ def test_original_rejects_public_and_transcript_settings(tmp_path, monkeypatch):
         runtime_name="next",
         original_video=True,
         transcript_mode="auto",
-        model_selection=dict(provider=config.CODEX, model=config.ASTRA, thinking="low"),
+        model_selection=dict(provider=config.CODEX, model=ASTRA, thinking="low"),
     )
     for option in [
         dict(hosted=True),
@@ -1553,7 +1554,7 @@ def test_codex_dispatch_never_counts_as_a_movie_read(movie):
             dict(type="item.completed", item=dict(type="agent_message", text="ok")),
             dict(type="turn.completed", usage=USAGE),
         ])
-        return codex.parse(map(json.dumps, events), config.ASTRA, [], original=original)
+        return codex.parse(map(json.dumps, events), ASTRA, [], original=original)
 
     assert parse(wrapper)["status"] == "failed"
     assert parse(wrapper, actual)["verified_windows"] == 1

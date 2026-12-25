@@ -3,9 +3,7 @@
 import time
 from decimal import Decimal
 
-from ..report_eval.costs import RATES, estimate, responses_cost
-from .catalog import info
-from .config import CODEX, RESPONSES, custom_endpoint, search_price
+from .config import CODEX, profile, quote
 from .price import price
 
 
@@ -32,32 +30,14 @@ def record_result(record, provider, result):
     if raw is None:
         return
     try:
-        quote = info(provider, model)
-        cost = None
-        if quote["matched"] or quote["rate_source"] in ("operator", "gateway"):
-            cost = price(quote, raw, record.get("started_at", time.time()))
-        if (
-            cost is None
-            and model in RATES
-            and quote["rate_source"] == "models.dev"
-            and not custom_endpoint(provider)
-        ):
-            if (
-                provider == CODEX
-                and raw.get("total_tokens", raw["input_tokens"] + raw["output_tokens"])
-                == raw["input_tokens"] + raw["output_tokens"]
-            ):
-                cost = estimate(raw, RATES[model])
-            elif provider == RESPONSES:
-                cost = responses_cost(model, raw)
-            if cost is not None:
-                cost["source"] = "built-in"
+        entry = quote(provider, model)
+        cost = price(entry, raw, record.get("started_at", time.time()))
         if cost is None:
             record["pricing_status"] = "unknown"
         else:
             if record.get("web_search_calls"):
                 # Standard Responses web search, plus search content in token usage.
-                rate = search_price(provider,model)
+                rate = profile(provider, model).search_usd
                 if rate is None:
                     record["pricing_status"] = "unknown"
                     return
@@ -67,10 +47,10 @@ def record_result(record, provider, result):
             if provider == CODEX and result.get("media_reads") and cost.get("context_threshold"):
                 # Codex reports a whole turn, including tool continuations. Its sum cannot
                 # establish the size of the individual prompts that determine the rate.
-                base = dict(quote["usd_per_million"])
+                base = dict(entry["usd_per_million"])
                 base.pop("tiers", None)
                 base.pop("context_over_200k", None)
-                short = price(dict(quote, usd_per_million=base), raw, record.get("started_at"))
+                short = price(dict(entry, usd_per_million=base), raw, record.get("started_at"))
                 if short:
                     record["pricing_status"] = "aggregate_context_unknown"
                     record["api_equivalent_range"] = dict(

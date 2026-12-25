@@ -1,7 +1,8 @@
 import pytest
+from next_fixtures import change
 
 from video_report_agent import pipeline, usage
-from video_report_agent.report_runtime import config, providers
+from video_report_agent.report_runtime import config, models, providers, scope
 from video_report_agent.storage import Store
 
 URL = "BV1qxn16yEvP"
@@ -56,10 +57,8 @@ def fake(key, **kwargs):
 @pytest.mark.parametrize("hosted", [True, False])
 def test_report_and_statistics(tmp_path, monkeypatch, hosted):
     monkeypatch.setenv("VREPORT_OPENAI_API_KEY", "canary-not-persisted")
-    monkeypatch.setenv("VREPORT_PROVIDER", "openai-codex")
-    monkeypatch.setenv("VREPORT_MODEL", "gpt-6.2-sol")
+    monkeypatch.setenv("VREPORT_MODEL", "codex-gpt-6.2-sol")
     monkeypatch.setattr(config, "login", lambda: "test")
-    monkeypatch.setenv("VREPORT_THINKING", "high")
     monkeypatch.setattr(providers, "codex", fake(None))
     monkeypatch.setattr(pipeline, "PiRunner", lambda **kwargs: pytest.fail("Pi invoked"))
     run = pipeline.create_run(
@@ -91,7 +90,7 @@ def test_report_and_statistics(tmp_path, monkeypatch, hosted):
 
 
 def test_no_credential_fallback(monkeypatch):
-    monkeypatch.setenv("VREPORT_PROVIDER", "openai-codex")
+    monkeypatch.setenv("VREPORT_MODEL", "codex-gpt-6.2-sol")
     monkeypatch.setenv("PI_API_KEY", "not-openai")
     monkeypatch.setenv("OPENAI_API_KEY", "do-not-use")
     monkeypatch.setenv("PATH", "")
@@ -100,7 +99,8 @@ def test_no_credential_fallback(monkeypatch):
     monkeypatch.setenv("PI_PROVIDER", "deepseek")
     monkeypatch.setenv("PI_MODEL", "deepseek-flash")
     monkeypatch.delenv("VREPORT_MODEL", raising=False)
-    assert config.selection()["model"] == "gpt-6.2-sol"
+    with pytest.raises(ValueError, match="别名"):
+        config.selection()
     with pytest.raises(ValueError):
         config.selection(provider="custom")
     with pytest.raises(ValueError):
@@ -109,8 +109,7 @@ def test_no_credential_fallback(monkeypatch):
 
 def test_request_error(tmp_path, monkeypatch):
     monkeypatch.setenv("VREPORT_OPENAI_API_KEY", "demo")
-    monkeypatch.setenv("VREPORT_PROVIDER", "openai-codex")
-    monkeypatch.setenv("VREPORT_MODEL", "gpt-6.2-sol")
+    monkeypatch.setenv("VREPORT_MODEL", "codex-gpt-6.2-sol")
     monkeypatch.setattr(config, "login", lambda: "test")
 
     def raise_error(*args, **kwargs):
@@ -130,9 +129,7 @@ def test_request_error(tmp_path, monkeypatch):
 def test_url_copy_edit_persists_both_versions(tmp_path, monkeypatch):
     import json
 
-    monkeypatch.setenv("VREPORT_PROVIDER", config.CODEX)
-    monkeypatch.setenv("VREPORT_MODEL", "gpt-6.2-sol")
-    monkeypatch.setenv("VREPORT_THINKING", "high")
+    monkeypatch.setenv("VREPORT_MODEL", "codex-gpt-6.2-sol")
     monkeypatch.setattr(config, "login", lambda: "test")
 
     def respond(model, effort, prompt, media, limit):
@@ -195,22 +192,26 @@ def test_hosted_backup_and_compact_trace(tmp_path, monkeypatch, status, switch):
         return request
 
     monkeypatch.setattr(providers.chat, "chat", transport)
-    monkeypatch.setenv("VREPORT_CHAT_BASE_URL", "https://example.invalid/v1")
-    monkeypatch.setenv("VREPORT_CHAT_API_KEY", "fixture-key")
-    monkeypatch.setenv("VREPORT_MODEL_CONFIG",
-        '{"openai-chat":{"primary":{"max_output":37001},"backup":{"max_output":3002}}}')
+    change(config.CHAT, "primary", max_output_tokens=37001)
+    change(config.CHAT, "backup", max_output_tokens=3002)
     spec = config.selection("primary", "default", provider=config.CHAT)
-    run = pipeline.create_run(
-        tmp_path,
-        URL,
-        runtime_name="next",
-        hosted=True,
-        transcript_mode="auto",
-        prepared_source=source(),
-        model_selection=spec,
-        next_fallback=dict(spec, model="backup"),
+    route = models.Route(
+        primary=config.profile(config.CHAT, "primary"),
+        fallback=config.profile(config.CHAT, "backup"),
+        standby=None,
     )
-    result = pipeline.generate(run, render_image=False)
+    with scope.bind(route):
+        run = pipeline.create_run(
+            tmp_path,
+            URL,
+            runtime_name="next",
+            hosted=True,
+            transcript_mode="auto",
+            prepared_source=source(),
+            model_selection=spec,
+            next_fallback=dict(spec, model="backup"),
+        )
+        result = pipeline.generate(run, render_image=False)
     assert seen == (["primary", "backup"] if switch else ["primary"])
     assert result["state"] == ("RENDERED" if switch else "FAILED")
     assert not list((run / "next").glob("request-*.txt")) and not list(
@@ -287,8 +288,7 @@ def test_streaming_quota_is_not_a_transient_error(monkeypatch):
 def test_hosted_screen_text_only(tmp_path, monkeypatch, preview):
     from video_report_agent.report_runtime import media
 
-    monkeypatch.setenv("VREPORT_PROVIDER", "openai-codex")
-    monkeypatch.setenv("VREPORT_MODEL", "gpt-6.2-sol")
+    monkeypatch.setenv("VREPORT_MODEL", "codex-gpt-6.2-sol")
     monkeypatch.setattr(config, "login", lambda: "test")
     monkeypatch.setattr(media, "ocr_available", lambda: True)
     monkeypatch.setattr(media, "duration", lambda _: 3)
@@ -340,7 +340,6 @@ def test_hosted_screen_text_only(tmp_path, monkeypatch, preview):
     assert not list((run / "next").glob("request-*"))
 
 
-
 @pytest.mark.parametrize("budget,fail", [(4, 503), (3, 503), (2, 503), (4, 401)])
 def test_explicit_external_text_route(tmp_path, monkeypatch, budget, fail):
     import json
@@ -350,11 +349,13 @@ def test_explicit_external_text_route(tmp_path, monkeypatch, budget, fail):
     from video_report_agent.report_runtime import bridge
 
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-primary")
-    monkeypatch.setenv("VREPORT_STANDBY_BASE_URL", "https://standby.invalid/v1")
-    monkeypatch.setenv("VREPORT_STANDBY_MODEL", "dev/fixture")
-    monkeypatch.setenv("VREPORT_STANDBY_API_KEY", "fixture-special")
-    monkeypatch.setenv("VREPORT_STANDBY_ENABLED", "1")
-    monkeypatch.setenv("VREPORT_STANDBY_RATES", '{"dev/fixture":[0,0,0,0]}')
+    standby = models.Profile(
+        provider=config.CHAT,
+        model="dev/fixture",
+        base_url="https://standby.invalid/v1",
+        api_key="fixture-special",
+        rates=[0, 0, 0, 0],
+    )
     monkeypatch.setenv("VREPORT_MAX_CALLS", str(budget))
     sent = []
 
@@ -402,18 +403,24 @@ def test_explicit_external_text_route(tmp_path, monkeypatch, budget, fail):
 
     monkeypatch.setattr(httpx.Client, "send", send)
     spec = config.selection("gpt-6.2-sol", "high", provider=config.RESPONSES)
-    run = pipeline.create_run(
-        tmp_path,
-        URL,
-        runtime_name="next",
-        hosted=True,
-        transcript_mode="auto",
-        prepared_source=source(),
-        model_selection=spec,
-        next_fallback=dict(spec, model="gpt-6.1-terra", thinking="medium"),
-        next_standby=config.standby_route(),
+    route = models.Route(
+        primary=config.profile(config.RESPONSES, "gpt-6.2-sol"),
+        fallback=config.profile(config.RESPONSES, "gpt-6.1-terra"),
+        standby=standby,
     )
-    result = pipeline.generate(run, render_image=False)
+    with scope.bind(route):
+        run = pipeline.create_run(
+            tmp_path,
+            URL,
+            runtime_name="next",
+            hosted=True,
+            transcript_mode="auto",
+            prepared_source=source(),
+            model_selection=spec,
+            next_fallback=dict(spec, model="gpt-6.1-terra", thinking="medium"),
+            next_standby=config.standby_route(),
+        )
+        result = pipeline.generate(run, render_image=False)
     expected = ["gpt-6.2-sol", "gpt-6.1-terra", "dev/fixture"]
     assert sent == expected[: 1 if fail == 401 else budget]
     assert (result["state"] == "RENDERED") == (len(sent) == 3)
@@ -427,12 +434,11 @@ def test_explicit_external_text_route(tmp_path, monkeypatch, budget, fail):
     for path in (run / "input.json", run / "next/receipt.json", run / "model-attempts.jsonl"):
         text = path.read_text()
         assert "fixture-special" not in text and "standby.invalid" not in text
-    monkeypatch.setenv("VREPORT_STANDBY_BASE_URL", "https://changed.invalid/v1")
-    with pytest.raises(bridge.NativeFailure):
+    standby.base_url = "https://changed.invalid/v1"
+    with scope.bind(route), pytest.raises(bridge.NativeFailure):
         bridge.validate_route(
             Store(tmp_path / "state.sqlite3", initialize=False).run(run.name)["input"]
         )
-
 
 
 @pytest.mark.parametrize("name", ["select", "verify", "check", "diagram", "style"])
@@ -457,7 +463,7 @@ def test_auxiliary_failure_never_spends_the_writing_reserve(tmp_path, name):
 @pytest.mark.parametrize("mode", ["standard", "brief"])
 def test_authenticated_captions_keep_prepared_description(tmp_path, monkeypatch, mode):
     monkeypatch.setenv("BILIBILI_SESSDATA", "fixture")
-    monkeypatch.setenv("VREPORT_PROVIDER", "openai-codex")
+    monkeypatch.setenv("VREPORT_MODEL", "codex-gpt-6.2-sol")
     monkeypatch.setattr(config, "login", lambda: "test")
     monkeypatch.setattr(providers, "codex", fake(None))
     prepared = source()
@@ -493,12 +499,23 @@ def test_foreign_material_or_unintelligible(tmp_path, monkeypatch, clear):
 
     monkeypatch.setattr(providers.api, "responses", lambda *args, **kwargs: respond)
     spec = config.selection("gpt-6.2-sol", "high", provider=config.RESPONSES)
-    run = pipeline.create_run(
-        tmp_path, URL, runtime_name="next", transcript_mode="auto", prepared_source=material,
-        hosted=True, model_selection=spec,
-        next_fallback=dict(spec, model="gpt-6.1-terra", thinking="medium"),
+    route = models.Route(
+        primary=config.profile(config.RESPONSES, "gpt-6.2-sol"),
+        fallback=config.profile(config.RESPONSES, "gpt-6.1-terra"),
+        standby=None,
     )
-    result = pipeline.generate(run, render_image=False)
+    with scope.bind(route):
+        run = pipeline.create_run(
+            tmp_path,
+            URL,
+            runtime_name="next",
+            transcript_mode="auto",
+            prepared_source=material,
+            hosted=True,
+            model_selection=spec,
+            next_fallback=dict(spec, model="gpt-6.1-terra", thinking="medium"),
+        )
+        result = pipeline.generate(run, render_image=False)
     assert len(calls) == 1, result
     if clear:
         assert result["state"] == "RENDERED", result
@@ -561,7 +578,9 @@ def test_abort_crosses_isolation_boundary(tmp_path, monkeypatch, missing):
         **dict.fromkeys(RequestDeadline.phases, RequestDeadline),
     }
     with pytest.raises(error[missing]) as exc:
-        container.run_isolated(tmp_path, {"next_runtime": {}}, None)
+        container.run_isolated(
+            tmp_path, {"next_runtime": {}, "model_selection": models.named().selection()}, None
+        )
     if missing in RequestDeadline.phases:
         assert exc.value.phase == missing
     assert not (tmp_path / ".next-job").exists()

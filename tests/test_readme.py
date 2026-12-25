@@ -8,6 +8,7 @@ from unittest.mock import patch
 from urllib.parse import unquote
 
 import pytest
+from next_fixtures import ASTRA
 
 from video_report_agent import cli, pi
 from video_report_agent.report_runtime import __main__ as next_cli
@@ -43,7 +44,7 @@ def test_quick_start_commands(tmp_path, monkeypatch):
                 assert parsed.provider in config.PROVIDERS
         if getattr(parsed, "mp4", None):
             routes.add("mp4")
-            assert parsed.model == config.ASTRA
+            assert parsed.model == ASTRA
             assert parsed.provider in (config.CODEX, config.RESPONSES)
             assert parsed.output
     assert {"pi", "next", "mp4"} <= routes

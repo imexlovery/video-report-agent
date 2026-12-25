@@ -6,21 +6,18 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from . import build_session, catalog
+from . import build_session, catalog, models, scope
 from .config import (
     CODEX,
     PROVIDERS,
     RESPONSES,
     credential,
     describe,
-    levels,
     max_calls,
     media_capable,
-    model_ids,
     native_capable,
     next_strategy,
     original_capable,
-    provider_name,
     selection,
     video_execution,
     video_transport,
@@ -96,25 +93,34 @@ def main(argv=None):
         if a.refresh_catalog:
             print(json.dumps(catalog.refresh()))
             return
-        provider = provider_name(a.provider)
-        if not a.doctor and not a.describe:
-            catalog.refresh_if_due()
-        if a.list_models or a.discover:
-            names = (
-                catalog.discover(provider)
-                if a.discover
-                else model_ids(provider)
-                if provider == CODEX
-                else sorted(set(catalog.entries(provider)) | set(model_ids(provider)))
-            )
+        if a.list_models:
             print(
                 json.dumps(
-                    [dict(catalog.info(provider, m), efforts=levels(provider, m)) for m in names],
+                    [
+                        dict(alias=k, provider=r.provider, model=r.model, efforts=r.levels)
+                        for k, r in models.read().items()
+                        if not a.provider or a.provider == r.provider
+                    ],
                     ensure_ascii=False,
                 )
             )
             return
-        config = selection(a.model, a.effort, provider=provider)
+        row = models.named(a.model)
+        if a.provider and a.provider != row.provider:
+            p.error("模型配置与指定协议不符")
+    except ValueError as exc:
+        p.error(str(exc))
+    with scope.bind(row):
+        return execute(a, p, row)
+
+
+def execute(a, p, row):
+    provider = row.provider
+    try:
+        if a.discover:
+            print(json.dumps(catalog.discover(provider), ensure_ascii=False))
+            return
+        config = selection(row.model, a.effort, provider=provider)
         profile = describe(**config) if a.describe or a.doctor else None
         direct = native_capable(provider, config["model"])
         if a.describe:
@@ -125,7 +131,8 @@ def main(argv=None):
             )
             return
         strategy = next_strategy(a.strategy)
-        name = credential(config["provider"])
+        credential(config["provider"])
+        name = "codex-chatgpt" if provider == CODEX else "models.json"
         if a.max_calls is None:
             a.max_calls = max_calls()
         client_video = (

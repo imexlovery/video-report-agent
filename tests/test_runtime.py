@@ -1,8 +1,9 @@
 import json
 
 import pytest
+from next_fixtures import ASTRA
 
-from video_report_agent.report_runtime import ASTRA, Session, api, media, plugins
+from video_report_agent.report_runtime import Session, api, media, plugins
 from video_report_agent.report_runtime.plugins import select, verify
 
 T = "[unit-000001 | 0.000–3.000s] 天青色"
@@ -242,7 +243,7 @@ def test_invalid_terms_retains_receipt(tmp_path, monkeypatch):
             "--transcript",
             str(f),
             "--model",
-            ASTRA,
+            "codex-"+ASTRA,
             "--output",
             str(tmp_path / "out"),
         ],

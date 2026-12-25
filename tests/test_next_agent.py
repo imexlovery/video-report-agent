@@ -4,9 +4,10 @@ import json
 from pathlib import Path
 
 import pytest
+from next_fixtures import ASTRA
 from test_runtime import D, T
 
-from video_report_agent.report_runtime import ASTRA, Session, config, media, shared_material
+from video_report_agent.report_runtime import Session, config, media, shared_material
 
 U = "unit-000001"
 V = "unit-000002"

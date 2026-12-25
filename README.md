@@ -55,12 +55,14 @@
 
 <a name="生成与查看"></a>**从视频链接生成**　在仓库目录任选一条命令，把示例地址换成你的视频链接。
 
+Next 需要先创建私有的 [config/next/models.json](docs/report-runtime.md#按模型配置参数)。下方命令使用其中的 `writer` 别名。
+
 ```sh
 # Pi
 uv run video-report generate 'https://www.bilibili.com/video/BV...' --runtime pi
 
 # Next
-uv run video-report generate 'https://www.bilibili.com/video/BV...' --runtime next --provider openai-codex
+uv run video-report generate 'https://www.bilibili.com/video/BV...' --runtime next --provider openai-codex --model writer
 ```
 
 两条命令都从文字稿生成报告。完成后打开 `runs/<run-id>/report.html`，Core 还会尝试导出 PNG 长图。想看速览，加 `--report-mode brief`。只需要文字稿，用 [`transcribe`](docs/cli.md#生成与查看)。

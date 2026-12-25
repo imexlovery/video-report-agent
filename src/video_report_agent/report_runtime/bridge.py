@@ -1,5 +1,6 @@
 """Adapt the native writer to the existing report workspace and usage schema."""
 
+import os
 from pathlib import Path
 
 import httpx
@@ -9,7 +10,7 @@ from ..report_content import _read_video_description
 from ..usage import read_object
 from . import build_session, scope
 from .accounting import counts
-from .config import CHAT, chat_limit, endpoint_id
+from .config import profile
 from .playback import InvalidMovie
 from .plugins import select, verify
 
@@ -66,9 +67,8 @@ def validate_route(metadata):
     try:
         chosen = metadata["model_selection"]
         options = metadata["next_runtime"]
-        if options.get("route_ref") and options["route_ref"] != (
-            scope.reference() or scope.get("VREPORT_ROUTE_REF")
-        ):
+        expected = scope.reference() or profile(chosen["provider"], chosen["model"]).reference()
+        if options.get("route_ref") != expected:
             raise ValueError("缺少原任务的模型配置")
         if set(chosen) != {"provider", "model", "thinking"} or not all(chosen.values()):
             raise ValueError("缺少冻结的配置")
@@ -77,23 +77,6 @@ def validate_route(metadata):
             raise ValueError("未知 Next 策略")
         if options.get("public") and options.get("verify"):
             raise ValueError("公开任务不可取证")
-        from .config import custom_endpoint, model_config_ref
-
-        if options.get("model_config_ref") != model_config_ref(
-            chosen["provider"], chosen["model"], options.get("fallback")
-        ):
-            raise ValueError("模型参数已变更")
-        if (
-            chosen["provider"] != CHAT
-            and (options.get("endpoint_id") or custom_endpoint(chosen["provider"]))
-            and options.get("endpoint_id") != endpoint_id(chosen["provider"])
-        ):
-            raise ValueError("接口地址已变更")
-        if chosen["provider"] == CHAT and (
-            options.get("endpoint_id") != endpoint_id(CHAT)
-            or options.get("token_field") != chat_limit()
-        ):
-            raise ValueError("Chat 端点或参数已变更")
         if options.get("verify"):
             pair = chosen["provider"], chosen["model"]
             if not media_capable(*pair) or options.get("native_media", True) != native_capable(
@@ -107,7 +90,7 @@ def validate_route(metadata):
                 chosen["provider"] != RESPONSES
                 or not options.get("terms")
                 or options.get("original")
-                or scope.get("VREPORT_TERM_SEARCH") != "1"
+                or os.getenv("VREPORT_TERM_SEARCH") != "1"
             ):
                 raise ValueError("原任务的查词授权已变更")
         if options.get("standby"):
@@ -123,13 +106,20 @@ def validate_route(metadata):
             require_original(chosen, options)
             if metadata.get("visual_enhancement") or metadata.get("transcript_sources"):
                 raise ValueError("原片任务不可混用辅助输入")
-        credential(chosen["provider"])
+        credential(chosen["provider"], chosen["model"])
     except (KeyError, ValueError, TypeError):
         raise NativeFailure("Next Provider 配置不可用或与提交时不同") from None
 
 
 def generate_report(run: Path, metadata: dict, video=None):
     chosen = metadata["model_selection"]
+    if scope.current() is None:
+        try:
+            row = profile(chosen["provider"], chosen["model"])
+        except ValueError:
+            raise NativeFailure("缺少任务模型配置") from None
+        with scope.bind(row):
+            return generate_report(run, metadata, video)
     options = metadata["next_runtime"]
     original = options.get("original") is True
     text = None if original else (run / "transcript.md").read_text()

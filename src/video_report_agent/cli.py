@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from contextlib import nullcontext
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -157,50 +158,61 @@ def main():
         print(output)
         return 0 if json.loads((output / "status.json").read_text())["state"] == "COMPLETE" else 1
     if args.command in {"generate", "transcribe"}:
+        active = nullcontext()
         extra = {}
         if args.command == "generate":
-            from .report_runtime.config import runtime, selection
+            from .report_runtime.config import runtime
 
             engine = args.runtime or runtime()
             if engine == "next":
-                from .report_runtime.catalog import refresh_if_due
-                refresh_if_due()
+                from .report_runtime import models, scope
+
+                try:
+                    row = models.named(args.model)
+                    if args.provider and args.provider != row.provider:
+                        parser.error("模型配置与指定协议不符")
+                    chosen = row.selection(args.effort)
+                except ValueError as exc:
+                    parser.error(str(exc))
+                active = scope.bind(row)
                 extra = dict(
                     runtime_name="next",
                     next_style_edit=args.style_edit is True,
-                    model_selection=selection(args.model, args.effort, provider=args.provider),
+                    model_selection=chosen,
                 )
             elif args.provider or args.model or args.effort:
                 parser.error("--provider、--model 和 --thinking 仅适用于 Next")
-        status = generate(
-            create_run(
-                args.runs,
-                args.url,
-                **extra,
-                diagrams=not getattr(args, "no_diagrams", False),
-                report_mode=args.report_mode,
-                term_correction=args.term_correction,
-                report_inspection=args.report_inspection,
-                style_edit=args.style_edit is not False,
-                visual_enhancement=args.visual_enhancement,
-                transcript_mode=args.transcript_mode,
-                transcript_sources=args.sources,
-                transcript_only=args.command == "transcribe",
-                ocr_mode=args.ocr_mode,
-                ocr_roi=args.ocr_roi,
-                subtitle_file=args.subtitle_file,
-                source_access=args.transcript_mode == "auto",
-                source_login=bool(args.browser or args.cookies),
-                asr_backend=args.asr_backend,
-                asr_model=args.asr_model,
-                ocr_backend=args.ocr_backend,
+        with active:
+            status = generate(
+                create_run(
+                    args.runs,
+                    args.url,
+                    **extra,
+                    diagrams=not getattr(args, "no_diagrams", False),
+                    report_mode=args.report_mode,
+                    term_correction=args.term_correction,
+                    report_inspection=args.report_inspection,
+                    style_edit=args.style_edit is not False,
+                    visual_enhancement=args.visual_enhancement,
+                    transcript_mode=args.transcript_mode,
+                    transcript_sources=args.sources,
+                    transcript_only=args.command == "transcribe",
+                    ocr_mode=args.ocr_mode,
+                    ocr_roi=args.ocr_roi,
+                    subtitle_file=args.subtitle_file,
+                    source_access=args.transcript_mode == "auto",
+                    source_login=bool(args.browser or args.cookies),
+                    asr_backend=args.asr_backend,
+                    asr_model=args.asr_model,
+                    ocr_backend=args.ocr_backend,
+                    database_path=args.database,
+                ),
                 database_path=args.database,
-            ),
-            database_path=args.database,
-            env={
-                "VIDEO_SOURCE_BROWSER": args.browser or "",
-                "VIDEO_SOURCE_COOKIE_FILE": str(args.cookies.resolve()) if args.cookies else "",
-            },
-        )
+                env={
+                    **(scope.worker_env() if extra else {}),
+                    "VIDEO_SOURCE_BROWSER": args.browser or "",
+                    "VIDEO_SOURCE_COOKIE_FILE": str(args.cookies.resolve()) if args.cookies else "",
+                },
+            )
         print(json.dumps(status, ensure_ascii=False, indent=2))
         return 0 if status["state"] in {"RENDERED", "TRANSCRIPT_READY"} else 1

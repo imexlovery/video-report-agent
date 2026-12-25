@@ -7,6 +7,7 @@ import subprocess
 
 import httpx
 import pytest
+from next_fixtures import ASTRA
 
 from video_report_agent.failures import RequestDeadline
 from video_report_agent.report_runtime import attempts, build_session, config, playback
@@ -52,7 +53,7 @@ def stub(monkeypatch, steps):
         if "tools" not in payload:
             assert len(payload["input"][0]["content"]) == 1
             assert "预算末尾的笔记" in payload["input"][0]["content"][0]["text"]
-            data = dict(model=config.ASTRA, usage=USAGE, status="completed", output=[answer()])
+            data = dict(model=ASTRA, usage=USAGE, status="completed", output=[answer()])
             body = json.dumps(dict(type="response.completed", response=data))
             return httpx.Response(200, request=request, text=f"data: {body}\n\n")
         assert payload["tools"] == [dict(type="video_read", execution="client")]
@@ -66,7 +67,7 @@ def stub(monkeypatch, steps):
             return httpx.Response(
                 200, request=request, text='data: {"type":"response.created"}\n\n'
             )
-        data = dict(model=config.ASTRA, usage=USAGE, status="completed", output=output)
+        data = dict(model=ASTRA, usage=USAGE, status="completed", output=output)
         body = json.dumps(dict(type="response.completed", response=data))
         return httpx.Response(200, request=request, text=f"data: {body}\n\n")
 
@@ -76,7 +77,7 @@ def stub(monkeypatch, steps):
 
 def session(tmp_path, monkeypatch, calls=6):
     monkeypatch.setenv("OPENAI_API_KEY", "test-only")
-    chosen = config.selection(config.ASTRA, "low", provider=config.RESPONSES)
+    chosen = config.selection(ASTRA, "low", provider=config.RESPONSES)
     s = build_session(
         tmp_path / "next",
         chosen,
@@ -249,7 +250,7 @@ def test_plan_rejects_oversize_or_invalid_requests(change, tmp_path):
 
 
 def test_client_route_freezes_consent(monkeypatch):
-    model = dict(model=config.ASTRA, provider=config.RESPONSES)
+    model = dict(model=ASTRA, provider=config.RESPONSES)
     opts = dict(
         public=True, original_consent="playback", video_execution="client", strategy="agent"
     )

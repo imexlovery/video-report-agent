@@ -189,7 +189,7 @@ def create_run(
         ):
             raise ValueError("局部核查需要图像或音视频能力")
         if db is None:
-            credential(model_selection["provider"])
+            credential(model_selection["provider"],model_selection["model"])
         native["next_runtime"] = settings(
             terms=term_correction,
             verify=visual_enhancement,

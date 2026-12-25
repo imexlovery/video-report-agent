@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from .catalog import valid_rate
+from .models import valid_rate
 
 
 def price(entry, usage, at):
@@ -21,11 +21,23 @@ def price(entry, usage, at):
         or write > n
     ):
         return None
+    ttl = details.get("cache_write_tokens_details")
+    long_write = 0
+    if ttl is not None:
+        if not isinstance(ttl, dict):
+            return None
+        short_write, long_write = ttl.get("ttl_30m_tokens", 0), ttl.get("ttl_12h_tokens", 0)
+        if (
+            any(type(n) is not int or n < 0 for n in (short_write, long_write))
+            or short_write + long_write != write
+        ):
+            return None
     # Missing cache hits cannot change an explicit zero quote. Do not invent a split.
     if (
         c is None
         and flat_gateway
         and not usage.get("audio_tokens")
+        and (not long_write or rates.get("cache_write_12h") == 0)
         and all(rates.get(k) == 0 for k in ("input", "output", "cache_read", "cache_write"))
     ):
         return dict(
@@ -34,13 +46,7 @@ def price(entry, usage, at):
     if type(c) is not int or c < 0 or write + c > n:
         return None
     if write and not flat_gateway:
-        ttl = details.get("cache_write_tokens_details") or {}
-        if (
-            entry["catalog"] != "openai"
-            or ttl.get("ttl_30m_tokens") != write
-            or ttl.get("ttl_12h_tokens", 0) != 0
-        ):
-            return None
+        return None
     audio = usage.get("audio_tokens", 0)
     if type(audio) is not int or audio < 0 or audio > n or (audio and (c or write)):
         return None
@@ -64,12 +70,13 @@ def price(entry, usage, at):
         return None
     factor = 1
     period = "standard"
-    if entry["catalog"] == "deepseek" and entry["rate_source"] == "models.dev":
-        # Published low-rate baseline, weekday peak estimate excluding holiday adjustments.
+    if peak := rates.get("weekday_peak_utc"):
         dt = datetime.fromtimestamp(at, timezone.utc)
-        peak = dt.weekday() < 5 and (1 <= dt.hour < 4 or 6 <= dt.hour < 10)
-        factor = 2 if peak else 1
-        period = "weekday_peak_estimate" if peak else "off_peak"
+        if dt.weekday() < 5 and any(start <= dt.hour < end for start, end in peak["hours"]):
+            factor = peak["factor"]
+            period = "weekday_peak_estimate"
+        else:
+            period = "off_peak"
     amounts = {
         "fresh": n - c - audio - write,
         "write_30m": write,
@@ -89,6 +96,10 @@ def price(entry, usage, at):
     if flat_gateway:
         amounts["cache_write"] = amounts.pop("write_30m")
         rates_used["cache_write"] = rates_used.pop("write_30m")
+    if long_write:
+        amounts["cache_write"] -= long_write
+        amounts["write_12h"] = long_write
+        rates_used["write_12h"] = rates.get("cache_write_12h")
     result = dict(
         source=entry["rate_source"],
         catalog=entry["catalog"],
@@ -106,7 +117,7 @@ def price(entry, usage, at):
         rate = rates_used[name]
         if not valid_rate(rate):
             return None
-        unit = Decimal(str(rate)) * factor
+        unit = Decimal(str(rate)) * Decimal(str(factor))
         result["rates"][name] = unit
         total += unit * amount / 1_000_000
     result["total_usd"] = total

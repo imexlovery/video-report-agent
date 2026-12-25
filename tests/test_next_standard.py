@@ -3,6 +3,7 @@
 import json
 
 import pytest
+from next_fixtures import ASTRA
 from playwright.sync_api import sync_playwright
 from test_next_agent import DRAFT, TEXT, U, V, act, session
 
@@ -33,7 +34,7 @@ def parse(draft):
     return Article(draft, Evidence(T), imported=False, standard=True)
 
 
-@pytest.mark.parametrize("model", ["gpt-6-luna", "gpt-6.2-sol", config.ASTRA])
+@pytest.mark.parametrize("model", ["gpt-6-luna", "gpt-6.2-sol", ASTRA])
 def test_editor_is_preloaded_and_not_the_full_template(tmp_path, model):
     s, calls = session(tmp_path, [HEAD], model=model)
     s.run(T)
@@ -59,7 +60,7 @@ def test_review_accepts_math_variables_without_live_attributes(tmp_path):
         parse(HEAD + "<var><p>错误嵌套</p></var>")
 
 
-@pytest.mark.parametrize("model", ["gpt-6-luna", "gpt-6.2-sol", config.ASTRA])
+@pytest.mark.parametrize("model", ["gpt-6-luna", "gpt-6.2-sol", ASTRA])
 def test_brief_keeps_its_previous_reader(tmp_path, model):
     s, calls = session(tmp_path, [HEAD], brief=True, model=model)
     s.run(T)
@@ -280,7 +281,7 @@ def test_real_browser_theme_sources_times_and_reflow():
 def test_hosted_export_has_only_article_and_safe_metadata(monkeypatch, tmp_path):
     def generate(*args):
         return dict(
-            model=config.ASTRA,
+            model=ASTRA,
             status="completed",
             text=START + group("evidence", 5),
             usage=None,
@@ -290,8 +291,15 @@ def test_hosted_export_has_only_article_and_safe_metadata(monkeypatch, tmp_path)
     monkeypatch.setattr(config, "login", lambda: "test")
     monkeypatch.setattr(providers, "codex", generate)
     metadata = dict(
-        model_selection=config.selection(config.ASTRA, "low", provider=config.CODEX),
-        next_runtime=dict(strategy="agent", public=True, terms=False, verify=False, max_calls=3),
+        model_selection=config.selection(ASTRA, "low", provider=config.CODEX),
+        next_runtime=dict(
+            route_ref=config.profile(config.CODEX, ASTRA).reference(),
+            strategy="agent",
+            public=True,
+            terms=False,
+            verify=False,
+            max_calls=3,
+        ),
         description="<脚本>",
         report_mode="standard",
     )
@@ -641,7 +649,7 @@ def test_plain_text_index_keeps_utterances_and_canonical_clock(tmp_path, monkeyp
         return ask
 
     monkeypatch.setattr(providers, "bind", bind)
-    chosen = config.selection(provider=config.CODEX)
+    chosen = config.selection("gpt-6.2-sol", provider=config.CODEX)
     s = build_session(tmp_path / "out", chosen, transcript=T, strategy="agent", indexed=True)
     a = s.run(T)
     assert a.source.transcript == T
@@ -662,7 +670,7 @@ def test_ambiguous_index_keeps_verbatim_material(tmp_path, monkeypatch):
 
     text = T + "[unit-01 | 130.000–140.000s] 重名\n"
     monkeypatch.setattr(providers, "bind", lambda spec, prefix: None)
-    spec = config.selection(provider=config.CODEX)
+    spec = config.selection("gpt-6.2-sol", provider=config.CODEX)
     s = build_session(tmp_path / "indexed", spec, transcript=text, strategy="agent", indexed=True)
     assert not s.indexed and s.shared == shared_material(text)
     for option in (dict(verify=True), dict(brief=True)):
@@ -685,7 +693,7 @@ def test_public_term_search_uses_the_same_numbering_as_the_article(tmp_path, mon
         return ask
 
     monkeypatch.setattr(providers, "bind", bind)
-    spec = config.selection(provider=config.CODEX)
+    spec = config.selection("gpt-6.2-sol", provider=config.CODEX)
     s = build_session(
         tmp_path / "out", spec, transcript=T, strategy="agent", indexed=True, terms=True
     )
@@ -711,7 +719,6 @@ def test_indexed_layout_only_inserts_headings(tmp_path):
     assert article.body.find("h3").text == "为什么？"
     with pytest.raises(ValueError, match="小标题"):
         validate_layout_edit(parse(draft), parse(draft.replace("细节", "变化")), headings_only=True)
-
 
 
 @pytest.mark.parametrize("brief", [False, True])
@@ -768,7 +775,6 @@ def test_first_section_without_description_with_and_without_navigation():
                     "s=>getComputedStyle(s).marginTop"
                 ) == "26px"
             page.close()
-
 
 
 def test_brief_description_refresh_preserves_single_disclosure(tmp_path):

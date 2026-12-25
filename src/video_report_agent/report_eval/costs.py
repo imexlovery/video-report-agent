@@ -5,10 +5,8 @@ import json
 from decimal import Decimal
 from pathlib import Path
 
-# Shared offline fallback prices per million tokens. Actual API usage is priced separately.
-_PRICING = json.loads(
-    (Path(__file__).parents[1] / "report_runtime/model-defaults.json").read_text()
-)["fallback_pricing"]
+# Frozen evaluation reference only. Never used for a runtime receipt.
+_PRICING = json.loads(Path(__file__).with_name("reference-prices.json").read_text())
 RATES = {k: tuple(v["tokens"]) for k, v in _PRICING["models"].items()}
 WRITE = {k: tuple(v["write"]) for k, v in _PRICING["models"].items()}
 
