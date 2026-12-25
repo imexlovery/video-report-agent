@@ -418,3 +418,27 @@ def test_gateway_precedence_and_partial_cache(monkeypatch):
     assert price.price(entry, chat.usage(dict(usage, prompt_cache_hit_tokens=21)), 0) is None
     usage["prompt_tokens_details"]["cache_write_tokens"] = 21
     assert price.price(entry, chat.usage(usage), 0) is None
+
+
+@pytest.mark.parametrize("custom", [True, False])
+def test_explicit_rates_do_not_borrow_missing_prices(monkeypatch, custom):
+    from video_report_agent.report_runtime.accounting import record_result
+
+    model = config.ASTRA
+    monkeypatch.setenv(
+        "VREPORT_MODEL_CONFIG", json.dumps({config.RESPONSES: {model: {"rates": [0, 0, 0]}}})
+    )
+    if custom:
+        monkeypatch.setenv("VREPORT_RESPONSES_BASE_URL", "https://example.invalid/v1")
+    usage = dict(
+        input_tokens=100,
+        output_tokens=10,
+        input_tokens_details=dict(
+            cached_tokens=30,
+            cache_write_tokens=0 if custom else 60,
+            cache_write_tokens_details=dict(ttl_30m_tokens=0 if custom else 60),
+        ),
+    )
+    row = dict(name="term-search" if custom else "write")
+    record_result(row, config.RESPONSES, dict(model=model, usage=usage, web_search_calls=1))
+    assert "cost" not in row and row["pricing_status"] == "unknown"

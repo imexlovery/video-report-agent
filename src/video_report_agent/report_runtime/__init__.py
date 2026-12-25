@@ -3,6 +3,7 @@
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
@@ -19,10 +20,12 @@ from .config import (
     CODEX,
     DEFAULT_MAX_CALLS,
     RESPONSES,
+    call_options,
     image_capable,
-    levels,
     media_capable,
     native_capable,
+    original_capable,
+    sends_limit,
 )
 from .normalize import normalize
 from .original import Original
@@ -161,8 +164,9 @@ class Session:
         name,
         prompt,
         media=None,
-        limit=6000,
+        limit=None,
         *,
+        stage=None,
         retry_prompt=None,
         optional=False,
         reserve_calls=0,
@@ -173,14 +177,14 @@ class Session:
         if self.client_video and media and media[0].get("type") == "original_mp4":
             from .client_video import ClientTurn
 
-            return ClientTurn(self, name, prompt).run(prompt, media, limit)
+            return ClientTurn(self, name, prompt).run(prompt, media, limit, stage)
         operation, reason = name, None
         while True:
             if self.using_standby:
                 with scope.bind(config.standby_settings()):
-                    return self._attempt(operation, prompt, media, limit, reason)
+                    return self._attempt(operation, prompt, media, limit, reason, stage=stage)
             try:
-                return self._attempt(operation, prompt, media, limit, reason)
+                return self._attempt(operation, prompt, media, limit, reason, stage=stage)
             except Exception:
                 if (
                     not optional
@@ -191,7 +195,7 @@ class Session:
                     if retry_prompt is not None:
                         prompt = retry_prompt(self.max_calls - previous)
                     return self._attempt(
-                        f"turn-{previous + 1}", prompt, media, limit, retry_of=previous
+                        f"turn-{previous + 1}", prompt, media, limit, stage=stage, retry_of=previous
                     )
                 if (
                     optional
@@ -209,6 +213,8 @@ class Session:
             if self.fallback:
                 choice, self.fallback = self.fallback, None
                 self.backend = bind(choice)
+                self.supports_native = native_capable(choice["provider"], choice["model"])
+                self.supports_images = image_capable(choice["provider"], choice["model"])
                 operation = name + "-backup"
             else:
                 if self.provider != RESPONSES or self.standby != config.standby_route():
@@ -225,7 +231,16 @@ class Session:
                 prompt = retry_prompt(self.max_calls - len(self.calls))
 
     def _attempt(
-        self, name, prompt, media, limit, switch_reason=None, *, backend=None, retry_of=None
+        self,
+        name,
+        prompt,
+        media,
+        limit,
+        switch_reason=None,
+        *,
+        stage=None,
+        backend=None,
+        retry_of=None,
     ):
         if (
             media
@@ -240,14 +255,16 @@ class Session:
         if name in AUXILIARY and attempts.time_left() < 120:
             raise RequestDeadline()
         attempts.request_timeout(900, original=bool(media and self.original))
-        # Keep overrides local: Codex may draw and check on the same session.
-        effort = self.effort
-        if name == "term-search" or (
-            name == "check"
-            and effort in ("medium", "high", "xhigh", "max", "ultra")
-            and "low" in levels(self.provider, self.model)
-        ):
-            effort = "low"
+        effort, limit = call_options(
+            self.provider,
+            self.model,
+            self.effort,
+            stage or name,
+            brief=self.brief,
+            strategy=self.strategy,
+            limit=limit,
+        )
+        requested = limit if sends_limit(self.provider, self.model) else None
         start = time.monotonic()
         record = dict(
             name=name,
@@ -257,7 +274,8 @@ class Session:
             provider=self.provider,
             billing=self.billing,
             thinking=effort,
-            requested_output_limit=limit,
+            requested_output_limit=requested,
+            output_budget=limit,
         )
         reading = self.original and media and media[0].get("type") == "original_mp4"
         client = media[0].get("client_turn") if reading else None
@@ -292,7 +310,8 @@ class Session:
             provider=self.provider,
             model=self.model,
             thinking=effort,
-            requested_output_limit=limit,
+            requested_output_limit=requested,
+            output_budget=limit,
             operation=name,
             agent_role="auxiliary" if name in AUXILIARY else "main",
             requested_at=record["started_at"],
@@ -434,7 +453,9 @@ class Session:
         # reads a frozen caption and source that text corrections cannot touch.
         if selected and diagram and self.diagrams and self.provider == CODEX:
             with ThreadPoolExecutor(max_workers=1) as pool:
-                drawing = pool.submit(self.stage, "diagram", lambda s: draw(s, article))
+                drawing = pool.submit(
+                    copy_context().run, self.stage, "diagram", lambda s: draw(s, article)
+                )
                 draft, checked = verify(self, (draft, article), selected)
                 drawing.result()
             checked.diagram_url = article.diagram_url
@@ -527,8 +548,8 @@ class Session:
                 raise ValueError("版面复核仅适用于 agent 精读")
             if original and (
                 not self.native
-                or self.model != ASTRA
-                or self.provider not in (CODEX, RESPONSES)
+                or not self.supports_native
+                or not original_capable(self.provider, self.model)
                 or self.strategy != "agent"
                 or sample_seconds is not None
                 or seconds_per_frame != 40
@@ -536,7 +557,7 @@ class Session:
                 or self.verify
                 or self.terms
             ):
-                raise ValueError("原片阅读需要 Astra agent，不能预设采样，速览不支持插帧和核对页")
+                raise ValueError("原片需音视频 agent，不能预设采样，速览不支持插帧和核对页")
             if attribution and (not original or not attribution.isprintable()):
                 raise ValueError("原片题头仅接受单行归属信息")
             if stills and not original:
@@ -581,8 +602,10 @@ class Session:
                 if original:
                     from .playback import Movie
 
-                    if self.client_video and (self.provider != RESPONSES or self.model != ASTRA):
-                        raise ValueError("客户端读取仅支持 Astra Responses")
+                    if self.client_video and (
+                        self.provider != RESPONSES or not self.supports_native
+                    ):
+                        raise ValueError("客户端读取仅支持已启用原片能力的 Responses")
                     self.original = Original(
                         Movie.open(video), self.provider == RESPONSES, attribution, stills=stills,
                         client=self.client_video,

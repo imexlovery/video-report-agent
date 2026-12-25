@@ -34,15 +34,14 @@ def original_access(provider, execution=None):
 
 
 def require_original(chosen, options):
-    from .config import ASTRA, CODEX, RESPONSES
+    from .config import RESPONSES, original_capable
 
     execution = options.get("video_execution", "server")
     if (
         execution not in ("client", "server")
         or options.get("video_transport", "http") not in ("websocket", "http")
         or (execution == "client" and chosen["provider"] != RESPONSES)
-        or chosen["model"] != ASTRA
-        or chosen["provider"] not in (CODEX, RESPONSES)
+        or not original_capable(chosen["provider"], chosen["model"])
         or options.get("strategy") != "agent"
         or (
             options.get("public") is not False
@@ -78,6 +77,18 @@ def validate_route(metadata):
             raise ValueError("未知 Next 策略")
         if options.get("public") and options.get("verify"):
             raise ValueError("公开任务不可取证")
+        from .config import custom_endpoint, model_config_ref
+
+        if options.get("model_config_ref") != model_config_ref(
+            chosen["provider"], chosen["model"], options.get("fallback")
+        ):
+            raise ValueError("模型参数已变更")
+        if (
+            chosen["provider"] != CHAT
+            and (options.get("endpoint_id") or custom_endpoint(chosen["provider"]))
+            and options.get("endpoint_id") != endpoint_id(chosen["provider"])
+        ):
+            raise ValueError("接口地址已变更")
         if chosen["provider"] == CHAT and (
             options.get("endpoint_id") != endpoint_id(CHAT)
             or options.get("token_field") != chat_limit()

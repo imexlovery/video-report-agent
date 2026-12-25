@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from ..report_eval.costs import RATES, estimate, responses_cost
 from .catalog import info
-from .config import CODEX, RESPONSES
+from .config import CODEX, RESPONSES, custom_endpoint, search_price
 from .price import price
 
 
@@ -36,7 +36,12 @@ def record_result(record, provider, result):
         cost = None
         if quote["matched"] or quote["rate_source"] in ("operator", "gateway"):
             cost = price(quote, raw, record.get("started_at", time.time()))
-        if cost is None and model in RATES:
+        if (
+            cost is None
+            and model in RATES
+            and quote["rate_source"] == "models.dev"
+            and not custom_endpoint(provider)
+        ):
             if (
                 provider == CODEX
                 and raw.get("total_tokens", raw["input_tokens"] + raw["output_tokens"])
@@ -52,7 +57,11 @@ def record_result(record, provider, result):
         else:
             if record.get("web_search_calls"):
                 # Standard Responses web search, plus search content in token usage.
-                fee = Decimal("0.01") * record["web_search_calls"]
+                rate = search_price(provider,model)
+                if rate is None:
+                    record["pricing_status"] = "unknown"
+                    return
+                fee = Decimal(str(rate)) * record["web_search_calls"]
                 cost.update(web_search_usd=fee, total_usd=Decimal(str(cost["total_usd"])) + fee)
             record["api_equivalent" if provider == CODEX else "cost"] = cost
             if provider == CODEX and result.get("media_reads") and cost.get("context_threshold"):

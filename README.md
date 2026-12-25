@@ -67,6 +67,7 @@ uv run video-report generate 'https://www.bilibili.com/video/BV...' --runtime ne
 
 - **Pi**　未设置 `VREPORT_RUNTIME` 时默认使用 Pi，由它运行报告 Skill。默认模型是 DeepSeek V4.1 Flash（`deepseek` / `deepseek-flash`）。换模型时，在 `.env` 中修改 `PI_PROVIDER` 和 `PI_MODEL`，并配置对应凭证。
 - **Next**　由同一个 AI Agent 核对材料、写作和修订，Core 负责排版。需要明确选择渠道。这里的示例用已通过 ChatGPT 登录的 Codex CLI，也可配置[其他模型接口](docs/report-runtime.md#配置和计费边界)。云端语音转写另行计费。
+  用 [Next 模型配置](docs/report-runtime.md#按模型配置参数)设置输入能力、思考档位和各阶段输出预算。用 `video-report-next --describe` 离线核对实际设置。
 
 <a id="astra-mp4"></a>
 

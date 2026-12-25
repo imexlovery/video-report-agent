@@ -178,6 +178,7 @@ def test_hosted_backup_and_compact_trace(tmp_path, monkeypatch, status, switch):
     def transport(secret, url, **kw):
         def request(model, effort, prompt, media, limit):
             seen.append(model)
+            assert limit == {"primary":37001, "backup":3002}[model]
             if model == "primary":
                 raise httpx.HTTPStatusError(
                     "private fixture",
@@ -196,6 +197,8 @@ def test_hosted_backup_and_compact_trace(tmp_path, monkeypatch, status, switch):
     monkeypatch.setattr(providers.chat, "chat", transport)
     monkeypatch.setenv("VREPORT_CHAT_BASE_URL", "https://example.invalid/v1")
     monkeypatch.setenv("VREPORT_CHAT_API_KEY", "fixture-key")
+    monkeypatch.setenv("VREPORT_MODEL_CONFIG",
+        '{"openai-chat":{"primary":{"max_output":37001},"backup":{"max_output":3002}}}')
     spec = config.selection("primary", "default", provider=config.CHAT)
     run = pipeline.create_run(
         tmp_path,

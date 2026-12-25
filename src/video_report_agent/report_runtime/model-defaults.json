@@ -1,0 +1,66 @@
+{
+  "budgets": {
+    "standard": 6000, "brief": 6000, "workflow": 6000, "bookmark": 4000,
+    "select": 900, "verify": 1400, "diagram": 5000, "check": 4096,
+    "style": 2000, "term-search": 1200
+  },
+  "stage_efforts": {
+    "check": {"medium": "low", "high": "low", "xhigh": "low", "max": "low", "ultra": "low"},
+    "term-search": {"*": "low"}
+  },
+  "standby": {"thinking": "low", "token_field": "max_tokens"},
+  "fallback_pricing": {
+    "as_of": "2026-12-14", "context_threshold": 272000,
+    "models": {
+      "gpt-6.3-astra": {"tokens": ["8", "0.40", "40"], "write": ["10", "20"], "long": {"tokens": ["16", "0.80", "60"], "write": ["20", "40"]}},
+      "gpt-6.1-sol": {"tokens": ["2", "0.10", "10"], "write": ["2.50", "5"]},
+      "gpt-6.2-sol": {"tokens": ["2", "0.10", "10"], "write": ["2.50", "5"]},
+      "gpt-6.1-terra": {"tokens": ["1", "0.05", "5"], "write": ["1.25", "2.50"]},
+      "gpt-6-luna": {"tokens": ["0.10", "0.01", "0.5"], "write": ["0.125", "0.25"]}
+    }
+  },
+  "openai_models": {
+    "gpt-6.3-astra": {"thinking": "low", "native_video": true},
+    "gpt-6.2-sol": {"thinking": "high"},
+    "gpt-6.1-sol": {"thinking": "low"},
+    "gpt-6.1-terra": {"thinking": "low"},
+    "gpt-6-luna": {"thinking": "low"}
+  },
+  "providers": {
+    "openai-codex": {
+      "model": "gpt-6.2-sol", "catalog": "openai", "models": "openai_models",
+      "efforts": ["low","medium","high"]
+    },
+    "openai-responses": {
+      "model": "gpt-6.2-sol", "catalog": "openai", "models": "openai_models",
+      "base_url": "https://api.openai.com/v1", "url_env": "VREPORT_RESPONSES_BASE_URL",
+      "key_env": "OPENAI_API_KEY", "path": "/responses", "search_usd": "0.01",
+      "efforts": ["none","low","medium","high","xhigh"],
+      "model_defaults": {"explicit_cache": true, "standard": 16000},
+      "effort_budgets": {"style": {"high": 6000}}
+    },
+    "openai-chat": {
+      "url_env": "VREPORT_CHAT_BASE_URL", "key_env": "VREPORT_CHAT_API_KEY",
+      "path": "/chat/completions", "token_field": "max_tokens", "stream": true,
+      "thinking_format": "reasoning_effort",
+      "efforts": ["none","minimal","low","medium","high","xhigh"],
+      "standard": 16000,
+      "presets": [
+        {"ids": ["gpt-6.2-sol","*/gpt-6.2-sol","deepseek-v4.1-flash","*/deepseek-v4.1-flash","deepseek-v4.1-flash-*","*/deepseek-v4.1-flash-*"], "standard": 64000}
+      ]
+    },
+    "deepseek": {
+      "model": "deepseek-flash", "catalog": "deepseek",
+      "base_url": "https://api.deepseek.com", "url_env": "VREPORT_DEEPSEEK_BASE_URL",
+      "key_env": "DEEPSEEK_API_KEY", "path": "/chat/completions",
+      "token_field": "max_tokens", "stream": false, "thinking_format": "thinking",
+      "efforts": ["none","low","high","max"]
+    },
+    "gemini": {
+      "model": "gemini-3.8-flash", "catalog": "google",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta",
+      "url_env": "VREPORT_GEMINI_BASE_URL", "key_env": "GEMINI_API_KEY",
+      "path": "/models", "efforts": []
+    }
+  }
+}

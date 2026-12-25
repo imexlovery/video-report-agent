@@ -68,6 +68,7 @@ Both commands use the transcript. Open `runs/<run-id>/report.html` when the run 
 
 - **Pi** is the default when `VREPORT_RUNTIME` is unset. It runs the Skill with DeepSeek V4.1 Flash (`deepseek` / `deepseek-flash`) by default. To switch models, set `PI_PROVIDER` and `PI_MODEL` in `.env` and configure credentials for that provider.
 - **Next** lets one agent check sources and revise the draft. Core renders the page. Choose a provider explicitly. The examples use the Codex CLI signed in with ChatGPT. [Other providers](docs/cli.en.md) use their own API keys. Cloud transcription is billed separately.
+  Set input capabilities, reasoning levels and output budgets per model in [Next configuration](docs/report-runtime.md#按模型配置参数). Inspect the resolved settings offline with `video-report-next --describe`.
 
 <a id="astra-mp4"></a>
 

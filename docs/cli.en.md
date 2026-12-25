@@ -2,6 +2,8 @@
 
 [Next](report-runtime.md) supports Codex with ChatGPT sign-in, the OpenAI Responses API, OpenAI-compatible Chat Completions, DeepSeek, and Gemini. Set `VREPORT_RUNTIME=next` and explicitly choose `VREPORT_PROVIDER` or pass `--runtime next --provider …` to generate. Use `uv run video-report-next --provider openai-codex --doctor` for a local check. API adapters require their own keys and never fall back to the subscription.
 
+Use `VREPORT_MODEL_CONFIG` to set input capabilities, output limits and reasoning levels per provider and model. Run `uv run video-report-next --provider openai-chat --model org/model --describe` for the effective settings by stage. See the [configuration example](report-runtime.md#按模型配置参数).
+
 For URL generation, `--report-inspection` checks the delivered Next page in a browser. Standard supports `--style-edit`. Explicitly enabling `VREPORT_TERM_SEARCH=1` alongside `--term-correction` allows the Responses author to request one cited name lookup within the call budget. Without an explicit runtime the existing URL command still uses Pi.
 
 <a id="next-player"></a>

@@ -5,23 +5,12 @@ import json
 from decimal import Decimal
 from pathlib import Path
 
-# USD per million tokens, short context, standard, 2026-12-14.
-# https://developers.openai.com/api/docs/pricing
-RATES = {
-    "gpt-6.3-astra": ("8", "0.40", "40"),
-    "gpt-6.1-sol": ("2", "0.10", "10"),
-    "gpt-6.2-sol": ("2", "0.10", "10"),
-    "gpt-6.1-terra": ("1", "0.05", "5"),
-    "gpt-6-luna": ("0.10", "0.01", "0.5"),
-}
-# Explicit prices rather than multipliers (rounding differs for small models).
-WRITE = {
-    "gpt-6.3-astra": ("10", "20"),
-    "gpt-6.1-sol": ("2.50", "5"),
-    "gpt-6.2-sol": ("2.50", "5"),
-    "gpt-6.1-terra": ("1.25", "2.50"),
-    "gpt-6-luna": ("0.125", "0.25"),
-}
+# Shared offline fallback prices per million tokens. Actual API usage is priced separately.
+_PRICING = json.loads(
+    (Path(__file__).parents[1] / "report_runtime/model-defaults.json").read_text()
+)["fallback_pricing"]
+RATES = {k: tuple(v["tokens"]) for k, v in _PRICING["models"].items()}
+WRITE = {k: tuple(v["write"]) for k, v in _PRICING["models"].items()}
 
 
 def estimate(usage, rates):
@@ -77,10 +66,11 @@ def responses_cost(model, raw):
         output_tokens=raw["output_tokens"],
     )
     prices, writes = RATES[model], WRITE[model]
-    if total > 272_000:
-        if model != "gpt-6.3-astra":
+    if total > _PRICING["context_threshold"]:
+        long_rate = _PRICING["models"][model].get("long")
+        if not long_rate:
             raise ValueError("本模型长上下文费率未配置")
-        prices, writes = ("16", "0.80", "60"), ("20", "40")
+        prices, writes = long_rate["tokens"], long_rate["write"]
     bill = estimate(usage, prices)
     a, b = map(Decimal, writes)
     charge = (half * a + long * b) / 1_000_000

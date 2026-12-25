@@ -22,7 +22,7 @@ Next 使用一个写作 Agent。用户先选择输入模式，模型决定如何
 | `openai-codex` | [Codex 的 ChatGPT 登录](https://developers.openai.com/codex/auth/)，仅接受订阅会话。受限临时目录，禁用 shell 和委派，纯文本关闭插件和应用。按本机模型目录选择思考档位 | 每次 exec 的 turn.completed 只计一次，美元为 API 等价估算，不计入 API 支出 |
 | `openai-responses` | `OPENAI_API_KEY`，官方 Responses 接口，store=false。按模型目录选择思考档位 | 按实际返回的模型及输入、命中、两类写入和输出估算标准价；推理已包含在输出中 |
 | `openai-chat` | `VREPORT_CHAT_BASE_URL` 与 `VREPORT_CHAT_API_KEY`，OpenAI 兼容 Chat Completions，文字和图片请求默认带 model、messages、max_tokens、stream 和 stream_options.include_usage | 识别 prompt_tokens、completion_tokens 和可选缓存明细。即使与 GPT 同名也不借用官方价格 |
-| `deepseek` | `DEEPSEEK_API_KEY`，固定官方 [Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/)，默认 deepseek-flash。none 关闭思考，low、high、max 显式启用，default 由服务端决定 | 识别 prompt_cache_hit_tokens、prompt_cache_miss_tokens 和完成量，按已识别型号估算分时美元费用 |
+| `deepseek` | `DEEPSEEK_API_KEY`，默认官方 [Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/)，默认 deepseek-flash。none 关闭思考，low、high、max 显式启用，default 由服务端决定 | 识别 prompt_cache_hit_tokens、prompt_cache_miss_tokens 和完成量，按已识别型号估算分时美元费用 |
 | `gemini` | `GEMINI_API_KEY`，Google 原生 generateContent。支持目录中列出的图像与原生视频，思考强度默认交给模型 | 识别输入、音频、缓存、生成和推理，计入可确定的费用 |
 
 Next 的 `--list-models`、`--describe`、`--doctor` 和提交校验共用模型档位。Codex 先读 `CODEX_HOME`（默认 `~/.codex`）中的 `models_cache.json`，缺失时回退到内置或已更新的模型目录。其他接口按供应商和模型读取目录，DeepSeek 另支持关闭思考。目录未提供档位时沿用各协议的兼容选项。目录不代表账号权限。显式指定不支持的档位会报错，不自动改档。
@@ -30,6 +30,20 @@ Next 的 `--list-models`、`--describe`、`--doctor` 和提交校验共用模型
 `openai-chat` 请求 SSE，按顺序拼接正文，等到 stop 和 `[DONE]` 才接受结果。网关若忽略流式参数并返回 application/json，仍解析同一次响应。若拒绝参数，不自动补发请求。用量缺失时保留未知。首个有效响应从发起请求计至首个非空推理或正文片段，忽略心跳和角色事件。追踪只保存时间、片段类别、响应头是否到达和事件数等摘要，不保存推理内容或原始错误。协议异常、读取超时与连接超时分别标记为 `remote_protocol_error`、`read_timeout` 和 `connect_timeout`。
 
 接入第三方 Chat Completions 服务时，使用 VREPORT_CHAT_BASE_URL 配置基址（如以 /v1 结尾）或完整的 /chat/completions 地址，按供应商要求填写 VREPORT_CHAT_API_KEY。客户端按原值发送 Bearer 凭据。默认使用 HTTPS，回环主机允许 HTTP。远程 HTTP 需用 VREPORT_CHAT_HTTP_BASE_URL 明确允许同一地址，凭据、转写和提示词都会明文传输，仅用于受信网络。不可在地址中放账号、密钥、查询参数。拒绝重定向。兼容服务支持 reasoning_effort 时才明确选择档位。若不接受 max_tokens，设 `VREPORT_CHAT_TOKEN_FIELD=max_completion_tokens` 或 `omit`；后者由服务端控制长度。只接受单个 stop 完成的文本消息，tool_calls、拒答、截断和中断都不会触发换线路重试。
+
+### 按模型配置参数
+
+在执行目录的 `.env` 中可按渠道和完整模型 ID 设置参数。命令行参数或环境变量显式选择的思考档位优先于模型默认值。用 `uv run video-report-next --provider openai-chat --model org/model --describe` 查看最终预算、输入能力、思考档位和价格，不发生成请求。
+
+```dotenv
+VREPORT_MODEL_CONFIG='{"openai-chat":{"org/model":{"context":128000,"max_input":96000,"max_output":48000,"thinking":"high","efforts":["low","high"],"inputs":["text","image"],"budgets":{"brief":8000},"stage_efforts":{"check":"low"}}}}'
+```
+
+- 信任边界按渠道划分。API 连接使用上表的独立凭据。可用 `VREPORT_RESPONSES_BASE_URL`、`VREPORT_DEEPSEEK_BASE_URL` 和 `VREPORT_GEMINI_BASE_URL` 指定相应协议的基址。仅填写可信地址并配套替换密钥。自定义基址不沿用官方价格，Responses 的文件、读片和联网查词共用该基址。Codex 使用本地登录。
+- 配置按精确 ID 匹配，优先于网关快照、离线目录与[内置默认值](../src/video_report_agent/report_runtime/model-defaults.json)。`inputs` 必含 text，可加 image。支持音视频的协议可同时加入 audio 和 video，或单独用 `native_video` 声明能力。整片工具仅限 Responses 和 Codex，仍需原有授权。`explicit_cache` 控制 Responses 显式缓存。不要给不支持该协议的模型声明这些能力。
+- `max_output` 或兼容网关快照中的最大输出直接作为标准精读和 workflow 的写稿预算。阶段设置 `budgets` 优先，最终值受模型输出上限和上下文上限约束。速览默认 6000，标准写稿未配置时沿用旧版预设。回执中 `output_budget` 是计划值，`requested_output_limit` 是实际请求值。Codex CLI 和 `token_field=omit` 无法强制输出上限，后者记录为 null。`max_input` 记录供应商的输入限制供核对，本地不估算分词或裁掉原文，实际输入及输入输出合计由接口校验。
+- `budgets` 和 `stage_efforts` 可分别覆盖 standard、brief、workflow、bookmark、select、verify、diagram、check、style、term-search。`efforts` 列出允许的非默认档位，`reasoning=false` 关闭强度参数。Chat 协议可指定 `token_field`（max_tokens、max_completion_tokens、omit）、`thinking_format`（reasoning_effort、thinking、omit）和布尔值 `stream`。thinking 格式在 none 时发关闭开关，其余显式强度同时发送开关和档位。手动 `rates` 与下文兼容渠道的四项单价格式一致，按实际回执型号匹配。Responses 可设置每次查词的美元价格 `search_usd`，自定义端点缺少查词价或手动价格缺项时标记未知。
+- 同渠道备用使用自己的完整 ID。跨渠道备用的参数、输出字段与思考档位可分别设 `VREPORT_STANDBY_MODEL_CONFIG`（仍以 openai-chat 为顶层键）、`VREPORT_STANDBY_TOKEN_FIELD` 和 `VREPORT_STANDBY_THINKING`，不继承主渠道的密钥或模型参数。
 
 ### 并发调用
 
@@ -53,7 +67,7 @@ uv run python -m video_report_agent.report_runtime --provider openai-chat --disc
 - describe 和 list-models 离线读取目录，不需要 Key。doctor 检查本机配置。discover 是显式只读请求，携带该 Provider 的凭据访问模型列表，不发报告材料或调用生成；Codex 不提供此查询。供应商可能不提供列表接口，部分返回的模型也可能不适合写作。
 - refresh-catalog 匿名读取 [公开模型数据](https://models.dev/api.json)，成功后原子更新 ~/.cache/vreport/models-dev.json.gz。可通过 VREPORT_CATALOG_PATH 指定缓存文件。VREPORT_CATALOG_TTL_HOURS 默认 0，设成 24 后，启动 Service 或执行生成 CLI 时按过期时间检查一次；失败沿用现有版本。没有守护进程，常驻服务的进程外更新可由显式刷新命令完成。
 - 兼容接口优先按配置的 VREPORT_CHAT_CATALOG 目录名匹配，否则要求基址唯一匹配。仅按相同的模型名不能跨供应商套价。未知网关可用 VREPORT_CHAT_IMAGE_MODELS 指定逗号分隔的图片模型 ID，用 VREPORT_CHAT_RATES 指定 JSON，例如 `{"org/model":[1,0.25,4]}`，分别为每百万普通输入、缓存命中、输出的美元单价。可追加第四项缓存写入价。覆盖只按实际回执模型名精确匹配。
-- 兼容网关可用 `catalog.discover("openai-chat", details_for=model)` 读取唯一匹配项的上下文、最大输出、图像、推理能力及四项报价。只读取这些字段；基本列表仍返回模型 ID。调用方可在任务作用域内设置 `VREPORT_CHAT_METADATA`，内容为模型 ID 到 GatewayMetadata 的 JSON 映射。兼容请求的输出预算取阶段上限、已知最大输出和上下文的最小值。未指定输出参数时仍由网关决定，输入与输出合计是否可用取决于网关分词和媒体开销。
+- 兼容网关可用 `catalog.discover("openai-chat", details_for=model)` 读取唯一匹配项的上下文、最大输出、图像、推理能力及四项报价。只读取这些字段；基本列表仍返回模型 ID。调用方可在任务作用域内设置 `VREPORT_CHAT_METADATA`，内容为模型 ID 到 GatewayMetadata 的 JSON 映射。兼容请求按[模型配置](#按模型配置参数)计算输出预算。未指定输出参数时仍由网关决定，输入与输出合计是否可用取决于网关分词和媒体开销。
 - 手动价格优先于已识别报价。网关单价须明确为 USD/1M 或 USD 与 per_million_tokens，四项明确全零时按零报价估算，不能据此断定实际免费。非零报价单位不明、缺少所需分项或计数不完整时保留未计价。四项全零且总输入和输出有效时，缓存命中数缺失不影响零估值。
 - 回执区分 API 估算与订阅等价费用。优先按目录的输入、缓存、输出、音频和上下文分档估算。目录未提供的 12 小时写入等特殊费率仅对已知 OpenAI 型号回退到内置价表，不会更换实际调用渠道。DeepSeek 官方按 UTC 的工作日高峰时段估算，尚未扣除中国节假日，实际以[官方账单](https://api-docs.deepseek.com/quick_start/pricing)为准。用量缺项、缓存未拆清或价格无法确认时不补零，不代表免费。
 - 使用 `--transcript transcript.md --image shot.png` 可直接附图，重复指定最多 12 张 JPEG 或 PNG，总计不超过 12 MiB。图像核查只取时间窗静帧，拒绝听觉标签。Gemini 原生视频用 FFmpeg 将所选时间窗转成带原声的 MP4，先以 1 FPS、360p 预处理，再用 videoMetadata.fps 指定抽样。内联请求保守限制为 18 MiB；超限需缩短窗口，不自动上传大文件或换计费渠道。
@@ -91,7 +105,7 @@ URL 入口通过 `create_run(..., runtime_name="next", screen_ocr=True)` 启用�
 
 ## 让 Astra 自主读一个 MP4
 
-本地 URL 集成可显式调用 `create_run(..., runtime_name="next", original_video=True, transcript_mode="auto", model_selection=...)`。模型须为 Astra，渠道为 Codex 或 Responses，策略为 agent。任务保存 `next_runtime.original`，独立下载带声画的 MP4，跳过转写和 ASR，不使用字幕或音频缓存。精读允许作者选帧，速览不插帧。无法取得合格原片时返回错误，不自动改用转写。托管任务还须由调用方明确授权 original_consent，Codex 和客户端 Responses 为 playback，服务端 Responses 为 upload，任务保存访问方式并在执行前校验。新托管原片精读在入队时记录 stills 授权，允许作者选用本次已返回且可精确解码的画面。无授权的旧任务、精简版和默认公开重排仅保留图注。未找到匹配帧时不替换为邻帧。托管 HTML 使用内嵌图片和静态定位链接，放大控件由站内阅读器绑定，不包含报告脚本、整段视频或本地复核工具。原片不能混用备用模型、辅助取证、原文查词、手动选源或导入字幕。
+本地 URL 集成可显式调用 `create_run(..., runtime_name="next", original_video=True, transcript_mode="auto", model_selection=...)`。模型须有原片能力（内置为 Astra），渠道为 Codex 或 Responses，策略为 agent。任务保存 `next_runtime.original`，独立下载带声画的 MP4，跳过转写和 ASR，不使用字幕或音频缓存。精读允许作者选帧，速览不插帧。无法取得合格原片时返回错误，不自动改用转写。托管任务还须由调用方明确授权 original_consent，Codex 和客户端 Responses 为 playback，服务端 Responses 为 upload，任务保存访问方式并在执行前校验。新托管原片精读在入队时记录 stills 授权，允许作者选用本次已返回且可精确解码的画面。无授权的旧任务、精简版和默认公开重排仅保留图注。未找到匹配帧时不替换为邻帧。托管 HTML 使用内嵌图片和静态定位链接，放大控件由站内阅读器绑定，不包含报告脚本、整段视频或本地复核工具。原片不能混用备用模型、辅助取证、原文查词、手动选源或导入字幕。
 
 在独立命令中使用 `--mp4`，或以 `build_session(..., native=True, strategy="agent")` 构建会话后调用 `session.run(None, video=Path("source.mp4"), original=True)`。只读本次文件，不读取旁边的文字稿、字幕、简介或其他视频。无需 Pi。支持精读与 `--brief` 速览。输入须为含原声、起止对齐的 MP4（最长 100 分钟）。插帧、原片核对页、版面复核与独立文风校订只用于精读。需安装 FFmpeg 和 FFprobe。传入 `--attribution` 的单行来源信息及 `--description-file` 中的简介只用于排版。只处理获准发送给所选模型的素材。
 
@@ -149,7 +163,7 @@ uv run video-report-next --provider openai-codex --model gpt-6.3-astra --thinkin
 
 ### 客户端读片
 
-使用 `VREPORT_VIDEO_EXECUTION=client` 或独立命令的 `--video-execution client`。嵌入式调用在 `build_session` 设置 `client_video=True`。仅适用于 Astra Responses 的原片 agent，任务在创建时记录 `next_runtime.video_execution`，无此字段的既有 Responses 任务保持 server。两种方式都使用 API Key，客户端不会调用 Files 或切换为上传、订阅或转写。
+使用 `VREPORT_VIDEO_EXECUTION=client` 或独立命令的 `--video-execution client`。嵌入式调用在 `build_session` 设置 `client_video=True`。仅适用于启用原片能力的 Responses agent，任务在创建时记录 `next_runtime.video_execution`，无此字段的既有 Responses 任务保持 server。两种方式都使用 API Key，客户端不会调用 Files 或切换为上传、订阅或转写。
 
 按 [OpenAI 客户端读片协议](https://developers.openai.com/api/docs/guides/tools-video-understanding)提供单一视频引用。Astra 选择音画和时段，本机或隔离任务容器中的 FFmpeg 只执行通过校验的请求。可查询元数据，先裁剪再缩放 JPEG，按实际时间戳交付，原声为单段 M4A。若指定秒数只有局部裁剪画面，报告仅保留图注，避免展示未查看的区域。区间含起点、不含终点。每批工具结果合计最多 240 秒音频及 2.5 MiB 编码媒体，单次最多 48 帧，帧边长至多 1920，总计至多 3200 万像素，沿用播放器单次 15 MiB 编码数据限制。无效选窗返回简短原因，供模型缩小范围。文件标识错误、调用编号重复或单批超过八个工具请求时停止。
 
@@ -214,7 +228,7 @@ Next agent 的纯转写精读默认让作者看到逐句编号和原文，例如
 
 URL 任务的 Next agent 只有同时开启术语纠正和 `VREPORT_TERM_SEARCH=1`，且选择 OpenAI Responses 才提供 `lookup`。作者只能提供本次原句中的连续短词和编号，程序拒绝无来源或疑似网址、长数字的请求。至多一次搜索，只把词语交给当前渠道，取回有引用的来源标题辨名。标题和网址留在本次回执中。未取得来源就保留原表述或省略疑点。外部材料不能替代原句支撑判断。查词占一轮，至少留一轮交稿，搜索工具费和模型用量分别记录。原片、订阅和跨渠道备用不提供这项搜索。
 
-`report_inspection` 可检查实际交付的 920 和 390 像素页面，记录页面溢出、缺图与可疑布局到 `next/inspection.json`。页面整体溢出、资源加载失败或缺图阻止交付。可滚动表格中的宽单元格只作复核提示。速览交稿检查 2400 字正文上限。高思考档 Responses 独立校订的输出预算为 6000，其他路径为 2000，失败保留原稿。
+`report_inspection` 可检查实际交付的 920 和 390 像素页面，记录页面溢出、缺图与可疑布局到 `next/inspection.json`。页面整体溢出、资源加载失败或缺图阻止交付。可滚动表格中的宽单元格只作复核提示。速览交稿检查 2400 字正文上限。默认情况下，高思考档 Responses 独立校订的输出预算为 6000，其他路径为 2000，失败保留原稿。
 
 `VREPORT_TASK_ISOLATION=docker` 复用任务监督和清理机制。仅将本次作者材料、日志及必要媒体挂入隔离目录。模型路由凭据由标准输入传递。禁止在此模式挂入个人订阅登录态。原片上传得到文件编号后立即保存待清理回执，中断后仅在原渠道凭据核验通过时补删。无回执或服务不可用时无法证明远端即时清除。恢复时需要先确认任务容器及网络已经释放。
 
@@ -224,7 +238,7 @@ URL 任务的 Next agent 只有同时开启术语纠正和 `VREPORT_TERM_SEARCH=
 
 新动作在有效成稿和必要的版面复核之后执行。按作者选点顺序取对应稿件行、绑定的原话与前后邻文，控制在约 6000 字符的材料预算中。不把全文或原片再发一次。只让同一作者对有问题的行返回局部替换和依据。程序核对行号、原文字段唯一性、来源范围与 HTML 结构；数字、归属和因果是否正确仍需要语义复核。标题、图注、代码和无法单独定位的行不改。带数字的指代在原话中仍不明确时，保守拦截将其具体化的候选改动。保留已有绑定，补入新依据。明显冲突可纠正，有两个成立的口径可并列说明。摘录未提及，不足以证明原稿错误。
 
-局部查证 `check` 单独请求最多 4096 个输出 token。模型支持 `low` 时，查证将 `medium`、`high`、`xhigh`、`max` 和 `ultra` 降到 `low`，其余档位沿用原配置。主稿、图示和文风校订的档位不变。兼容 Chat 仍遵守渠道上限和省略参数的配置，Codex CLI 不强制执行这个 token 上限。
+局部查证 `check` 默认单独请求最多 4096 个输出 token。模型支持 `low` 时，查证将 `medium`、`high`、`xhigh`、`max` 和 `ultra` 降到 `low`，其余档位沿用原配置。主稿、图示和文风校订的档位不变。兼容 Chat 仍遵守渠道上限和省略参数的配置，Codex CLI 不强制执行这个 token 上限。
 
 一次查证最多增加一个请求，仍在原调用上限内。优先保留作者已申请的图示及显式校订所需预算。Codex 订阅可同时处理互不依赖的局部查证和图示，两项使用独立请求和回执编号。其他渠道串行。耗时按整篇实际经过时间统计，费用按全部请求求和。查证前稿见 `before-check.txt`，查证后稿见 `draft.txt`，选点、取回范围和改动行见 `receipt.json` 的 `check` 阶段。
 
@@ -267,7 +281,7 @@ Astra 读转写、实验性 `--native` 分段取材及其他模型继续使用�
 - 程序从通过校验的语义 HTML 重建正文。分类、依据、观点、对比、同口径数字与百分比均用 `dl` 表达，每个 `div` 包含一对 `dt` 与 `dd`，定位在正文项上。组件不限制同组项数。长定义改用整组通栏详解。百分比横条共用 0–100% 刻度和等宽轨道，数字单独对齐。任一项缺少单个有效百分数时整组回到文字。列表、表格、解释框和归纳框同样按内容选用。模型不能传入 CSS、脚本和任意页面属性。
 - 在步骤、分支或对照项中，作者可用 `dl.pairs` 就地列出短条件和结果。句中或单元格内的 `strong.diff` 只强调有意义的差异。见[组合示例与适用范围](standard-components.md#在读者需要比较的地方呈现差异)。原有 `dl.metrics` 在窄栏里有三项及以上时按行对齐名称和数值。
 - [程序渲染器](../src/video_report_agent/next_report/standard.py)直接复用 Pi 的 Standard 母版，补齐题头、归属、章节链接和深浅主题。章节时间取本章所引原文的最早起点和最晚终点。报告保留内部来源标识、章节时间、导航和图示缩放。公开导出不带脚本。
-- 标签和引用出错时反馈正文行号。表格可在行或具体单元格标注依据，逐个校验。初稿未通过时，作者可以根据行号执行 `edit` 或 `revise` 后直接提交。连续修正不丢失前一步，已有有效稿只有在新稿通过后才会更新。启用 `--repair` 时本地还可去除紧贴强调标签开头的零宽空格。Next agent 精读写稿的每轮输出预算包含推理。通过兼容 Chat 调用 `gpt-6.2-sol` 或 DeepSeek V4.1 Flash（含带版本后缀的型号）时为 64000 token，其他兼容 Chat 和已识别 GPT 型号的 Responses 仍为 16000 token。兼容 Chat 仍受模型目录的上下文和最大输出限制。设置 VREPORT_CHAT_TOKEN_FIELD=omit 时由网关控制输出长度。速览写稿和 workflow 写稿沿用 6000 token 预算，订阅以客户端回执为准。
+- 标签和引用出错时反馈正文行号。表格可在行或具体单元格标注依据，逐个校验。初稿未通过时，作者可以根据行号执行 `edit` 或 `revise` 后直接提交。连续修正不丢失前一步，已有有效稿只有在新稿通过后才会更新。启用 `--repair` 时本地还可去除紧贴强调标签开头的零宽空格。Next 精读写稿的每轮输出预算包含推理，按[模型配置](#按模型配置参数)计算。
 
 ### 可选图示与来源说明
 

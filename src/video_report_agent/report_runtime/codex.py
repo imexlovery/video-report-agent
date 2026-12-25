@@ -234,6 +234,8 @@ def parse(lines, model, media, *, original=None, receipts=None, interrupted=None
 
 def codex(model, effort, prompt, media, limit):
     original = media[0]["source"] if media and media[0].get("type") == "original_mp4" else None
+    from .config import CODEX, original_capable
+
     exe = login()
     with TemporaryDirectory(prefix="vreport-") as temp:
         work = Path(temp)
@@ -282,8 +284,8 @@ def codex(model, effort, prompt, media, limit):
                     rules += " 对应下一张附图。"
             media = []
         if original:
-            if len(media) != 1 or original.hosted or model != "gpt-6.3-astra":
-                raise ValueError("完整 MP4 需要 Astra 订阅读片工具")
+            if len(media) != 1 or original.hosted or not original_capable(CODEX, model):
+                raise ValueError("完整 MP4 需要支持原片的订阅读片工具")
             log = work / "playback.jsonl"
             args = [
                 "-I",

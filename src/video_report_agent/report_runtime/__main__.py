@@ -8,17 +8,18 @@ from dotenv import load_dotenv
 
 from . import build_session, catalog
 from .config import (
-    ASTRA,
     CODEX,
-    MODELS,
     PROVIDERS,
     RESPONSES,
     credential,
+    describe,
     levels,
     max_calls,
     media_capable,
+    model_ids,
     native_capable,
     next_strategy,
+    original_capable,
     provider_name,
     selection,
     video_execution,
@@ -47,10 +48,13 @@ def main(argv=None):
     src.add_argument("--describe", action="store_true", help="离线查看模型能力和参考价")
     src.add_argument("--doctor", action="store_true")
     src.add_argument("--transcript", type=Path)
-    src.add_argument("--native", type=Path, help="Astra or Gemini, no transcript")
-    src.add_argument("--mp4", type=Path, help="Astra 自主读原片，可上传视频或按需发送音画")
-    p.add_argument("--video-execution", choices=("server", "client"),
-                   help="Responses 原片执行位置，client 仅发送模型指定的音画")
+    src.add_argument("--native", type=Path, help="使用支持原生音视频的模型，跳过转写")
+    src.add_argument("--mp4", type=Path, help="模型自主读原片，可上传视频或按需发送音画")
+    p.add_argument(
+        "--video-execution",
+        choices=("server", "client"),
+        help="Responses 原片执行位置，client 仅发送模型指定的音画",
+    )
     p.add_argument("--attribution", default="", help="原片来源、作者、标题和链接，仅用于题头")
     p.add_argument("--stills", action="store_true", help="允许把作者选用的已读原片帧嵌入精读 HTML")
     p.add_argument(
@@ -99,9 +103,9 @@ def main(argv=None):
             names = (
                 catalog.discover(provider)
                 if a.discover
-                else MODELS
+                else model_ids(provider)
                 if provider == CODEX
-                else sorted(catalog.entries(provider))
+                else sorted(set(catalog.entries(provider)) | set(model_ids(provider)))
             )
             print(
                 json.dumps(
@@ -111,8 +115,7 @@ def main(argv=None):
             )
             return
         config = selection(a.model, a.effort, provider=provider)
-        profile = catalog.info(provider, config["model"])
-        profile["efforts"] = levels(provider, config["model"])
+        profile = describe(**config) if a.describe or a.doctor else None
         direct = native_capable(provider, config["model"])
         if a.describe:
             print(
@@ -163,14 +166,13 @@ def main(argv=None):
         p.error("--video-execution 仅支持 Responses --mp4")
     if a.mp4:
         if (
-            config["model"] != ASTRA
-            or provider not in (CODEX, RESPONSES)
+            not original_capable(provider, config["model"])
             or strategy != "agent"
             or (a.brief and (a.stills or a.review_player))
             or a.sample_seconds is not None
             or a.seconds_per_frame != 40
         ):
-            p.error("--mp4 需要 Astra agent 自主采样，速览不支持插帧和核对页")
+            p.error("--mp4 需要支持原片的 agent 自主采样，速览不支持插帧和核对页")
         a.native = a.mp4
     elif a.attribution or a.stills or a.review_player:
         p.error("--attribution、--stills 和 --review-player 仅用于 --mp4")

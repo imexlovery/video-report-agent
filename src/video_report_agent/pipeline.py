@@ -195,6 +195,7 @@ def create_run(
             verify=visual_enhancement,
             public=hosted,
             provider=model_selection["provider"],
+            model=model_selection["model"], fallback=next_fallback,
         )
         if (term_correction and model_selection["provider"] == "openai-responses"
                 and native["next_runtime"]["strategy"] == "agent"

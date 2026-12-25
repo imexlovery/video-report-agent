@@ -112,7 +112,7 @@ def test_check_respects_provider_and_lower_settings(
     tmp_path, monkeypatch, level, low_supported, expected
 ):
     monkeypatch.setattr(
-        "video_report_agent.report_runtime.levels",
+        "video_report_agent.report_runtime.config.levels",
         lambda *_: ("high", "low") if low_supported else ("high",),
     )
     s, _ = writer(tmp_path, [act("submit", DRAFT, check=[1]), "[]"])
@@ -225,7 +225,9 @@ def test_protected_rows_and_unrequested_checks(tmp_path):
 
 
 def test_codex_drawing_and_check_can_overlap_without_mixing_artifacts(tmp_path, monkeypatch):
-    monkeypatch.setattr("video_report_agent.report_runtime.levels", lambda *_: ("low", "high"))
+    monkeypatch.setattr(
+        "video_report_agent.report_runtime.config.levels", lambda *_: ("low", "high")
+    )
     s, _ = writer(tmp_path, [], budget=3)
     s.provider = config.CODEX
     s.effort = "high"
@@ -241,6 +243,7 @@ def test_codex_drawing_and_check_can_overlap_without_mixing_artifacts(tmp_path, 
                 assert "流程说明" not in prompt and "另一项" not in prompt
                 text = json.dumps([PATCH])
             else:
+                assert limit == 3251
                 assert "有两组" not in prompt
                 text = SVG
         return dict(
@@ -252,7 +255,11 @@ def test_codex_drawing_and_check_can_overlap_without_mixing_artifacts(tmp_path, 
         )
 
     s.backend = respond
-    s.run(T)
+    from video_report_agent.report_runtime import scope
+
+    policy = {s.provider: {s.model: {"budgets": {"diagram": 3251}}}}
+    with scope.bind({"VREPORT_MODEL_CONFIG": json.dumps(policy)}):
+        s.run(T)
     html = (s.output / "report.html").read_text()
     assert "三组" in html and "data:image/svg+xml" in html
     receipt = json.loads((s.output / "receipt.json").read_text())

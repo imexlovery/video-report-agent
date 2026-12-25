@@ -278,18 +278,18 @@ class ClientTurn:
                 )
             )
 
-    def run(self, prompt, media, limit):
+    def run(self, prompt, media, limit, stage=None):
         if self.session.video_transport == "websocket":
             from .video_socket import ResponseSocket
 
             self.socket = ResponseSocket()
         try:
-            return self._run(prompt, media, limit)
+            return self._run(prompt, media, limit, stage)
         finally:
             if self.socket:
                 self.socket.close()
 
-    def _run(self, prompt, media, limit):
+    def _run(self, prompt, media, limit, stage=None):
         s = self.session
         batch = [dict(media[0], client_turn=self)]
         retry_of = None
@@ -302,7 +302,7 @@ class ClientTurn:
             if retry_of:
                 name += "-retry"
             try:
-                text = s._attempt(name, prompt, batch, limit, retry_of=retry_of)
+                text = s._attempt(name, prompt, batch, limit, stage=stage, retry_of=retry_of)
             except Exception:
                 last = s.calls[-1] if s.calls else {}
                 if not (

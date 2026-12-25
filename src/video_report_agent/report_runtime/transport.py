@@ -14,10 +14,10 @@ import httpx
 
 from ..failures import RequestDeadline
 from .attempts import InterruptedCall, checkpoint
+from .config import RESPONSES, endpoint
 from .original import request_summary
 
 PROGRESS_INTERVAL = 5
-RESPONSES_URL = "https://api.openai.com/v1/responses"
 
 
 class _NetworkLoop(asyncio.SelectorEventLoop):
@@ -232,7 +232,7 @@ async def read_response(headers, payload, timeout, original):
     checkpoint(response_stream=info)
     async with bounded(timeout, "responses", original) as client:
         async with client.stream(
-            "POST", RESPONSES_URL, json=payload, headers=headers, extensions={"trace": trace}
+            "POST", endpoint(RESPONSES), json=payload, headers=headers, extensions={"trace": trace}
         ) as result:
             info["phase"] = "receiving"
             headers_received(result, info)

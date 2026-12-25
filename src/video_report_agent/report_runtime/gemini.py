@@ -10,9 +10,9 @@ from pathlib import Path
 import httpx
 
 from .attempts import request_timeout
+from .config import GEMINI, endpoint
 
 MAX_INLINE = 18 * 1024 * 1024
-BASE = "https://generativelanguage.googleapis.com/v1beta/models/"
 
 
 def video_parts(video, windows):
@@ -130,7 +130,7 @@ def gemini(key):
         if len(json.dumps(payload, ensure_ascii=False).encode()) > MAX_INLINE:
             raise ValueError("内容超过 Gemini 内联预算")
         res = httpx.post(
-            BASE + model + ":generateContent",
+            endpoint(GEMINI) + "/" + model + ":generateContent",
             json=payload,
             headers={"x-goog-api-key": key},
             timeout=request_timeout(240),

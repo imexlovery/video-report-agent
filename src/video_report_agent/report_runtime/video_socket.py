@@ -6,6 +6,7 @@ import os
 import threading
 import time
 from contextlib import suppress
+from urllib.parse import urlsplit
 from urllib.request import proxy_bypass
 from uuid import uuid4
 
@@ -16,8 +17,13 @@ from websockets.protocol import State
 from ..failures import RequestDeadline
 from . import transport
 from .attempts import InterruptedCall, SocketRejection, checkpoint
+from .config import RESPONSES, endpoint
 
-URL = "wss://api.openai.com/v1/responses"
+
+def socket_url():
+    return endpoint(RESPONSES).replace("https://", "wss://", 1).replace("http://", "ws://", 1)
+
+
 PING_INTERVAL = 15
 
 
@@ -28,7 +34,7 @@ class _Connect(connect):
 
 
 def _proxy():
-    if proxy_bypass("api.openai.com"):
+    if proxy_bypass(urlsplit(socket_url()).hostname):
         return None
     return (
         os.getenv("https_proxy")
@@ -112,7 +118,7 @@ class ResponseSocket:
             self.connection_id = uuid4().hex
             info["client_request_id"] = self.connection_id
             self.ws = await _Connect(
-                URL,
+                socket_url(),
                 additional_headers={**headers, "X-Client-Request-Id": self.connection_id},
                 proxy=_proxy(),
                 compression=None,

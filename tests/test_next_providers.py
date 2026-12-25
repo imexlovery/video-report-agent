@@ -638,3 +638,181 @@ def test_chat_stream_trace(monkeypatch, tmp_path, case, reason):
     if case in ("error", "bad", "error_event", "filter", "ok"):
         assert session.calls[0]["usage"]["output_tokens"] == 2
     assert sent[0]["stream"] and sent[0]["stream_options"]["include_usage"]
+
+
+@pytest.mark.parametrize("strategy", ["agent", "workflow"])
+def test_operator_output_is_writer_budget(monkeypatch, tmp_path, strategy):
+    requests = install(monkeypatch, [D])
+    monkeypatch.setenv("VREPORT_CHAT_METADATA", '{"unlisted":{"max_output":48765}}')
+    spec = config.selection("unlisted", provider=config.CHAT)
+    session = build_session(tmp_path / "out", spec, strategy=strategy)
+    session.run(T)
+    assert json.loads(requests[0].content)["max_tokens"] == 48765
+    assert session.calls[0]["requested_output_limit"] == 48765
+
+
+@pytest.mark.parametrize(
+    "provider,field",
+    [
+        (config.CHAT, "max_tokens"),
+        (config.DEEPSEEK, "max_tokens"),
+        (config.RESPONSES, "max_output_tokens"),
+    ],
+)
+def test_model_config_on_wire(monkeypatch, tmp_path, provider, field):
+    requests = install(monkeypatch, [D, D])
+    policy = dict(
+        max_output=49500,
+        budgets={"brief": 7654, "check": 3000},
+        stage_efforts={"check": "high"},
+        inputs=["text", "image"],
+    )
+    monkeypatch.setenv("VREPORT_MODEL_CONFIG", json.dumps({provider: {"custom": policy}}))
+    session = build_session(
+        tmp_path / "out",
+        config.selection("custom", "high", provider=provider),
+        brief=True,
+        strategy="agent",
+    )
+    session.output.mkdir()
+    session.ask("turn-1", "draft")
+    session.ask("check", "check")
+    first, second = [json.loads(req.content) for req in requests]
+    assert (first[field], second[field]) == (7654, 3000)
+    assert (second.get("reasoning_effort") or second["reasoning"]["effort"]) == "high"
+    assert session.supports_images
+
+
+def test_new_video_model_and_overrides_are_protocol_scoped(monkeypatch):
+    video = dict(inputs=["text", "audio", "video"], explicit_cache=True, thinking="medium")
+    opt = {
+        config.RESPONSES: {
+            "custom": video,
+            config.ASTRA: dict(inputs=["text"], explicit_cache=False),
+        }
+    }
+    monkeypatch.setenv("VREPORT_MODEL_CONFIG", json.dumps(opt))
+    assert config.original_capable(config.RESPONSES, "custom")
+    assert config.explicit_cache(config.RESPONSES, "custom")
+    assert config.selection("custom", provider=config.RESPONSES)["thinking"] == "medium"
+    assert not config.media_capable(config.RESPONSES, config.ASTRA)
+    assert not config.explicit_cache(config.RESPONSES, config.ASTRA)
+    assert not config.original_capable(config.CHAT, "custom")
+    assert config.original_capable(config.CODEX, config.ASTRA)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"budgets": {"typo": 500}},
+        {"budgets": {"check": 0}},
+        {"inputs": ["image"]},
+        {"max_output": True},
+        {"reasoning": False, "efforts": ["high"]},
+        {"inputs": ["text", "audio"]},
+        {"stage_efforts": {"diagram": "unsupported"}},
+        {"api_key": "untrusted"},
+    ],
+)
+def test_reject_invalid_model_options(monkeypatch, options):
+    monkeypatch.setenv("VREPORT_MODEL_CONFIG", json.dumps({config.CHAT: {"custom": options}}))
+    with pytest.raises(ValueError):
+        config.selection("custom", provider=config.CHAT)
+
+
+def test_chat_thinking_stream_and_context(monkeypatch, tmp_path):
+    requests = install(monkeypatch, [D])
+    options = dict(
+        stream=False,
+        thinking_format="thinking",
+        efforts=["none", "strong"],
+        context=11000,
+        max_output=57000,
+    )
+    monkeypatch.setenv("VREPORT_MODEL_CONFIG", json.dumps({config.CHAT: {"custom": options}}))
+    s = build_session(tmp_path / "out", config.selection("custom", "none", provider=config.CHAT))
+    s.run(T)
+    body = json.loads(requests[0].content)
+    assert body["thinking"] == {"type": "disabled"}
+    assert "stream" not in body and "reasoning_effort" not in body
+    assert body["max_tokens"] == s.calls[0]["requested_output_limit"] == 11000
+
+
+def test_gemini_custom_settings(monkeypatch, tmp_path):
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture")
+    monkeypatch.setenv("VREPORT_GEMINI_BASE_URL", "https://gemini.invalid/v1")
+    monkeypatch.setenv(
+        "VREPORT_MODEL_CONFIG",
+        '{"gemini":{"custom":{"max_output":44000,"efforts":["strong"],"thinking":"strong"}}}',
+    )
+
+    def send(client, request, **kwargs):
+        assert str(request.url) == "https://gemini.invalid/v1/models/custom:generateContent"
+        assert json.loads(request.content)["generationConfig"] == dict(
+            maxOutputTokens=44000, thinkingConfig={"thinkingLevel": "STRONG"}
+        )
+        return httpx.Response(
+            200,
+            request=request,
+            json={"candidates": [{"content": {"parts": [{"text": D}]}, "finishReason": "STOP"}]},
+        )
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    build_session(tmp_path / "out", config.selection("custom", provider=config.GEMINI)).run(T)
+
+
+def test_worker_settings_and_resume_guard(monkeypatch):
+    from video_report_agent.report_runtime import bridge, container
+
+    monkeypatch.setenv("VREPORT_RESPONSES_BASE_URL", "https://proxy.invalid/v1")
+    monkeypatch.setenv(
+        "VREPORT_MODEL_CONFIG", '{"openai-responses":{"custom":{"max_output":30000}}}'
+    )
+    spec = config.selection("custom", provider=config.RESPONSES)
+    meta = dict(
+        model_selection=spec,
+        next_runtime=config.settings(provider=config.RESPONSES, model="custom"),
+    )
+    env = container.task_settings(meta)
+    assert env["VREPORT_RESPONSES_BASE_URL"] == "https://proxy.invalid/v1"
+    assert "VREPORT_MODEL_CONFIG" in env and "DEEPSEEK_API_KEY" not in env
+    assert "proxy.invalid" not in json.dumps(meta)
+    bridge.validate_route(meta)
+    for key in ["VREPORT_MODEL_CONFIG", "VREPORT_RESPONSES_BASE_URL"]:
+        with monkeypatch.context() as patch:
+            patch.delenv(key)
+            with pytest.raises(bridge.NativeFailure):
+                bridge.validate_route(meta)
+
+
+@pytest.mark.parametrize(
+    "policy,expected",
+    [
+        ({"thinking": "high"}, "high"),
+        ({"reasoning": False}, "default"),
+        ({"efforts": ["only"]}, "default"),
+        ({}, "low"),
+    ],
+)
+def test_standby_resolves_its_own_thinking(monkeypatch, policy, expected):
+    monkeypatch.setenv("VREPORT_STANDBY_ENABLED", "1")
+    monkeypatch.setenv("VREPORT_STANDBY_MODEL", "other")
+    monkeypatch.setenv("VREPORT_STANDBY_BASE_URL", "https://standby.invalid/v1")
+    monkeypatch.setenv("VREPORT_STANDBY_API_KEY", "fixture")
+    monkeypatch.setenv("VREPORT_STANDBY_MODEL_CONFIG", json.dumps({config.CHAT: {"other": policy}}))
+    assert config.standby_route()["thinking"] == expected
+
+
+def test_omit_records_actual_wire_and_keeps_budget(monkeypatch, tmp_path):
+    requests = install(monkeypatch, [D])
+    monkeypatch.setenv(
+        "VREPORT_MODEL_CONFIG",
+        '{"openai-chat":{"custom":{"token_field":"omit","max_output":44000}}}',
+    )
+    s = build_session(
+        tmp_path / "out", config.selection("custom", provider=config.CHAT), strategy="agent"
+    )
+    s.run(T)
+    assert not {"max_tokens", "max_completion_tokens"} & json.loads(requests[0].content).keys()
+    assert s.calls[0]["requested_output_limit"] is None
+    assert s.calls[0]["output_budget"] == 44000

@@ -91,7 +91,7 @@ def server(monkeypatch):
         monkeypatch.setenv("NO_PROXY", "127.0.0.1")
         monkeypatch.setenv("no_proxy", "127.0.0.1")
         monkeypatch.setenv("OPENAI_API_KEY", "fixture-only")
-        monkeypatch.setattr(api, "FILES", root + "/files")
+        monkeypatch.setenv("VREPORT_RESPONSES_BASE_URL", root)
         try:
             yield root, seen
         finally:
@@ -103,11 +103,11 @@ def server(monkeypatch):
 @pytest.mark.parametrize("mode", ["slow", "headers", "silent", "trickle", "items"])
 def test_deadline_closes_attempt_and_reaps_acknowledged_file(server, mode, tmp_path, monkeypatch):
     root, seen = server
-    monkeypatch.setattr(transport, "RESPONSES_URL", root + "/" + mode)
+    monkeypatch.setattr(transport, "endpoint", lambda _: root + "/" + mode)
     path = tmp_path / "demo.mp4"
     path.write_bytes(b"demo")
     if mode == "slow":
-        monkeypatch.setattr(api, "FILES", root + "/slow")
+        monkeypatch.setattr(api, "files_url", lambda: root + "/slow")
         monkeypatch.setattr(transport, "PROGRESS_INTERVAL", 0.05)
         with path.open("ab") as movie:
             movie.truncate(32 * 1024 * 1024)
@@ -196,7 +196,7 @@ def test_quiet_interval_within_budget_preserves_usage(server, monkeypatch):
     monkeypatch.setenv("no_proxy", "*")
     monkeypatch.setattr(socket, "getaddrinfo", loopback)
     root = root.replace("127.0.0.1", "offline.invalid")
-    monkeypatch.setattr(transport, "RESPONSES_URL", root + "/normal")
+    monkeypatch.setattr(transport, "endpoint", lambda _: root + "/normal")
     monkeypatch.setattr(api, "request_timeout", lambda *a, **kw: 1)
     result = api.responses("fixture-only")("demo", "default", "fixture", [], 100)
     assert result["usage"]["output_tokens"] == 2 and seen == ["/normal"]
@@ -206,7 +206,7 @@ def test_delete_timeout_preserves_verified_cleanup_record(server, monkeypatch):
     from types import SimpleNamespace
 
     root, seen = server
-    monkeypatch.setattr(api, "FILES", root + "/stall")
+    monkeypatch.setattr(api, "files_url", lambda: root + "/stall")
     headers = {"Authorization": "Bearer fixture-only"}
     proof = api._proof(headers, "file-demo")
     part = SimpleNamespace(upload=dict(cleanup="pending", pending_file_id="file-demo", proof=proof))
@@ -231,7 +231,7 @@ def test_stuck_dns_does_not_hold_up_failure_or_start_a_late_request(monkeypatch)
     monkeypatch.setattr(socket, "getaddrinfo", resolve)
     monkeypatch.setenv("NO_PROXY", "*")
     monkeypatch.setenv("no_proxy", "*")
-    monkeypatch.setattr(transport, "RESPONSES_URL", "http://offline.invalid/responses")
+    monkeypatch.setattr(transport, "endpoint", lambda _: "http://offline.invalid/responses")
     monkeypatch.setattr(api, "request_timeout", lambda *a, **kw: 0.25)
     started = time.monotonic()
     try:

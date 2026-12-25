@@ -19,7 +19,6 @@ def select(session):
         "前后矛盾的动作状态、演示中的关键数字或转折。分散选择，优先可纠正的疑点。不要自己纠错。"
         "仅输出 JSON 数组，每项为一个原有 unit 编号字符串，没有疑点给 []。\n"
         + ("" if session.shared else session.source.material()),
-        limit=900,
     )
     try:
         ids = json.loads(raw)
@@ -78,7 +77,6 @@ def verify(session):
         getattr(session.backend, "windows", clips)(session.video, selected.values())
         if session.supports_native
         else frames(session.video, selected.values()),
-        limit=1400,
     )
     try:
         items = json.loads(raw)

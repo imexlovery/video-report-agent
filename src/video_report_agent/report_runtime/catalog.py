@@ -16,16 +16,11 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import scope
+from . import models, scope
 
 BUNDLE = Path(__file__).with_name("models-dev.json.gz")
 URL = "https://models.dev/api.json"
-FIXED = {
-    "openai-codex": "openai",
-    "openai-responses": "openai",
-    "deepseek": "deepseek",
-    "gemini": "google",
-}
+FIXED = {p: v["catalog"] for p, v in models.PROTOCOLS.items() if "catalog" in v}
 
 
 def validate(doc):
@@ -75,6 +70,7 @@ def compact(raw):
                 inputs=modes.get("input", []),
                 cost=m.get("cost", {}),
                 context=m.get("limit", {}).get("context"),
+                max_input=m.get("limit", {}).get("input"),
                 max_output=m.get("limit", {}).get("output"),
                 reasoning=m.get("reasoning"),
                 efforts=next(
@@ -152,6 +148,12 @@ def refresh_if_due():
 
 def namespace(provider):
     if provider in FIXED:
+        protocol = models.PROTOCOLS[provider]
+        if "url_env" in protocol:
+            from .config import custom_endpoint
+
+            if custom_endpoint(provider):
+                return None
         return FIXED[provider]
     if provider != "openai-chat":
         return None
@@ -166,7 +168,7 @@ def namespace(provider):
     )
     if not url:
         return None
-    if url == "https://api.openai.com/v1":
+    if url == models.PROTOCOLS["openai-responses"]["base_url"]:
         return "openai"
     matches = [k for k, p in providers.items() if (p.get("api") or "").rstrip("/") == url]
     return matches[0] if len(matches) == 1 else None
@@ -183,6 +185,7 @@ class GatewayMetadata(BaseModel):
     """Only data fields, never transport settings from a remote model list."""
 
     model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
+    max_input: models.Tokens | None = None
     context: int | None = Field(default=None, gt=0, le=2**53 - 1)
     max_output: int | None = Field(default=None, gt=0, le=2**53 - 1)
     reasoning: bool | None = None
@@ -201,6 +204,7 @@ class GatewayMetadata(BaseModel):
         if any(not valid_rate(v) for v in rates.values()):
             raise ValueError("无效网关价格")
         return cls(
+            max_input=limits.get("input"),
             context=limits.get("context"),
             max_output=limits.get("output"),
             reasoning=row.get("reasoning"),
@@ -232,14 +236,16 @@ def info(provider, model):
         modes = sorted(set(modes) | {"image"})
     rates = item.get("cost", {})
     source = "models.dev"
+    configured_output = None
     if provider == "openai-chat" and scope.get("VREPORT_CHAT_METADATA"):
         raw = json.loads(scope.get("VREPORT_CHAT_METADATA")).get(model)
         if raw is not None:
             meta = GatewayMetadata.model_validate(raw)
+            configured_output = meta.max_output
             item = {
                 **item,
                 **meta.model_dump(
-                    exclude_none=True, include={"context", "max_output", "reasoning"}
+                    exclude_none=True, include={"context", "max_input", "max_output", "reasoning"}
                 ),
             }
             if meta.reasoning is False:
@@ -267,7 +273,26 @@ def info(provider, model):
                 source = "operator"
         except (TypeError, ValueError, OverflowError):
             raise ValueError("VREPORT_CHAT_RATES 应为模型 ID 到三或四项美元单价的映射") from None
+    policy = models.options(provider, model)
+    if policy.inputs is not None:
+        modes = policy.inputs
+    if policy.rates is not None:
+        rates = dict(zip(RATE_KEYS, policy.rates, strict=False))
+        source = "operator"
+    if policy.max_output is not None:
+        configured_output = policy.max_output
+    item = {
+        **item,
+        **policy.model_dump(
+            exclude_none=True,
+            include={"context", "max_input", "max_output", "reasoning", "efforts"},
+        ),
+    }
+    if policy.reasoning is False:
+        item["efforts"] = []
     return dict(
+        configured_output=configured_output,
+        max_input=item.get("max_input"),
         rate_source=source,
         catalog=ns,
         model=model,
@@ -295,17 +320,8 @@ def discover(provider, *, details_for=None):
     if provider == config.CODEX:
         raise ValueError("Codex 不提供此查询，请使用 --list-models")
     key = scope.get(config.credential(provider))
-    if provider == config.GEMINI:
-        url = "https://generativelanguage.googleapis.com/v1beta/models"
-        headers = {"x-goog-api-key": key}
-    else:
-        url = {
-            config.DEEPSEEK: "https://api.deepseek.com/models",
-            config.RESPONSES: "https://api.openai.com/v1/models",
-        }.get(provider)
-        if url is None:
-            url = config.chat_url().removesuffix("/chat/completions") + "/models"
-        headers = auth_headers(key)
+    url = config.base_url(provider) + "/models"
+    headers = {"x-goog-api-key": key} if provider == config.GEMINI else auth_headers(key)
     names = set()
     params = {}
     for _ in range(20):

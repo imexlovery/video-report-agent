@@ -11,16 +11,21 @@ from ..report_eval.direct import auth_headers
 from ..video_formats import FILE_LIMIT
 from . import transport
 from .attempts import PROVIDER_CODES, request_timeout, time_left
-from .config import ASTRA
+from .config import KEYS, RESPONSES, base_url, custom_endpoint, original_capable
 from .original import hosted_reads
 
-FILES = "https://api.openai.com/v1/files"
+
+def files_url():
+    return base_url(RESPONSES) + "/files"
 
 
 def _proof(headers, file_id):
     # Never let an edited receipt authorize a DELETE on an unrelated account/file.
+    prefix = files_url() + ":" if custom_endpoint(RESPONSES) else ""
     return hmac.digest(
-        headers["Authorization"].encode(), ("vreport-upload:" + file_id).encode(), "sha256"
+        headers["Authorization"].encode(),
+        (prefix + "vreport-upload:" + file_id).encode(),
+        "sha256",
     ).hex()
 
 
@@ -30,7 +35,7 @@ def _delete_upload(original, headers, file_id, timeout=30):
         original.upload.update(cleanup="unconfirmed", pending_file_id=file_id)
         return
     try:
-        response = transport.run(transport.delete(f"{FILES}/{file_id}", headers, timeout))
+        response = transport.run(transport.delete(f"{files_url()}/{file_id}", headers, timeout))
         if response.status_code == 404:
             original.upload.pop("pending_file_id", None)
             original.upload.pop("proof", None)
@@ -56,7 +61,9 @@ def _reference(original, headers):
             raise ValueError("完整 MP4 超过 Files 单文件限制")
         original.upload.update(cleanup="unknown", expires_after_seconds=3600)
         timeout = request_timeout(240, original=True)
-        uploaded = transport.run(transport.upload(FILES, headers, path, original.upload, timeout))
+        uploaded = transport.run(
+            transport.upload(files_url(), headers, path, original.upload, timeout)
+        )
         file_id = uploaded.get("id")
         if not isinstance(file_id, str) or not re.fullmatch(r"file-[a-zA-Z0-9_-]{1,200}", file_id):
             raise ValueError("未返回有效的视频文件编号")
@@ -81,7 +88,6 @@ def finish_uploads(run, metadata):
     from types import SimpleNamespace
 
     from . import scope
-    from .config import RESPONSES
 
     options = metadata.get("next_runtime") or {}
     path = run / "next/receipt.json"
@@ -93,7 +99,7 @@ def finish_uploads(run, metadata):
     ):
         return
     try:
-        headers = auth_headers(scope.get("OPENAI_API_KEY"))
+        headers = auth_headers(scope.get(KEYS[RESPONSES]))
         data = json.loads(path.read_text())
         upload = data["playback"]["upload"]
         changed = False
@@ -152,8 +158,13 @@ def responses(key, *, shared=""):
         if original:
             if original.client != bool(client):
                 raise ValueError("原片执行模式不一致")
-            if model != ASTRA or len(media) != 1 or not original.hosted or shared:
-                raise ValueError("完整 MP4 需要独立的 Astra 视频会话")
+            if (
+                not original_capable(RESPONSES, model)
+                or len(media) != 1
+                or not original.hosted
+                or shared
+            ):
+                raise ValueError("完整 MP4 需要独立的原生视频会话")
             media = [] if client else [_reference(original, headers)]
         payload = dict(
             model=model,

@@ -16,8 +16,8 @@ from video_report_agent.report_runtime import api, config, playback, video_socke
 def socket_server(monkeypatch, handle):
     monkeypatch.setattr(video_socket, "_proxy", lambda: None)
     with serve(handle, "127.0.0.1", 0, ping_interval=None) as server:
-        address = f"ws://127.0.0.1:{server.socket.getsockname()[1]}"
-        monkeypatch.setattr(video_socket, "URL", address)
+        address = f"http://127.0.0.1:{server.socket.getsockname()[1]}"
+        monkeypatch.setenv("VREPORT_RESPONSES_BASE_URL", address)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -168,7 +168,9 @@ def test_socket_rejects_handshake_failure(job, monkeypatch):
         lambda ws: None, "127.0.0.1", 0, process_request=lambda ws, r: ws.respond(403, "private")
     ) as server:
         monkeypatch.setattr(video_socket, "_proxy", lambda: None)
-        monkeypatch.setattr(video_socket, "URL", f"ws://127.0.0.1:{server.socket.getsockname()[1]}")
+        monkeypatch.setenv(
+            "VREPORT_RESPONSES_BASE_URL", f"http://127.0.0.1:{server.socket.getsockname()[1]}"
+        )
         threading.Thread(target=server.serve_forever, daemon=True).start()
         with pytest.raises(ValueError, match="握手未通过"):
             run()

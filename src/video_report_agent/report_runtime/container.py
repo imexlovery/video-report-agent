@@ -32,7 +32,11 @@ def task_settings(metadata):
     if provider == config.CODEX:
         raise ValueError("订阅登录态仅在本地使用，不能交给任务容器")
     options = metadata["next_runtime"]
-    names = [config.credential(provider), "VREPORT_ROUTE_REF"]
+    names = [
+        config.credential(provider),
+        "VREPORT_ROUTE_REF",
+        config.PROTOCOLS[provider]["url_env"],
+    ]
     if provider == config.CHAT:
         names.extend(
             "VREPORT_CHAT_" + s
@@ -43,11 +47,31 @@ def task_settings(metadata):
         )
     if options.get("standby"):
         names.extend(
-            "VREPORT_STANDBY_" + s for s in ("ENABLED", "BASE_URL", "API_KEY", "MODEL", "RATES")
+            "VREPORT_STANDBY_" + s
+            for s in (
+                "ENABLED",
+                "BASE_URL",
+                "API_KEY",
+                "MODEL",
+                "RATES",
+                "THINKING",
+                "TOKEN_FIELD",
+            )
         )
     if options.get("term_search"):
         names.append("VREPORT_TERM_SEARCH")
-    return {k: scope.get(k) for k in names if scope.get(k) is not None}
+    values = {k: scope.get(k) for k in names if scope.get(k) is not None}
+    policy = config.model_config_json(
+        provider, metadata["model_selection"].get("model"), options.get("fallback")
+    )
+    if policy:
+        values["VREPORT_MODEL_CONFIG"] = policy
+    if options.get("standby"):
+        with scope.bind(config.standby_settings()):
+            other = config.model_config_json(config.CHAT, options["standby"]["model"])
+            if other:
+                values["VREPORT_STANDBY_MODEL_CONFIG"] = other
+    return values
 
 
 def recover_stage(run):

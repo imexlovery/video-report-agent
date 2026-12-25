@@ -14,9 +14,16 @@ def bind(chosen, shared=""):
     if provider == config.GEMINI:
         return gemini(secret)
     if provider == config.RESPONSES:
-        return api.responses(secret, shared=shared if chosen["model"] in config.MODELS else "")
-    if provider == config.DEEPSEEK:
-        return chat.chat(secret, "https://api.deepseek.com/chat/completions", deepseek=True)
-    if provider == config.CHAT:
-        return chat.chat(secret, config.chat_url(), token_field=config.chat_limit())
+        return api.responses(
+            secret, shared=shared if config.explicit_cache(provider, chosen["model"]) else ""
+        )
+    if provider in (config.DEEPSEEK, config.CHAT):
+        return chat.chat(
+            secret,
+            config.endpoint(provider),
+            deepseek=provider == config.DEEPSEEK,
+            token_field=config.chat_limit()
+            if provider == config.CHAT
+            else config.PROTOCOLS[provider]["token_field"],
+        )
     raise ValueError("未配置的 Provider")

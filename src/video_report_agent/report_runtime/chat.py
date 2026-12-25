@@ -6,6 +6,7 @@ import time
 import httpx
 
 from ..report_eval.direct import auth_headers
+from . import config
 from .attempts import PROVIDER_CODES, InterruptedCall, checkpoint, request_timeout
 
 
@@ -46,8 +47,9 @@ def usage(raw):
     return result
 
 
-def chat(key, url, *, deepseek=False, token_field="max_tokens"):
+def chat(key, url, *, deepseek=False, token_field=None):
     headers = auth_headers(key)
+    provider = config.DEEPSEEK if deepseek else config.CHAT
 
     def request(model, effort, prompt, media, limit):
         content = [dict(type="text", text=prompt)]
@@ -61,22 +63,17 @@ def chat(key, url, *, deepseek=False, token_field="max_tokens"):
         payload = dict(
             model=model, messages=[dict(role="user", content=content if media else prompt)]
         )
-        if token_field != "omit":
-            if not deepseek:
-                from .catalog import info
-
-                profile = info("openai-chat", model)
-                for key in ("max_output", "context"):
-                    cap = profile.get(key)
-                    if type(cap) is int and cap > 0:
-                        limit = min(limit, cap)
-            payload[token_field] = limit
-        if effort != "default":
-            if deepseek:
+        policy = config.chat_options(provider, model, token_field)
+        output_field = policy["token_field"]
+        if output_field != "omit":
+            payload[output_field] = config.capped_output(provider, model, limit)
+        fmt = policy["thinking_format"]
+        if effort != "default" and fmt != "omit":
+            if fmt == "thinking":
                 payload["thinking"] = {"type": "disabled" if effort == "none" else "enabled"}
-            if not deepseek or effort != "none":
+            if fmt == "reasoning_effort" or effort != "none":
                 payload["reasoning_effort"] = effort
-        if deepseek:
+        if not policy["stream"]:
             res = httpx.post(
                 url,
                 json=payload,
