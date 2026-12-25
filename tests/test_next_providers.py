@@ -214,21 +214,25 @@ def test_thinking(monkeypatch, tmp_path, provider, level, expected):
 
 
 @pytest.mark.parametrize(
-    "field,brief,cap,limit",
+    "model,field,brief,cap,limit",
     [
-        ("max_completion_tokens", False, None, 16000),
-        ("max_completion_tokens", True, None, 6000),
-        ("max_tokens", False, None, 16000),
-        ("max_tokens", False, 8192, 8192),
+        ("gpt-6.2-sol", "max_completion_tokens", False, None, 16000),
+        ("gpt-6.2-sol", "max_completion_tokens", True, None, 6000),
+        ("gpt-6.2-sol", "max_tokens", False, None, 16000),
+        ("gpt-6.2-sol", "max_tokens", False, 8192, 8192),
+        ("deepseek-v4.1-flash-1214", "max_tokens", False, None, 64000),
+        ("deepseek-v4.1-flash", "max_completion_tokens", False, None, 64000),
+        ("deepseek-v4.1-flash-1214", "max_tokens", True, None, 6000),
+        ("deepseek-v4.1-flash", "max_tokens", False, 32000, 32000),
     ],
 )
-def test_chat_writer_budget(monkeypatch, tmp_path, field, brief, cap, limit):
+def test_chat_writer_budget(monkeypatch, tmp_path, model, field, brief, cap, limit):
     requests = install(monkeypatch, [D])
     monkeypatch.setenv("VREPORT_CHAT_TOKEN_FIELD", field)
     if cap:
-        metadata = {"gpt-6.2-sol": {"max_output": cap}}
+        metadata = {model: {"max_output": cap}}
         monkeypatch.setenv("VREPORT_CHAT_METADATA", json.dumps(metadata))
-    spec = config.selection("gpt-6.2-sol", "high", provider=config.CHAT)
+    spec = config.selection(model, "high", provider=config.CHAT)
     session = build_session(tmp_path / "out", spec, brief=brief, strategy="agent")
     session.run(T)
     sent = json.loads(requests[0].content)
