@@ -340,6 +340,8 @@ def test_hosted_screen_text_only(tmp_path, monkeypatch, preview):
 
 @pytest.mark.parametrize("budget,fail", [(4, 503), (3, 503), (2, 503), (4, 401)])
 def test_explicit_external_text_route(tmp_path, monkeypatch, budget, fail):
+    import json
+
     import httpx
 
     from video_report_agent.report_runtime import bridge
@@ -391,7 +393,11 @@ def test_explicit_external_text_route(tmp_path, monkeypatch, budget, fail):
         )
 
     monkeypatch.setattr(providers.api, "responses", first)
-    monkeypatch.setattr(httpx, "post", post)
+
+    def send(client, request, **kwargs):
+        return post(str(request.url), json=json.loads(request.content), headers=request.headers)
+
+    monkeypatch.setattr(httpx.Client, "send", send)
     spec = config.selection("gpt-6.2-sol", "high", provider=config.RESPONSES)
     run = pipeline.create_run(
         tmp_path,

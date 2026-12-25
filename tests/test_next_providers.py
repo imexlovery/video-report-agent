@@ -72,6 +72,19 @@ def install(monkeypatch, texts, *, status=200, finish="stop", model=None):
             u.update(prompt_cache_hit_tokens=50, prompt_cache_miss_tokens=50)
         else:
             u.update(prompt_tokens_details=dict(cached_tokens=50))
+        if payload.get("stream"):
+            events = [
+                dict(model=actual, choices=[dict(delta=dict(reasoning_content="hidden"))]),
+                dict(choices=[dict(delta=dict(content=text), finish_reason=finish)]),
+                dict(choices=[], usage=u),
+            ]
+            body = "".join("data: " + json.dumps(row) + "\n\n" for row in events)
+            return httpx.Response(
+                200,
+                request=req,
+                text=body + "data: [DONE]\n\n",
+                headers={"Content-Type": "text/event-stream"},
+            )
         return httpx.Response(
             200,
             request=req,
@@ -129,11 +142,16 @@ def test_full_pipeline(tmp_path, monkeypatch, provider, model, host, key):
         assert bodies[0]["reasoning"] == {"effort": "high"}
     else:
         assert requests[0].url.path.endswith("/chat/completions")
-        assert set(bodies[0]) == {"model", "messages", "max_tokens"}
+        expected = {"model", "messages", "max_tokens"}
+        if provider == config.CHAT:
+            expected.update(("stream", "stream_options"))
+        assert set(bodies[0]) == expected
         assert bodies[0]["max_tokens"] == 900
     receipt = json.loads((run / "next/receipt.json").read_text())
     assert [c["name"] for c in receipt["calls"]] == ["select", "write", "repair"]
     assert receipt["provider"] == provider and receipt["billing"] == "api"
+    if provider == config.CHAT:
+        assert all(c["response_stream"]["phase"] == "done" for c in receipt["calls"])
     stats = usage.execution_statistics(run, result)
     assert stats["llm_calls"] == 3 and stats["tokens"] == 324
     assert all(
@@ -528,3 +546,89 @@ def test_native_cli_has_no_asr_or_transcript(tmp_path, monkeypatch, capsys):
     blocks = [json.loads(req.content)["input"][0]["content"] for req in requests]
     assert len(blocks[0]) == 1 and "无文字转写" in blocks[0][0]["text"]
     assert blocks[1][-1]["type"] == "input_audio"
+
+
+@pytest.mark.parametrize(
+    "case,reason",
+    [
+        ("ok", None),
+        ("eof", "interrupted_stream"),
+        ("bad", "malformed_event"),
+        ("disconnect", "remote_protocol_error"),
+        ("timeout", "read_timeout"),
+        ("filter", "output_content_rejected"),
+        ("error", "server_error"),
+        ("tool", "malformed_event"),
+        ("missing_stop", "interrupted_stream"),
+        ("error_event", "server_error"),
+        ("auth_event", "invalid_api_key"),
+        ("choice_error", "server_error"),
+        ("refusal", "output_content_rejected"),
+        ("text", None),
+    ],
+)
+def test_chat_stream_trace(monkeypatch, tmp_path, case, reason):
+    sent = []
+
+    def send(client, request, **kwargs):
+        sent.append(json.loads(request.content))
+        if case == "disconnect":
+            raise httpx.RemoteProtocolError("private")
+        if case == "timeout":
+            raise httpx.ReadTimeout("private")
+        events = [
+            {"choices": [{"delta": {"role": "assistant"}}]},
+            {"choices": [{"delta": {"reasoning_content": "private"}}]},
+            {"choices": [{"delta": {"content": "正"}}]},
+            {"choices": [{"delta": {"content": "文"}}]},
+        ]
+        if case == "choice_error":
+            events[-1]["choices"][0]["error"] = {"code": "server_error"}
+        if case == "refusal":
+            events[-1]["choices"][0]["delta"]["refusal"] = "private"
+        if case == "text":
+            events[1]["choices"][0]["delta"]["reasoning_content"] = {}
+        if case == "tool":
+            events.append({"choices": [{"delta": {"tool_calls": [{}]}}]})
+        if case != "missing_stop":
+            finish = "content_filter" if case == "filter" else "stop"
+            events.append({"choices": [{"delta": {}, "finish_reason": finish}]})
+        events.append({"choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 2}})
+        if case == "error":
+            events.append({"error": {"code": "server_error", "message": "private"}})
+        data = ": ping\n\n" + "".join("data: " + json.dumps(e) + "\n\n" for e in events)
+        if case == "error_event":
+            data += 'event: error\ndata: {"choices":[]}\n\n'
+        if case == "auth_event":
+            data += 'event: error\ndata: {"error":{"code":"invalid_api_key"}}\n\n'
+        if case == "bad":
+            data += "data: private\n\n"
+        if case != "eof":
+            data += "data: [DONE]\n\n"
+        return httpx.Response(
+            200, request=request, text=data, headers={"Content-Type": "text/event-stream"}
+        )
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    (tmp_path / "out").mkdir()
+    session = build_session(
+        tmp_path / "out", config.selection("custom", provider=config.CHAT), trace_root=tmp_path
+    )
+    if reason:
+        with pytest.raises((ValueError, httpx.TransportError)):
+            session._attempt("turn-1", "prompt", [], 100)
+    else:
+        assert session._attempt("turn-1", "prompt", [], 100) == "正文"
+    assert len(sent) == 1
+    trace = (tmp_path / "model-attempts.jsonl").read_text()
+    assert "private" not in trace
+    end = json.loads(trace.splitlines()[-1])
+    assert end.get("failure_reason") == reason
+    assert end["response_stream"]["headers_received"] == (case not in ("disconnect", "timeout"))
+    if not reason:
+        assert end["response_stream"]["latency_ms"] >= 0
+        expected = "text" if case == "text" else "reasoning"
+        assert end["response_stream"]["response_kind"] == expected
+    if case in ("error", "bad", "error_event", "filter", "ok"):
+        assert session.calls[0]["usage"]["output_tokens"] == 2
+    assert sent[0]["stream"] and sent[0]["stream_options"]["include_usage"]

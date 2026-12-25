@@ -112,6 +112,16 @@ def failure(exc, result):
         detail = code
     elif reason in OUTPUT_LIMITS + TRANSIENT + ("incomplete_response", "malformed_event"):
         detail = reason
+    elif isinstance(exc, httpx.RemoteProtocolError):
+        detail = "remote_protocol_error"
+    elif isinstance(exc, httpx.ReadError):
+        detail = "read_error"
+    elif isinstance(exc, httpx.ProxyError):
+        detail = "proxy_error"
+    elif isinstance(exc, httpx.ConnectTimeout):
+        detail = "connect_timeout"
+    elif isinstance(exc, httpx.ReadTimeout):
+        detail = "read_timeout"
     elif isinstance(exc, httpx.TimeoutException):
         detail = "timeout"
     elif isinstance(exc, httpx.ConnectError):

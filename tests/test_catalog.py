@@ -100,17 +100,17 @@ def test_real_chat_shape_with_mock_endpoint(tmp_path, monkeypatch, provider, mod
     monkeypatch.setenv("VREPORT_CHAT_BASE_URL", "https://mock.invalid/v1")
     monkeypatch.setenv("VREPORT_CHAT_IMAGE_MODELS", "test-model")
 
-    def post(url, **kw):
-        message = kw["json"]["messages"][0]["content"]
+    def send(client, request, **kw):
+        message = json.loads(request.content)["messages"][0]["content"]
         assert message[0]["type"] == "text" and message[1]["type"] == "image_url"
         assert message[1]["image_url"]["url"].startswith("data:image/png;base64,")
         return httpx.Response(
             200,
-            request=httpx.Request("POST", url),
+            request=request,
             json=dict(choices=[dict(message=dict(content=D), finish_reason="stop")]),
         )
 
-    monkeypatch.setattr(httpx, "post", post)
+    monkeypatch.setattr(httpx.Client, "send", send)
     path = tmp_path / "a.png"
     path.write_bytes(b"\x89PNG\r\n\x1a\n")
     run = build_session(tmp_path / "out", config.selection(model, provider=provider))
@@ -344,11 +344,11 @@ def test_gateway_metadata_and_output_limit(monkeypatch):
     assert entry["reasoning"] and "image" in entry["inputs"]
     assert not catalog.info(config.CHAT, "other")["usd_per_million"]
 
-    def post(url, **kw):
-        assert kw["json"]["max_tokens"] == 512
-        return httpx.Response(200, request=httpx.Request("POST", url), json={"choices": []})
+    def send(client, request, **kw):
+        assert json.loads(request.content)["max_tokens"] == 512
+        return httpx.Response(200, request=request, json={"choices": []})
 
-    monkeypatch.setattr(httpx, "post", post)
+    monkeypatch.setattr(httpx.Client, "send", send)
     chat.chat("fake", config.chat_url())("fixture", "default", "test", [], 1200)
     usage = chat.usage(
         dict(
