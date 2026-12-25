@@ -216,9 +216,11 @@ def test_thinking(monkeypatch, tmp_path, provider, level, expected):
 @pytest.mark.parametrize(
     "model,field,brief,cap,limit",
     [
-        ("gpt-6.2-sol", "max_completion_tokens", False, None, 16000),
+        ("gpt-6.2-sol", "max_completion_tokens", False, None, 64000),
         ("gpt-6.2-sol", "max_completion_tokens", True, None, 6000),
-        ("gpt-6.2-sol", "max_tokens", False, None, 16000),
+        ("gpt-6.2-sol", "max_tokens", False, None, 64000),
+        ("gateway/gpt-6.2-sol", "max_completion_tokens", False, 32000, 32000),
+        ("gpt-6.1-terra", "max_tokens", False, None, 16000),
         ("gpt-6.2-sol", "max_tokens", False, 8192, 8192),
         ("deepseek-v4.1-flash-1214", "max_tokens", False, None, 64000),
         ("deepseek-v4.1-flash", "max_completion_tokens", False, None, 64000),

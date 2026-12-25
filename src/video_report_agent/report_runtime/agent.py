@@ -1093,7 +1093,9 @@ class Writer:
             limit = 16000 if not s.brief and long_draft else 6000
             if not s.brief and s.provider == CHAT:
                 model = s.model.rsplit("/", 1)[-1].lower()
-                if model == "deepseek-v4.1-flash" or model.startswith("deepseek-v4.1-flash-"):
+                if model in ("gpt-6.2-sol", "deepseek-v4.1-flash") or model.startswith(
+                    "deepseek-v4.1-flash-"
+                ):
                     limit = 64000
             prompt = (
                 self.layout_prompt()
