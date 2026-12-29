@@ -324,3 +324,20 @@ def test_standard_table_groups_and_numbering_keep_their_meaning():
     assert '<ol start="3"><li>测量</li><li value="7">' in article.html
     with pytest.raises(ValueError, match="colspan"):
         Article(draft.replace('colspan="3"', 'colspan="3&amp;x"'), source, imported=True)
+
+
+def test_short_last_section_highlights_at_scroll_end():
+    source = Evidence(TRANSCRIPT, json.dumps([OBS]))
+    draft = DRAFT + '<h2>末节</h2><p data-source-units="unit-000002">结束。</p>'
+    html = render(Article(draft, source, imported=False), origin="导入重排")
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        page = browser.new_page(viewport={"width": 1440, "height": 860}, offline=True)
+        page.set_content(html)
+        page.add_style_tag(content="main h2:first-of-type{padding-bottom:1100px}")
+        page.evaluate("scrollTo({top:document.body.scrollHeight,behavior:'instant'})")
+        page.wait_for_function("scrollY > 0")
+        page.evaluate("window.dispatchEvent(new Event('scroll'))")
+        assert page.locator("nav a").last.get_attribute("aria-current") == "location"
+        page.evaluate("scrollTo({top:0,behavior:'instant'})")
+        page.evaluate("window.dispatchEvent(new Event('scroll'))")
+        assert page.locator("nav a").last.get_attribute("aria-current") is None

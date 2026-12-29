@@ -1097,7 +1097,13 @@ def test_original_gallery_keyboard_navigation_and_mobile_heading(tmp_path, movie
                 "poster": ["0"], "danmaku": ["0"], "p": ["2"],
             }
             assert page.locator(".still-viewer p").inner_text() == "00:05 一次。"
+            photo = page.locator(".still-viewport img")
+            photo.focus()
+            page.keyboard.press("Enter")
+            assert photo.get_attribute("aria-pressed") == "true"
+            assert page.locator(".still-viewport img.zoom").count() == 1
             page.keyboard.press("ArrowRight")
+            assert photo.get_attribute("aria-pressed") == "false"
             assert page.locator(".still-viewer p").inner_text() == "00:09 二次。"
             assert "t=9&" in page.locator(".still-viewer .still-time a").get_attribute("href")
             page.locator(".still-viewport img").click()

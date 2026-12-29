@@ -22,12 +22,15 @@ function bindBriefReader(doc) {
     doc.addEventListener('keydown',e=>{if(e.key==='Escape')showMenu(false)});
     const links = $$('nav a');
     function sync(){
-      const index=chapters.findLastIndex(h=>h.getBoundingClientRect().top<=135);
+      const page=doc.scrollingElement;
+      const end=page && page.scrollTop>0 && page.scrollTop+page.clientHeight>=page.scrollHeight-1;
+      const index=end ? chapters.length-1 : chapters.findLastIndex(h=>h.getBoundingClientRect().top<=135);
       links.forEach((link,i)=>{
         if(index===i)link.setAttribute('aria-current','location');
         else link.removeAttribute('aria-current');
       });
     }
-    doc.defaultView.addEventListener('scroll',sync,{passive:true});sync();
+    doc.defaultView.addEventListener('scroll',sync,{passive:true});
+    doc.defaultView.addEventListener('resize',sync);sync();
   }
 }

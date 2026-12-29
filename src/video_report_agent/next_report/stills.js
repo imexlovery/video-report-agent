@@ -11,6 +11,7 @@ function bindStillGallery(doc) {
     photo.src = current.src;
     photo.alt = current.alt;
     photo.classList.remove('zoom');
+    photo.setAttribute('aria-pressed','false');
     const caption = current.closest('.moment').querySelector('.still-caption');
     const text = panel.querySelector('p');
     text.replaceChildren(...Array.from(caption.children, node => node.cloneNode(true)));
@@ -33,7 +34,13 @@ function bindStillGallery(doc) {
   previous.onclick = () => show(index - 1);
   next.onclick = () => show(index + 1);
   close.onclick = () => panel.close();
-  photo.onclick = () => photo.classList.toggle('zoom');
+  photo.tabIndex = 0;
+  photo.setAttribute('role','button');
+  photo.setAttribute('aria-label','放大当前画面');
+  photo.onclick = () => photo.setAttribute('aria-pressed', String(photo.classList.toggle('zoom')));
+  photo.onkeydown = e => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); photo.click(); }
+  };
   panel.onkeydown = e => {
     if (e.key === 'ArrowRight') show(index + 1);
     if (e.key === 'ArrowLeft') show(index - 1);
