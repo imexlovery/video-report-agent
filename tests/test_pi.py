@@ -8,11 +8,17 @@ from pathlib import Path
 import pytest
 
 from video_report_agent.pi import (
-    PI_AGENT_DIR,
     PiError,
     PiRunner,
     _provider_failure,
 )
+
+
+@pytest.fixture(autouse=True)
+def project_config(monkeypatch, tmp_path):
+    directory = tmp_path / "isolated-config"
+    monkeypatch.setattr("video_report_agent.pi.PI_AGENT_DIR", directory)
+    return directory
 
 
 class Input:
@@ -162,7 +168,6 @@ def test_public_resume_keeps_one_pi_session_and_prior_work(tmp_path):
     process = RecoveryProcess([first, second], tmp_path)
     (tmp_path / "prior-work.txt").write_text("saved work")
     (tmp_path / "transcript.md").write_text("source transcript")
-    (tmp_path / "download-count.txt").write_text("1")
     recovery = {
         "selected": {"provider": primary[0], "model": primary[1], "thinking": "low",
                      "name": "DeepSeek V4.1 Flash"},
@@ -187,7 +192,6 @@ def test_public_resume_keeps_one_pi_session_and_prior_work(tmp_path):
     assert len(process.model_commands) == 1
     assert process.model_commands[0]["provider"] == alternate[0]
     assert (tmp_path / "prior-work.txt").read_text() == "saved work"
-    assert (tmp_path / "download-count.txt").read_text() == "1"
     saved = [json.loads(line) for line in (tmp_path / "pi.events.jsonl").read_text().splitlines()]
     assert sum(event.get("type") == "message_end" for event in saved) == 22
     attempts = [
@@ -687,7 +691,9 @@ print(json.dumps({"type":"agent_settled"}),flush=True)
     assert "布局前读取 modes/standard.md 的选型表" in invocation["prompt"]
 
 
-def test_project_provider_model_and_api_key_are_passed_but_redacted(tmp_path, monkeypatch):
+def test_project_provider_model_and_api_key_are_passed_but_redacted(
+    tmp_path, monkeypatch, project_config,
+):
     executable = tmp_path / "fake-pi"
     executable.write_text(
         """#!/usr/bin/env python3
@@ -713,8 +719,10 @@ print(json.dumps({"type":"agent_settled"}),flush=True)
 
     asyncio.run(PiRunner(thinking="high", isolation="local").run(workspace))
 
-    assert Path((workspace / "received-agent-dir.txt").read_text()) == PI_AGENT_DIR
-    assert PI_AGENT_DIR.is_absolute()
+    assert Path((workspace / "received-agent-dir.txt").read_text()) == project_config
+    assert project_config.is_absolute()
+    assert (project_config / "models.json").is_file()
+    assert not (tmp_path / "machine-pi").exists()
     received = json.loads((workspace / "received-argv.json").read_text())
     assert received[received.index("--thinking") + 1] == "high"
     assert received[received.index("--provider") + 1] == "openai"

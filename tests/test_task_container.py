@@ -1,6 +1,7 @@
 """Real Docker/Pi-tool checks with synthetic inputs; no provider requests."""
 
 import asyncio
+import hashlib
 import json
 import os
 import select
@@ -828,6 +829,39 @@ def test_real_docker_style_source_lookup_edit_and_usage(
         ).strip()
 
 
+def _next_route_probe():
+    return """
+import hashlib, os, sys, json, httpx
+from pathlib import Path
+from video_report_agent.report_runtime.container import main
+
+def offline(self,request,**kwargs):
+    assert hashlib.sha256(request.headers["Authorization"].encode()).hexdigest() == %r
+    assert os.getuid() and not os.access('/',os.W_OK)
+    private = {'OPENAI_API_KEY','SMTP_PASSWORD','ADMIN_TOKEN','DASHSCOPE_API_KEY'}
+    assert not private.intersection(os.environ)
+    forbidden = ['/var/run/docker.sock','/app/runs/auth.sqlite3','/pi-config','/workspace/neighbor']
+    assert not any(Path(s).exists() for s in forbidden)
+    text='<h1>演示</h1><p data-source-units="unit-000001">合成文字</p>'
+    return httpx.Response(200,request=request,json=dict(
+        model="example", choices=[dict(message=dict(content=text),finish_reason="stop")],
+        usage=dict(prompt_tokens=30,completion_tokens=10)))
+httpx.Client.send=offline
+sys.exit(main())
+""" % hashlib.sha256(b"Bearer TEST_ONLY_CHAT").hexdigest()
+
+
+def test_next_route_probe_keeps_credentials_out_of_command(tmp_path, monkeypatch):
+    monkeypatch.setattr(task_container, "require_cleaner", lambda scope: None)
+    monkeypatch.delenv("PI_TASK_RUNS_VOLUME", raising=False)
+    (tmp_path / "input.json").write_text("{}")
+    cmd = task_container.launch_command(
+        tmp_path, tmp_path, [sys.executable, "-c", _next_route_probe()],
+        time.monotonic() + 60, next_task=True,
+    )
+    assert not any("TEST_ONLY_CHAT" in arg or "DO_NOT_FORWARD" in arg for arg in cmd)
+
+
 @docker_test
 def test_next_task_container_keeps_only_the_active_route(inputs, monkeypatch):
     from video_report_agent.report_runtime import config, container
@@ -845,25 +879,7 @@ def test_next_task_container_keeps_only_the_active_route(inputs, monkeypatch):
         next_runtime=config.settings(provider=config.CHAT,model="example", public=True),
     )
     (run / "input.json").write_text(json.dumps(meta))
-    code = """
-import os, sys, json, httpx
-from pathlib import Path
-from video_report_agent.report_runtime.container import main
-
-def offline(self,request,**kwargs):
-    assert request.headers['Authorization'] == "Bearer TEST_ONLY_CHAT"
-    assert os.getuid() and not os.access('/',os.W_OK)
-    private = {'OPENAI_API_KEY','SMTP_PASSWORD','ADMIN_TOKEN','DASHSCOPE_API_KEY'}
-    assert not private.intersection(os.environ)
-    forbidden = ['/var/run/docker.sock','/app/runs/auth.sqlite3','/pi-config','/workspace/neighbor']
-    assert not any(Path(s).exists() for s in forbidden)
-    text='<h1>演示</h1><p data-source-units="unit-000001">合成文字</p>'
-    return httpx.Response(200,request=request,json=dict(
-        model="example", choices=[dict(message=dict(content=text),finish_reason="stop")],
-        usage=dict(prompt_tokens=30,completion_tokens=10)))
-httpx.Client.send=offline
-sys.exit(main())
-"""
+    code = _next_route_probe()
 
     def launch(stage, config, command, deadline, **kw):
         assert command[-1] == "video_report_agent.report_runtime.container"

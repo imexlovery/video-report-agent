@@ -95,6 +95,8 @@ print(json.dumps({"type":"agent_settled"}), flush=True)
 
 
 def test_cli_passes_mode(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "load_dotenv", lambda *_: None)
+    monkeypatch.setenv("VREPORT_RUNTIME", "pi")
     captured = []
     monkeypatch.setattr("sys.argv", [
         "video-report", "--runs", str(tmp_path), "generate", "BV1aTtb6uE7d",
