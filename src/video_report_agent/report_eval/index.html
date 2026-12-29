@@ -838,7 +838,8 @@
               b.quality?.version===a.quality?.version &&
               b.pair_judge.every((v,i)=>v===a.pair_judge[i]))));
         });
-        const perCase=selected.map(group=>group.map(a=>a.quality?.axes[key]?.score));
+        const perCase=selected.map(group=>group.map(a=>
+          withReader && a.quality?.version!==2 ? null : a.quality?.axes[key]?.score));
         const score = mean(perCase.map(mean));
         const all = perCase.flat();
         return {score, selected, used:all.length, low: score == null ? null : Math.min(...all),
@@ -1028,7 +1029,8 @@
      const i = rows.findIndex(
        (r) => r.case === t.case && r.variant === t.variant && r.repeat === (t.repeat || 1),
      );
-     return `<tr><td><button ${i < 0 ? "disabled" : ""} onclick="pick(${i},${t.round - 1});which='';filter='all';draw()">${esc(t.case)} / ${esc(t.variant)} · ${t.round}</button></td><td>${esc(t.label || t.check)}<br><small>${esc(t.anchor)}</small></td><td>${tag(t.want)}</td><td>${tag(t.actual)}</td><td>${tag(t.category)}</td></tr>`;
+     const review = i < 0 ? -1 : rows[i].reviews.findIndex(a=>a.round===t.round);
+     return `<tr><td><button ${review < 0 ? "disabled" : ""} onclick="pick(${i},${review});which='';filter='all';draw()">${esc(t.case)} / ${esc(t.variant)} · ${t.round}</button></td><td>${esc(t.label || t.check)}<br><small>${esc(t.anchor)}</small></td><td>${tag(t.want)}</td><td>${tag(t.actual)}</td><td>${tag(t.category)}</td></tr>`;
    })
    .join("")}</tbody></table>${items.length ? "" : '<p class="empty">本次未加载预设判断。</p>'}</section>`;
     }

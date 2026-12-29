@@ -125,6 +125,7 @@ def media_info(calls, logged):
 
 def log_data(path, warnings):
     turns, calls, errors = [], [], 0
+    damaged = False
     content = read(path)
     if content is None:
         warnings.append("尝试日志不可读")
@@ -132,6 +133,7 @@ def log_data(path, warnings):
         try:
             event = obj(json.loads(raw))
         except (ValueError, RecursionError):
+            damaged = True
             warnings.append("日志有损坏或未写完的行")
             continue
         item = obj(event.get("item"))
@@ -149,7 +151,7 @@ def log_data(path, warnings):
                     )
                 )
     usage = {field: strict_sum([u[k] for _, u in turns]) for k, field in TOKEN_KEYS.items()}
-    return usage, calls, [n for n, _ in turns], errors
+    return {} if damaged else usage, calls, [n for n, _ in turns], errors
 
 
 class ReportShape(HTMLParser):
@@ -160,6 +162,8 @@ class ReportShape(HTMLParser):
         self.headings = self.paragraphs = 0
         self.skip = []
         self.parts = []
+        self.body_text = False
+        self.content_tags = []
 
     def handle_starttag(self, tag, attrs):
         classes = (dict(attrs).get("class") or "").split()
@@ -168,20 +172,27 @@ class ReportShape(HTMLParser):
             if tag == self.skip[-1]:
                 self.skip.append(tag)
         elif metadata or tag in {
-            "head", "style", "script", "template", "svg", "nav", "footer",
+            "head", "title", "style", "script", "template", "svg", "nav", "footer",
             "details", "dialog", "iframe", "noscript",
         }:
             self.skip.append(tag)
         else:
+            if tag in {"p", "li", "td", "dd", "div", "article", "main", "section", "blockquote",
+                       "h1", "h2", "h3", "h4", "h5", "h6"}:
+                self.content_tags.append(tag)
             self.headings += tag in ("h1", "h2", "h3")
             self.paragraphs += tag in ("p", "li", "td")
 
     def handle_endtag(self, tag):
         if self.skip and tag == self.skip[-1]:
             self.skip.pop()
+        elif not self.skip and self.content_tags and self.content_tags[-1] == tag:
+            self.content_tags.pop()
 
     def handle_data(self, text):
         if not self.skip:
+            if text.strip() and self.content_tags and not self.content_tags[-1].startswith("h"):
+                self.body_text = True
             self.parts.append("".join(text.split()))
 
 
@@ -200,7 +211,7 @@ def parse_report(path):
 
 def shape(path):
     parser = parse_report(path)
-    if parser:
+    if parser and parser.body_text:
         return dict(
             characters=sum(map(len, parser.parts)),
             headings=parser.headings,

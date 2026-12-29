@@ -295,6 +295,8 @@ def test_pi_generation_uses_declared_settings_without_touching_source(tmp_path, 
 
         async def run(self, run):
             assert (run / "transcript.md").read_text() == "冻结校正"
+            for name in ("ocr.jsonl", "visual-observations.jsonl"):
+                assert (run / name).read_text() == name
             assert load(run / "input.json")["term_correction"] is False
             (run / "report.html").write_text("<p>生成测试</p>")
 
@@ -302,6 +304,8 @@ def test_pi_generation_uses_declared_settings_without_touching_source(tmp_path, 
     material_dir = tmp_path / "frozen"
     material_dir.mkdir()
     save(material_dir / "input.json", dict(term_correction=True))
+    for name in ("ocr.jsonl", "visual-observations.jsonl"):
+        (material_dir / name).write_text(name)
     (material_dir / "transcript.md").write_text("原始")
     (material_dir / "transcript.corrected.md").write_text("冻结校正")
     v = dict(generate=dict(type="pi", material="frozen", skill_dir="skill"))
@@ -571,3 +575,22 @@ def test_review_is_not_proof_that_actual_input_contained_fact():
     assert grade(row, key="video.order")[1]
     row.update(input_status="unknown")
     assert not grade(row, key="video.order")[1]
+
+
+def test_only_content_figures_are_graded(tmp_path):
+    report = tmp_path / "report.html"
+    report.write_text('<div class="brand"><svg aria-hidden="true"></svg></div>'
+                      '<main><p>正文</p><svg><text>内容图</text></svg></main>')
+    data = render(report, tmp_path)
+    assert [k for k in data["blocks"] if k.startswith("g")] == ["g1"]
+    assert "内容图" in data["blocks"]["g1"]["text"]
+
+
+def test_legacy_html_uses_adjacent_transcript(tmp_path):
+    (tmp_path / "report.html").write_text("<p>正文</p>")
+    (tmp_path / "transcript.md").write_text("[unit-1 | 0–5s] 事实")
+    evidence = [dict(unit_id="unit-1", quote="事实")]
+    case = dict(id="a", run="report.html",
+                checkpoints=[dict(id="q", criterion="来源", evidence=evidence)])
+    normalize(dict(cases=[case]), tmp_path)
+    assert Path(case["reference"]) == tmp_path / "transcript.md"

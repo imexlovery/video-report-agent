@@ -28,6 +28,8 @@ def produce(v, root, folder, row, adapter, video):
                 "input.json",
                 "download/source.info.json",
                 "visual/observations.jsonl",
+                "visual-observations.jsonl",
+                "ocr.jsonl",
             ):
                 path = material / name
                 if path.is_file():

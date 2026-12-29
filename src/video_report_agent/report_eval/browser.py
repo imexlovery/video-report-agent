@@ -16,7 +16,7 @@ MEASURE = r"""blocks => {
     getComputedStyle(el).visibility === 'visible';
   const figures = [...document.querySelectorAll(
     'figure, svg, img, canvas, [data-report-diagram], .bars, .paired-bars, .cycle'
-  )].filter(el => visible(el) && !el.closest('button') &&
+  )].filter(el => visible(el) && !el.closest('button,[aria-hidden="true"]') &&
     !el.parentElement.closest('figure, svg, [data-report-diagram], .bars, .paired-bars, .cycle'));
   const issues = [];
   const add = (el,kind,text) => issues.push({kind,text,y:Math.round(rect(el).top)});
