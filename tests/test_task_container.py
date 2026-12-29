@@ -153,10 +153,38 @@ def wait_started(stage, process):
         time.sleep(0.1)
 
 
+def assert_scope_empty():
+    scope_filter = f"label=video-report.scope={os.environ['PI_TASK_SCOPE']}"
+    for command in (["docker", "ps", "-aq"], ["docker", "network", "ls", "-q"]):
+        assert not subprocess.check_output(
+            [*command, "--filter", scope_filter], text=True,
+        ).strip()
+
+
+def resource_missing(name, *, network=False):
+    command = ["docker", "network", "inspect"] if network else ["docker", "inspect"]
+    result = subprocess.run([*command, name], capture_output=True, text=True)
+    if result.returncode == 0:
+        return False
+    expected = f"network {name} not found" if network else f"no such object: {name}"
+    assert expected.lower() in result.stderr.lower(), result.stderr
+    return True
+
+
+@pytest.mark.parametrize("network", [False, True])
+def test_daemon_failure_does_not_prove_cleanup(monkeypatch, network):
+    def offline(command, **kwargs):
+        return subprocess.CompletedProcess(command, 1, "", "Cannot connect to the Docker daemon")
+
+    monkeypatch.setattr(subprocess, "run", offline)
+    with pytest.raises(AssertionError, match="Cannot connect"):
+        resource_missing("test", network=network)
+
+
 def assert_removed(command):
     name = command[command.index("--name") + 1]
-    assert subprocess.run(["docker", "inspect", name], capture_output=True).returncode
-    assert subprocess.run(["docker", "network", "inspect", name], capture_output=True).returncode
+    assert resource_missing(name)
+    assert resource_missing(name, network=True)
 
 
 @docker_test
@@ -455,11 +483,7 @@ def test_real_docker_diagram_model_credentials(inputs, tmp_path, monkeypatch, au
     assert evidence["isolation"] == "docker"
     run = Path(evidence["run"])
     assert not (run / ".generation-config").exists()
-    scope_filter = f"label=video-report.scope={os.environ['PI_TASK_SCOPE']}"
-    for command in (["docker", "ps", "-aq"], ["docker", "network", "ls", "-q"]):
-        assert not subprocess.check_output(
-            [*command, "--filter", scope_filter], text=True,
-        ).strip()
+    assert_scope_empty()
     evidence.update(container_cleanup=True, network_cleanup=True, image=IMAGE)
     (tmp_path / "docker-diagram-evidence.json").write_text(
         json.dumps(evidence, ensure_ascii=False, indent=2) + "\n"
@@ -645,9 +669,7 @@ time.sleep(120)
                               '{{index .Config.Labels "video-report.deadline"}}', task))
         docker('kill', '--signal', 'KILL', controller)
         while time.time() < expiry + CLEANUP_GRACE_SECONDS:
-            container = subprocess.run(['docker', 'inspect', task], capture_output=True)
-            network = subprocess.run(['docker', 'network', 'inspect', task], capture_output=True)
-            if container.returncode and network.returncode:
+            if resource_missing(task) and resource_missing(task, network=True):
                 break
             time.sleep(0.2)
         else:
@@ -748,13 +770,12 @@ def test_cleaner_handles_late_create_without_deleting_other_resources(cleaner, t
             subprocess.run(command(late, cleaner, expiry, host=sockpath),
                            timeout=1, capture_output=True)
         assert not created.is_set()
-        missing = subprocess.run(['docker', 'inspect', late], capture_output=True)
-        assert missing.returncode and b'no such object' in missing.stderr.lower()
+        assert resource_missing(late)
         subprocess.run(['docker', 'rm', '-f', late], check=True, capture_output=True)
         assert created.wait(15) and responses == [201]
         end = time.monotonic() + CLEANUP_GRACE_SECONDS
         while time.monotonic() < end:
-            if subprocess.run(['docker', 'inspect', late], capture_output=True).returncode:
+            if resource_missing(late):
                 break
             time.sleep(0.2)
         else:
@@ -822,11 +843,7 @@ def test_real_docker_style_source_lookup_edit_and_usage(
         tmp_path, monkeypatch, has_routing, isolation="docker", docker_host=fixture_host,
     )
     assert not (tmp_path / "run/.style-config").exists()
-    scope_filter = f"label=video-report.scope={os.environ['PI_TASK_SCOPE']}"
-    for command in (["docker", "ps", "-aq"], ["docker", "network", "ls", "-q"]):
-        assert not subprocess.check_output(
-            [*command, "--filter", scope_filter], text=True,
-        ).strip()
+    assert_scope_empty()
 
 
 def _next_route_probe():

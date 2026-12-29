@@ -184,8 +184,6 @@ def test_video_track_fetch_uses_part_metadata_and_keeps_existing_description(tmp
     (tmp_path / "download/source.info.json").write_text('{"description":"original"}')
 
     class Client:
-        client = None
-
         def __init__(self, **options):
             self.client = self
 

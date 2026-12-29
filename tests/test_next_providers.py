@@ -122,6 +122,8 @@ def install(monkeypatch, texts, *, status=200, finish="stop", model=None):
 def test_full_pipeline(tmp_path, monkeypatch, provider, model, host, key):
     monkeypatch.setenv("VREPORT_NEXT_STRATEGY", "workflow")
     requests = install(monkeypatch, ['["unit-000001"]', "bad", D])
+    if provider == config.DEEPSEEK:
+        change(provider, model, pricing=dict(input=0.15, cache_read=0.003, output=0.6))
     spec = config.selection(provider=provider, model=model)
     run = pipeline.create_run(
         tmp_path,
@@ -163,7 +165,7 @@ def test_full_pipeline(tmp_path, monkeypatch, provider, model, host, key):
         for c in stats["model_calls"]
     )
     if provider == config.DEEPSEEK:
-        assert round(stats["llm_usd_estimate"], 9) in (0.00003735, 0.0000747)
+        assert stats["llm_usd_estimate"] == pytest.approx(0.00003735)
     else:
         assert stats["llm_usd_estimate"] == (
             pytest.approx(0.000615) if provider == config.RESPONSES else None
@@ -688,7 +690,7 @@ def test_model_config_on_wire(monkeypatch, tmp_path, provider, field):
     policy = dict(
         max_output_tokens=49500,
         budgets={"brief": 7654, "check": 3000},
-        stage_efforts={"check": "high"},
+        stage_efforts={"check": "low"},
         inputs=["text", "image"],
     )
     change(provider, "custom", **policy)
@@ -703,7 +705,8 @@ def test_model_config_on_wire(monkeypatch, tmp_path, provider, field):
     session.ask("check", "check")
     first, second = [json.loads(req.content) for req in requests]
     assert (first[field], second[field]) == (7654, 3000)
-    assert (second.get("reasoning_effort") or second["reasoning"]["effort"]) == "high"
+    assert (first.get("reasoning_effort") or first["reasoning"]["effort"]) == "high"
+    assert (second.get("reasoning_effort") or second["reasoning"]["effort"]) == "low"
     assert session.supports_images
 
 

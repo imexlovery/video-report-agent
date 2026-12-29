@@ -96,7 +96,7 @@ class RecoveryInput:
 
 
 class RecoveryProcess:
-    def __init__(self, steps, workspace=None):
+    def __init__(self, steps):
         self.stdin = RecoveryInput(self)
         self.stdout = self
         self.lines = []
@@ -107,10 +107,26 @@ class RecoveryProcess:
         self.thinking = "low"
         self.thinking_success = True
         self.prompt_thinking = []
-        self.workspace = workspace
 
     async def readline(self):
         return (json.dumps(self.lines.pop(0)) + "\n").encode() if self.lines else b""
+
+
+def recovery_pair(primary, alternate, *, named=False):
+    recovery = {
+        "selected": {"provider": primary[0], "model": primary[1], "thinking": "low"},
+        "alternate": {"provider": alternate[0], "model": alternate[1], "thinking": "low"},
+        "max_additional_attempts": 2,
+    }
+    if named:
+        recovery["selected"]["name"] = "DeepSeek V4.1 Flash"
+        recovery["alternate"]["name"] = "Grok 4.7"
+    state = {
+        "initial": recovery["selected"], "current": recovery["selected"].copy(),
+        "alternate": recovery["alternate"], "recovery_scheduled": 0,
+        "recovery_count": 0, "request_count": 0, "started_at": time.time(),
+    }
+    return recovery, state
 
 
 def test_default_thinking_is_low():
@@ -172,21 +188,10 @@ def test_public_resume_keeps_one_pi_session_and_prior_work(tmp_path, timing):
     elif timing == "no_start":
         first[-3].pop("timestamp")
     second = provider_attempt(*alternate, 22, stop_reason="stop")
-    process = RecoveryProcess([first, second], tmp_path)
+    process = RecoveryProcess([first, second])
     (tmp_path / "prior-work.txt").write_text("saved work")
     (tmp_path / "transcript.md").write_text("source transcript")
-    recovery = {
-        "selected": {"provider": primary[0], "model": primary[1], "thinking": "low",
-                     "name": "DeepSeek V4.1 Flash"},
-        "alternate": {"provider": alternate[0], "model": alternate[1], "thinking": "low",
-                       "name": "Grok 4.7"},
-        "max_additional_attempts": 2,
-    }
-    state = {
-        "initial": recovery["selected"], "current": recovery["selected"].copy(),
-        "alternate": recovery["alternate"], "recovery_scheduled": 0,
-        "recovery_count": 0, "request_count": 0, "started_at": time.time(),
-    }
+    recovery, state = recovery_pair(primary, alternate, named=True)
 
     final = asyncio.run(PiRunner(model_recovery=recovery)._consume(
         process, tmp_path, "generate report", model_recovery=recovery,
@@ -228,18 +233,7 @@ def test_public_recovery_allows_two_extra_attempts_and_does_not_return_to_primar
         provider_attempt(*alternate, 3, stop_reason="error", error="HTTP 503 unavailable", age=2),
     ]
     process = RecoveryProcess(steps)
-    recovery = {
-        "selected": {"provider": primary[0], "model": primary[1], "thinking": "low",
-                     "name": "DeepSeek V4.1 Flash"},
-        "alternate": {"provider": alternate[0], "model": alternate[1], "thinking": "low",
-                       "name": "Grok 4.7"},
-        "max_additional_attempts": 2,
-    }
-    state = {
-        "initial": recovery["selected"], "current": recovery["selected"].copy(),
-        "alternate": recovery["alternate"], "recovery_scheduled": 0,
-        "recovery_count": 0, "request_count": 0, "started_at": time.time(),
-    }
+    recovery, state = recovery_pair(primary, alternate, named=True)
 
     with pytest.raises(PiError) as error:
         asyncio.run(PiRunner(model_recovery=recovery)._consume(
@@ -283,16 +277,7 @@ def test_grok_responses_stream_failure_recovers_to_deepseek(
         steps.append(events)
     steps.append(provider_attempt(*alternate, retry_count + 2, stop_reason="stop"))
     process = RecoveryProcess(steps)
-    recovery = {
-        "selected": {"provider": primary[0], "model": primary[1], "thinking": "low"},
-        "alternate": {"provider": alternate[0], "model": alternate[1], "thinking": "low"},
-        "max_additional_attempts": 2,
-    }
-    state = {
-        "initial": recovery["selected"], "current": recovery["selected"].copy(),
-        "alternate": recovery["alternate"], "recovery_scheduled": 0,
-        "recovery_count": 0, "request_count": 0, "started_at": time.time(),
-    }
+    recovery, state = recovery_pair(primary, alternate)
     final = asyncio.run(PiRunner(model_recovery=recovery)._consume(
         process, tmp_path, "generate report", model_recovery=recovery,
         model_state=state, deadline=time.monotonic() + 1800,
@@ -334,16 +319,7 @@ def test_fallback_failure_gets_one_bounded_retry(
         provider_attempt(*alternate, 3, stop_reason=final_stop,
                          error=second_error if final_stop == "error" else None),
     ])
-    recovery = {
-        "selected": {"provider": primary[0], "model": primary[1], "thinking": "low"},
-        "alternate": {"provider": alternate[0], "model": alternate[1], "thinking": "low"},
-        "max_additional_attempts": 2,
-    }
-    state = {
-        "initial": recovery["selected"], "current": recovery["selected"].copy(),
-        "alternate": recovery["alternate"], "recovery_scheduled": 0,
-        "recovery_count": 0, "request_count": 0, "started_at": time.time(),
-    }
+    recovery, state = recovery_pair(primary, alternate)
     consume = PiRunner(model_recovery=recovery)._consume(
         process, tmp_path, "generate report", model_recovery=recovery,
         model_state=state, deadline=time.monotonic() + 600,
@@ -572,16 +548,8 @@ def test_public_recovery_stops_before_request_when_budget_or_cancel_blocks(
     )])
     if cancelled:
         (tmp_path / "cancel.requested").touch()
-    recovery = {
-        "selected": {"provider": primary[0], "model": primary[1], "thinking": "low"},
-        "alternate": {"provider": alternate[0], "model": alternate[1], "thinking": "low"},
-        "max_additional_attempts": max_attempts, "min_remaining_seconds": 120,
-    }
-    state = {
-        "initial": recovery["selected"], "current": recovery["selected"].copy(),
-        "alternate": recovery["alternate"], "recovery_scheduled": 0,
-        "recovery_count": 0, "request_count": 0, "started_at": time.time(),
-    }
+    recovery, state = recovery_pair(primary, alternate)
+    recovery.update(max_additional_attempts=max_attempts, min_remaining_seconds=120)
 
     with pytest.raises(PiError) as error:
         asyncio.run(PiRunner(model_recovery=recovery)._consume(

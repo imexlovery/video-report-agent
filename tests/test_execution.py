@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import time
@@ -28,18 +29,40 @@ def test_default_worker_deadline_matches_queued_claim(tmp_path, monkeypatch):
     assert start + 1200 <= deadlines[0] <= time.monotonic() + 1200
 
 
-def test_timeout_stops_worker_and_child(tmp_path, monkeypatch):
-    run = create_run(tmp_path, "BV1aTtb6uE7d")
-    original = subprocess.Popen
-    child_code = "import time; from pathlib import Path; time.sleep(2); Path('survived').touch()"
-    worker = (
+def worker_with_child():
+    child = (
+        "import os,time; from pathlib import Path; "
+        "Path('child.pid').write_text(str(os.getpid())); Path('started').touch(); "
+        "time.sleep(4); Path('survived').touch()"
+    )
+    return (
         "import subprocess,sys,time; "
-        f"subprocess.Popen([sys.executable, '-c', {child_code!r}]); "
+        f"subprocess.Popen([sys.executable, '-c', {child!r}]); "
         "time.sleep(30)"
     )
 
+
+def assert_child_stopped(tmp_path):
+    assert (tmp_path / "started").exists()
+    pid = int((tmp_path / "child.pid").read_text())
+    end = time.monotonic() + 2
+    while True:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        assert time.monotonic() < end, f"worker child {pid} still alive"
+        time.sleep(0.02)
+    assert not (tmp_path / "survived").exists()
+
+
+def test_timeout_stops_worker_and_child(tmp_path, monkeypatch):
+    run = create_run(tmp_path, "BV1aTtb6uE7d")
+    original = subprocess.Popen
+    worker = worker_with_child()
+
     def launch(command, **kwargs):
-        return original([sys.executable, "-c", worker], cwd=run, **kwargs)
+        return original([sys.executable, "-c", worker], cwd=tmp_path, **kwargs)
 
     monkeypatch.setattr(execution.subprocess, "Popen", launch)
     store = Store(tmp_path / "state.sqlite3", initialize=False)
@@ -52,13 +75,12 @@ def test_timeout_stops_worker_and_child(tmp_path, monkeypatch):
     scratch = run / "next/.astra-killed"
     scratch.mkdir(parents=True)
     (scratch / "part.mp4").write_bytes(b"incomplete")
-    status = execution.generate(run, timeout=0.5)
+    status = execution.generate(run, timeout=1.5)
     assert not scratch.exists()
     assert not media.exists()
     assert status["state"] == "FAILED"
     assert status["error_category"] == "EXECUTION_TIMEOUT"
-    time.sleep(2)
-    assert not (run / "survived").exists()
+    assert_child_stopped(tmp_path)
     assert json.loads((run / "status.json").read_text())["state"] == "FAILED"
 
 
@@ -129,18 +151,16 @@ def test_cancel_stops_worker_and_child(tmp_path, monkeypatch):
 
     run = create_run(tmp_path, "BV1aTtb6uE7d")
     original = subprocess.Popen
-    child_code = "import time; from pathlib import Path; time.sleep(1); Path('survived').touch()"
-    worker = (
-        "import subprocess,sys,time; from pathlib import Path; "
-        f"subprocess.Popen([sys.executable, '-c', {child_code!r}]); "
-        "Path('started').touch(); time.sleep(30)"
-    )
+    worker = worker_with_child()
 
     def launch(command, **kwargs):
-        return original([sys.executable, "-c", worker], cwd=run, **kwargs)
+        return original([sys.executable, "-c", worker], cwd=tmp_path, **kwargs)
 
     def cancel():
-        while not (run / "started").exists():
+        end = time.monotonic() + 4
+        while not (tmp_path / "started").exists():
+            if time.monotonic() >= end:
+                return
             time.sleep(0.01)
         (run / "cancel.requested").touch()
 
@@ -157,8 +177,7 @@ def test_cancel_stops_worker_and_child(tmp_path, monkeypatch):
     assert events[-1]["type"] == "run_cancelled"
     assert events[-2]["type"] == "stage_end"
     assert events[-2]["status"] == "cancelled"
-    time.sleep(1.1)
-    assert not (run / "survived").exists()
+    assert_child_stopped(tmp_path)
     assert json.loads((run / "status.json").read_text())["state"] == "CANCELLED"
 
 

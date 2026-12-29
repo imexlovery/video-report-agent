@@ -102,8 +102,12 @@ def test_missing_data_and_errors_are_local_to_the_axis():
 )
 def test_ratings_have_known_keys_and_evidence(change):
     items = ratings(5)
+    evidence = [check(), check("fidelity.logic")]
+    baseline, errors = assess(items, REQ, evidence, passages("keep", "keep"))
+    assert not errors and baseline["axes"]["fidelity"]["score"] == 5
     items[0] = items[0].model_copy(update=change)
-    result, errors = assess(items, REQ, [check()], passages("keep", "keep"))
+    result, errors = assess(items, REQ, evidence, passages("keep", "keep"))
+    assert result["axes"]["fidelity"]["invalid"]
     assert errors and result["axes"]["fidelity"]["score"] is None
     assert result["axes"]["style"]["score"] == 5
 

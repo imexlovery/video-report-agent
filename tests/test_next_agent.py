@@ -240,6 +240,7 @@ def test_native_batch_and_focus_stay_in_sample(tmp_path, movie):
         ],
         native=True,
     )
+    (tmp_path / "transcript.md").write_text(TEXT)
     s.run(None, video=movie, sample_seconds=20)
     assert [parts for _, parts in calls] == [[], [CLIP, CLIP], [], [CLIP]]
     assert s.windows[-1]["start"] == 133 and s.windows[-1]["end"] == 140

@@ -14,7 +14,10 @@ def test_once(tmp_path, reason):
     grid = tmp_path / "grid.jpg"
     grid.write_bytes(b"\xff\xd8\xff")
 
+    calls = []
+
     def respond(request):
+        calls.append(request.method)
         payload = json.loads(request.content)
         assert len(payload["messages"][0]["content"]) == 2
         return httpx.Response(
@@ -40,10 +43,12 @@ def test_once(tmp_path, reason):
         else:
             with pytest.raises(ValueError, match="未正常结束"):
                 run(src, dest, grid, client)
+        assert calls == ["POST"]
         assert (dest / "report.html").exists() == (reason == "stop")
         assert json.loads((dest / "receipt.json").read_text())["usage"]["cached_input_tokens"] == 10
         with pytest.raises(FileExistsError):
             run(src, dest, None, client)
+        assert calls == ["POST"]
 
 
 @pytest.mark.parametrize("key", [None, "", "dummy\n", "dummy ", "密"])

@@ -202,7 +202,7 @@ def test_edit_keeps_original_candidate_and_partial_delivery(tmp_path, monkeypatc
     assert ">4</strong>" not in delivered
 
 
-def test_interrupted_edit_keeps_candidate_and_original(tmp_path):
+def interrupted_edit(tmp_path):
     prepare(tmp_path)
     style = tmp_path / "style"
     style.mkdir()
@@ -210,6 +210,11 @@ def test_interrupted_edit_keeps_candidate_and_original(tmp_path):
     (style / "result.json").write_text('{"status":"fallback","reason":"interrupted"}')
     stage = tmp_path / ".style-work"
     stage.mkdir()
+    return style, stage
+
+
+def test_interrupted_edit_keeps_candidate_and_original(tmp_path):
+    style, stage = interrupted_edit(tmp_path)
     (stage / "report.html").write_text(REPORT.replace("讲述者强调，", ""))
     assert style_edit.recover_interrupted_style(tmp_path)
     assert (style / "candidate.html").read_text() != REPORT
@@ -218,14 +223,8 @@ def test_interrupted_edit_keeps_candidate_and_original(tmp_path):
 
 
 def test_interrupted_inspection_does_not_replace_original_candidate(tmp_path):
-    prepare(tmp_path)
-    style = tmp_path / "style"
-    style.mkdir()
-    (style / "before.html").write_text(REPORT)
-    (style / "result.json").write_text('{"status":"fallback","reason":"interrupted"}')
+    style, stage = interrupted_edit(tmp_path)
     (style / "candidate.html").write_text("original model candidate")
-    stage = tmp_path / ".style-work"
-    stage.mkdir()
     (stage / "report.html").write_text("partially merged candidate")
     assert style_edit.recover_interrupted_style(tmp_path)
     assert (style / "candidate.html").read_text() == "original model candidate"
@@ -309,8 +308,9 @@ def test_real_pi_edit_session_with_source_lookup_and_usage(
         if has_routing:
             records = [json.loads(line) for line in attempts.read_text().splitlines()]
             assert [e["attempt"] for e in records if e["kind"] == "request_finished"] == [6, 7, 8]
-            assert all(e.get("agent_role") == "style" for e in records
-                       if e["kind"] == "request_started" and e["attempt"] > 5)
+            started = [(e["attempt"], e.get("agent_role")) for e in records
+                       if e["kind"] == "request_started"]
+            assert started == [(5, None), (6, "style"), (7, "style"), (8, "style")]
         else:
             assert not attempts.exists()
     finally:

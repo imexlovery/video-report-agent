@@ -33,25 +33,21 @@ def source():
     )
 
 
-def fake(key, **kwargs):
-
-    def generate(model, effort, prompt, media, limit):
-        assert model == "gpt-6.2-sol" and effort == "high"
-        assert "只在转写里出现的文字" in prompt
-        return dict(
-            model=model,
-            status="completed",
-            text='<h1>合成标题</h1><p data-source-units="unit-000001">正文</p>',
-            subscription=True,
-            usage=dict(
-                input_tokens=100,
-                output_tokens=8,
-                total_tokens=108,
-                cached_input_tokens=50,
-            ),
-        )
-
-    return generate
+def fake(model, effort, prompt, media, limit):
+    assert model == "gpt-6.2-sol" and effort == "high"
+    assert "只在转写里出现的文字" in prompt
+    return dict(
+        model=model,
+        status="completed",
+        text='<h1>合成标题</h1><p data-source-units="unit-000001">正文</p>',
+        subscription=True,
+        usage=dict(
+            input_tokens=100,
+            output_tokens=8,
+            total_tokens=108,
+            cached_input_tokens=50,
+        ),
+    )
 
 
 @pytest.mark.parametrize("hosted", [True, False])
@@ -59,7 +55,7 @@ def test_report_and_statistics(tmp_path, monkeypatch, hosted):
     monkeypatch.setenv("VREPORT_OPENAI_API_KEY", "canary-not-persisted")
     monkeypatch.setenv("VREPORT_MODEL", "codex-gpt-6.2-sol")
     monkeypatch.setattr(config, "login", lambda: "test")
-    monkeypatch.setattr(providers, "codex", fake(None))
+    monkeypatch.setattr(providers, "codex", fake)
     monkeypatch.setattr(pipeline, "PiRunner", lambda **kwargs: pytest.fail("Pi invoked"))
     run = pipeline.create_run(
         tmp_path,
@@ -133,7 +129,7 @@ def test_url_copy_edit_persists_both_versions(tmp_path, monkeypatch):
 
     def respond(model, effort, prompt, media, limit):
         if "你是独立中文校订" not in prompt:
-            return fake(None)(model, effort, prompt, media, limit)
+            return fake(model, effort, prompt, media, limit)
         assert "只在转写里出现的文字" not in prompt
         key = next(iter(json.loads(prompt.splitlines()[-1])))
         return dict(
@@ -323,7 +319,7 @@ def test_hosted_screen_text_only(tmp_path, monkeypatch, preview):
     def writer(model, effort, prompt, parts, limit):
         assert not parts
         seen.append(prompt)
-        result = fake(None)(model, effort, prompt, parts, limit)
+        result = fake(model, effort, prompt, parts, limit)
         if len(seen) == 1:
             result["text"] = '{"action":"ocr","units":["1"]}'
         return result
@@ -342,6 +338,29 @@ def test_hosted_screen_text_only(tmp_path, monkeypatch, preview):
     assert result["state"] == "RENDERED", result
     assert len(seen) == 2 and "读数 38" in seen[1]
     assert not list((run / "next").glob("request-*"))
+
+
+def run_with_fallback(tmp_path, material, standby=None):
+    spec = config.selection("gpt-6.2-sol", "high", provider=config.RESPONSES)
+    route = models.Route(
+        primary=config.profile(config.RESPONSES, "gpt-6.2-sol"),
+        fallback=config.profile(config.RESPONSES, "gpt-6.1-terra"),
+        standby=standby,
+    )
+    with scope.bind(route):
+        run = pipeline.create_run(
+            tmp_path,
+            URL,
+            runtime_name="next",
+            hosted=True,
+            transcript_mode="auto",
+            prepared_source=material,
+            model_selection=spec,
+            next_fallback=dict(spec, model="gpt-6.1-terra", thinking="medium"),
+            next_standby=config.standby_route() if standby else None,
+        )
+        result = pipeline.generate(run, render_image=False)
+    return run, result, route
 
 
 @pytest.mark.parametrize("budget,fail", [(4, 503), (3, 503), (2, 503), (4, 401)])
@@ -406,25 +425,7 @@ def test_explicit_external_text_route(tmp_path, monkeypatch, budget, fail):
         return post(str(request.url), json=json.loads(request.content), headers=request.headers)
 
     monkeypatch.setattr(httpx.Client, "send", send)
-    spec = config.selection("gpt-6.2-sol", "high", provider=config.RESPONSES)
-    route = models.Route(
-        primary=config.profile(config.RESPONSES, "gpt-6.2-sol"),
-        fallback=config.profile(config.RESPONSES, "gpt-6.1-terra"),
-        standby=standby,
-    )
-    with scope.bind(route):
-        run = pipeline.create_run(
-            tmp_path,
-            URL,
-            runtime_name="next",
-            hosted=True,
-            transcript_mode="auto",
-            prepared_source=source(),
-            model_selection=spec,
-            next_fallback=dict(spec, model="gpt-6.1-terra", thinking="medium"),
-            next_standby=config.standby_route(),
-        )
-        result = pipeline.generate(run, render_image=False)
+    run, result, route = run_with_fallback(tmp_path, source(), standby)
     expected = ["gpt-6.2-sol", "gpt-6.1-terra", "dev/fixture"]
     assert sent == expected[: 1 if fail == 401 else budget]
     assert (result["state"] == "RENDERED") == (len(sent) == 3)
@@ -469,7 +470,7 @@ def test_authenticated_captions_keep_prepared_description(tmp_path, monkeypatch,
     monkeypatch.setenv("BILIBILI_SESSDATA", "fixture")
     monkeypatch.setenv("VREPORT_MODEL", "codex-gpt-6.2-sol")
     monkeypatch.setattr(config, "login", lambda: "test")
-    monkeypatch.setattr(providers, "codex", fake(None))
+    monkeypatch.setattr(providers, "codex", fake)
     prepared = source()
     prepared["snapshot"]["sources"] = {"subtitle_track": {"status": "ABSENT", "count": 0}}
     monkeypatch.setattr(pipeline, "fetch_subtitles",
@@ -502,24 +503,7 @@ def test_foreign_material_or_unintelligible(tmp_path, monkeypatch, clear):
         )
 
     monkeypatch.setattr(providers.api, "responses", lambda *args, **kwargs: respond)
-    spec = config.selection("gpt-6.2-sol", "high", provider=config.RESPONSES)
-    route = models.Route(
-        primary=config.profile(config.RESPONSES, "gpt-6.2-sol"),
-        fallback=config.profile(config.RESPONSES, "gpt-6.1-terra"),
-        standby=None,
-    )
-    with scope.bind(route):
-        run = pipeline.create_run(
-            tmp_path,
-            URL,
-            runtime_name="next",
-            transcript_mode="auto",
-            prepared_source=material,
-            hosted=True,
-            model_selection=spec,
-            next_fallback=dict(spec, model="gpt-6.1-terra", thinking="medium"),
-        )
-        result = pipeline.generate(run, render_image=False)
+    run, result, _ = run_with_fallback(tmp_path, material)
     assert len(calls) == 1, result
     if clear:
         assert result["state"] == "RENDERED", result

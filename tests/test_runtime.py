@@ -98,6 +98,17 @@ def test_direct_guard(tmp_path):
         run(tmp_path, [D], native=True, model="gpt-6-luna", video=tmp_path / "v")
 
 
+def test_native_agent_rejects_transcript_before_provider_call(tmp_path):
+    def unexpected(*args):
+        pytest.fail("mixed input must not reach provider")
+
+    session = Session(tmp_path / "agent", unexpected, ASTRA, "low", provider="openai-responses",
+                      native=True, strategy="agent")
+    with pytest.raises(ValueError, match="直读不可混入转写"):
+        session.run(T, video=tmp_path / "source.mp4")
+    assert session.calls == []
+
+
 def test_native(tmp_path, monkeypatch):
     monkeypatch.setattr(media, "duration", lambda p: 250)
     monkeypatch.setattr(media, "clips", lambda *args: [{"type": "input_audio"}])

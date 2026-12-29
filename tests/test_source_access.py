@@ -1,6 +1,7 @@
 import json
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from yt_dlp.cookies import YoutubeDLCookieJar
 
@@ -39,12 +40,35 @@ def test_preflight_never_uses_configured_browser_or_cookie(monkeypatch):
     monkeypatch.setenv("BILIBILI_SUBTITLE_BROWSER", "edge")
     monkeypatch.setattr(source_access, "read_platform_cookies",
                         lambda *a, **kw: pytest.fail("preflight must be anonymous"))
-    monkeypatch.setattr(source_access, "inspect_source", lambda *a, **kw: (
-        {"title": "Test", "duration_ms": 1000, "sources": {
-            "subtitle_track": {"status": "READY", "count": 1, "body": [{"content": "private"}]},
-        }}, YoutubeDLCookieJar(), "READY", "SKIPPED",
-    ))
+    monkeypatch.setattr("video_report_agent.bilibili_subtitles.read_sessdata",
+                        lambda *a: pytest.fail("anonymous preflight must not read SESSDATA"))
+    monkeypatch.setattr(source_access.YoutubeDL, "extract_info",
+                        lambda *a, **kw: pytest.fail("unexpected media fallback"))
+    requests = []
+
+    def respond(self, request, **kwargs):
+        requests.append(request)
+        path = request.url.path
+        if path == "/x/web-interface/view":
+            data = dict(bvid="BV1aTtb6uE7d", aid=1, title="Test", pages=[dict(cid=2, duration=1)])
+        elif path.endswith("/nav"):
+            data = dict(isLogin=False, wbi_img=dict(img_url="a" * 32, sub_url="b" * 32))
+        elif path.endswith("/wbi/v2"):
+            track = dict(id=1, lan="ai-zh", subtitle_url="https://aisubtitle.hdslb.com/test")
+            data = dict(aid=1, cid=2, subtitle=dict(subtitles=[track]))
+        elif path.endswith("/subtitle/web/view"):
+            return httpx.Response(200, request=request, content=b"\x0a\x00")
+        else:
+            assert request.url.host == "aisubtitle.hdslb.com"
+            body = [{"from": 0, "to": 1, "content": "private"}]
+            return httpx.Response(200, request=request, json={"body": body})
+        return httpx.Response(200, request=request, json={"code": 0, "data": data})
+
+    monkeypatch.setattr(httpx.Client, "send", respond)
     result = source_access.preflight_source("BV1aTtb6uE7d")
+    assert result["subtitles"]["bilibili_ai"]["count"] == 1
+    assert any(r.url.host == "aisubtitle.hdslb.com" for r in requests)
+    assert all("cookie" not in r.headers for r in requests)
     assert result["available"] and "private" not in json.dumps(result)
 
 
@@ -176,14 +200,18 @@ def test_original_requires_live_audio_and_video(monkeypatch, duration, tracks, r
     monkeypatch.setattr(source_access.YoutubeDL, "extract_info",
                         lambda *a, **kw: dict(duration=duration, formats=formats))
 
+    probes = []
+
     def probe(self, request):
-        assert duration <= 6000
+        probes.append(request.url)
         stream = BytesIO(b"sample")
         stream.headers = {"Content-Type": "text/html" if "broken" in request.url else "video/mp4"}
         return stream
 
     monkeypatch.setattr(source_access.YoutubeDL, "urlopen", probe)
     data = source_access.prepare_source_result("BV1aTtb6uE7d", original=True)
+    if duration > 6000:
+        assert probes == []
     assert data["public"]["available"] is ready
     assert bool(data["material"]) is ready
     if ready:

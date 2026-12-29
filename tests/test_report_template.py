@@ -188,8 +188,6 @@ def test_bar_component_renders_visible_fills_at_declared_ratios(width):
 
 
 def test_brief_template_fills_shared_delivery_contract(tmp_path):
-    from video_report_agent.report_content import fill_video_description
-
     brief = TEMPLATE.with_name("brief-report-template.html").read_text()
     rendered = brief
     for name, value in {
@@ -214,8 +212,6 @@ def test_brief_template_fills_shared_delivery_contract(tmp_path):
 
 def test_relation_components_keep_long_content_visible_in_export(tmp_path):
     """Real CSP/export path, long labels, an omitted unit label and print."""
-    import re
-
     from video_report_agent.report_image import render_report_image
     template = TEMPLATE.read_text()
     body = re.search(r'<!-- Standard 关系组件示例：(.*?)-->', template, re.S).group(1)

@@ -246,12 +246,16 @@ def test_flag_defaults_off_and_term_documents_capture_without_cache_identity_cha
     execution = store.claim_run(run.name)
     (run / "transcript.md").write_text("[unit-1 | 0–1s] 原文")
     prepare_term_correction(run, metadata)
+    names = {"source-context.json", "term-review.json", "transcript.corrected.md"}
+    assert names <= set(TERM_DOCUMENTS)
+    expected = {name: (run / name).read_text() for name in names}
     store.capture(run, execution)
-    assert set(TERM_DOCUMENTS) <= store.documents(run.name).keys()
-    for name in TERM_DOCUMENTS:
+    saved = store.documents(run.name)
+    assert {name: saved[name] for name in names} == expected
+    for name in names:
         (run / name).unlink()
     store.export(run.name)
-    assert all((run / name).exists() for name in TERM_DOCUMENTS)
+    assert {name: (run / name).read_text() for name in names} == expected
 
 
 @pytest.mark.parametrize("enabled", [False, True])

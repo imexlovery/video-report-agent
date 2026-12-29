@@ -3,11 +3,10 @@ import os
 import time
 
 import pytest
-from storage_fixtures import import_fixtures
+from storage_fixtures import asr_data, import_fixtures, manifest
 
 from video_report_agent import pipeline
 from video_report_agent.retention import cleanup_cancelled_run, cleanup_media
-from video_report_agent.transcript_foundation import FUSION_VERSION, NORMALIZER_VERSION
 
 sql_cleanup_media, sql_cleanup_cancelled = cleanup_media, cleanup_cancelled_run
 
@@ -50,14 +49,7 @@ def make_run(root, name, state="RENDERED", age=0):
 def complete_transcript(run):
     metadata = {"video_id": "test", "asr_backend": "test", "asr_model": "test"}
     pipeline.write_json(run / "input.json", metadata)
-    pipeline.write_json(
-        run / "asr.json",
-        {
-            "segments": [
-                {"ordinal": 0, "start_ms": 0, "end_ms": 1000, "text": "text", "words": []},
-            ]
-        },
-    )
+    pipeline.write_json(run / "asr.json", asr_data("text"))
     (run / "canonical-transcript.jsonl").write_text(
         json.dumps(
             {
@@ -69,18 +61,7 @@ def complete_transcript(run):
         )
         + "\n"
     )
-    pipeline.write_json(
-        run / "transcript-manifest.json",
-        {
-            "status": "READY",
-            "video_id": "test",
-            "transcript_mode": "asr-only",
-            "normalizer_version": NORMALIZER_VERSION,
-            "fusion_version": FUSION_VERSION,
-            "canonical_unit_count": 1,
-            "artifacts": {"canonical_transcript": "canonical-transcript.jsonl"},
-        },
-    )
+    pipeline.write_json(run / "transcript-manifest.json", manifest(metadata["video_id"]))
 
 
 @pytest.mark.parametrize("state", ["RENDERED", "FAILED", "CANCELLED"])
@@ -125,7 +106,6 @@ def test_recent_media_kept_even_with_complete_transcript(tmp_path, monkeypatch, 
 
 def test_active_media_and_disabled_age_limit_are_preserved(tmp_path, monkeypatch):
     monkeypatch.setenv("MEDIA_KEEP_LAST", "0")
-    monkeypatch.setenv("MEDIA_MAX_AGE_DAYS", "7")
     active = make_run(tmp_path, "active", "TRANSCRIBING", age=400)
     old = make_run(tmp_path, "old", age=8)
     monkeypatch.setenv("MEDIA_MAX_AGE_DAYS", "0")
@@ -150,27 +130,9 @@ def test_cancel_keeps_reusable_inputs_and_removes_partial_outputs(tmp_path):
     unit = {"unit_id": "unit-1", "start_ms": 0, "end_ms": 1000, "canonical_text": "text"}
     (run / "canonical-transcript.jsonl").write_text(json.dumps(unit) + "\n")
     (run / "source-text-events.jsonl").write_text("{}\n")
-    pipeline.write_json(
-        run / "asr.json",
-        {"segments": [{"ordinal": 0, "start_ms": 0, "end_ms": 1000, "text": "text", "words": []}]},
-    )
+    pipeline.write_json(run / "asr.json", asr_data("text"))
     (run / "transcript.md").write_text("text")
-    pipeline.write_json(
-        run / "transcript-manifest.json",
-        {
-            "status": "READY",
-            "video_id": metadata["video_id"],
-            "transcript_mode": "asr-only",
-            "normalizer_version": NORMALIZER_VERSION,
-            "fusion_version": FUSION_VERSION,
-            "canonical_unit_count": 1,
-            "artifacts": {
-                "canonical_transcript": "canonical-transcript.jsonl",
-                "source_text_events": "source-text-events.jsonl",
-                "transcript_manifest": "transcript-manifest.json",
-            },
-        },
-    )
+    pipeline.write_json(run / "transcript-manifest.json", manifest(metadata["video_id"], full=True))
     for name in ("audio.wav", "report.html", "report.png", "pi.events.jsonl", "asr-task.json"):
         (run / name).write_text("partial")
     (run / "sessions").mkdir()
@@ -230,10 +192,7 @@ def test_cancel_keeps_completed_asr_before_transcript_is_ready(tmp_path):
     )
     (run / "audio.wav").write_bytes(b"audio")
     pipeline.write_json(run / "status.json", {"state": "CANCELLED"})
-    pipeline.write_json(
-        run / "asr.json",
-        {"segments": [{"ordinal": 0, "start_ms": 0, "end_ms": 1000, "text": "text", "words": []}]},
-    )
+    pipeline.write_json(run / "asr.json", asr_data("text"))
     (run / "canonical-transcript.jsonl").write_text("")
 
     cleanup_cancelled_run(run)

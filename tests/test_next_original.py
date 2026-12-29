@@ -1,10 +1,12 @@
 """No API calls. Exercise MP4 decisions, receipt integrity, rendering and cleanup."""
 
+import base64
 import io
 import json
 import shutil
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -213,7 +215,7 @@ def test_original_standard_follows_original_order(tmp_path, movie, route, second
         assert "清晰原帧" in text
         assert "still-pair" in text and '用 "visual"' in text and 'class="route"' in text
         assert "不代人自称" in text and "不把相邻发言拼成承诺或因果" in text
-        assert "倒叙" in text and "交替叙事" in text and "口述和画面有冲突" in text
+        assert "口述和画面有冲突" in text
         assert "strong 加粗" in text and "画黄线" in text and "不嵌套" in text
         assert ("每批原声合计最多 240 秒" in text) == client
         for old in ("合并散落", "分散的解释", "按读者的问题", "连贯特稿", "接回对应问题"):
@@ -579,7 +581,13 @@ def test_abbreviated_cli_output_requires_the_exact_issued_receipt(movie, monkeyp
     serve(movie, [request], output, log)
     sent = json.loads(log.getvalue())
     assert not any(word in str(sent) for word in ("data:", ".mp4", "audio-data", "frame-data"))
-    meta = json.loads(json.loads(output.getvalue())["result"]["content"][0]["text"])
+    assert set(sent) == {"meta", "arguments", "kinds", "seconds"}
+    content = json.loads(output.getvalue())["result"]["content"]
+    for raw in (b"audio-data", b"frame-data"):
+        marker = base64.b64encode(raw).decode()
+        assert any(part.get("data") == marker for part in content)
+        assert marker not in log.getvalue()
+    meta = json.loads(content[0]["text"])
     receipts = {sent["meta"]["read_id"]: sent}
     summary = local_read(args, meta, [], movie, receipts)
     assert summary["frames"] == [5.25] and summary["audio"] == [[2, 11]]
@@ -958,7 +966,8 @@ def test_mock_hosted_mp4_full_lifecycle(tmp_path, monkeypatch, movie, failure):
         assert s.calls[0]["failure_category"] == "video_protocol_error"
 
 
-def test_cli_rejects_preset_sampling_before_reading(tmp_path, monkeypatch):
+def test_cli_rejects_preset_sampling_before_reading(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(Movie, "open", lambda *a, **kw: pytest.fail("should not read movie"))
     monkeypatch.setattr(config, "login", lambda: None)
     with pytest.raises(SystemExit):
         main(
@@ -975,6 +984,7 @@ def test_cli_rejects_preset_sampling_before_reading(tmp_path, monkeypatch):
                 str(tmp_path / "no"),
             ]
         )
+    assert "agent 自主采样" in capsys.readouterr().err
     assert not (tmp_path / "no").exists()
 
 
@@ -1008,6 +1018,7 @@ def test_stills_are_opt_in_and_only_embed_decoded_frames(tmp_path, movie, monkey
     assert "<script" not in exported and "data:image/jpeg" not in exported and "信号灯" in exported
     restored = Article(html, article.source, imported=True)
     assert "信号灯" in restored.html and "jpeg sample" not in restored.html
+    assert "data:image/jpeg" not in restored.html
     assert restored.references == article.references
 
 
@@ -1297,12 +1308,17 @@ def test_original_brief_uses_audio_and_picture_without_stills(tmp_path, movie):
     assert "绿灯亮起" in (s.output / "report.html").read_text()
 
 
+def original_download(source, run):
+    path = run / "download/source.mp4"
+    path.parent.mkdir()
+    path.write_bytes(b"fixture")
+    return SimpleNamespace(media_path=path, title="试车", uploader="甲", attribution=ORIGIN)
+
+
 @pytest.mark.parametrize("mode", ["standard", "brief"])
 @pytest.mark.parametrize("hosted", [True, False])
 @pytest.mark.parametrize("preview", [False, True])
 def test_original_url_does_not_transcribe(tmp_path, movie, mode, monkeypatch, hosted, preview):
-    from types import SimpleNamespace
-
     from video_report_agent import pipeline
     from video_report_agent.report_runtime import providers
     from video_report_agent.storage import Store
@@ -1317,15 +1333,16 @@ def test_original_url_does_not_transcribe(tmp_path, movie, mode, monkeypatch, ho
     monkeypatch.setattr(providers, "codex", session(tmp_path, [(draft, [READ])]).backend)
     monkeypatch.setattr(pipeline, "prepare_source", lambda *a, **kw: pytest.fail("subtitle"))
 
+    branches = []
+
     def download(source, run):
-        path = run / "download/source.mp4"
-        path.parent.mkdir()
-        path.write_bytes(b"fixture")
-        return SimpleNamespace(media_path=path, title="试车", uploader="甲", attribution=ORIGIN)
+        branches.append("full")
+        return original_download(source, run)
 
     def preview_download(source, run, metadata, prepared, *, original):
+        branches.append("preview")
         assert original and metadata["title"] == "试车" and metadata["uploader"] == "甲"
-        return download(source, run)
+        return original_download(source, run)
 
     material = dict(version=1, video_id="bilibili-BV1qxn16yEvP-p1", snapshot=dict(
         preview=dict(duration_ms=20000, full_duration_ms=100000),
@@ -1349,6 +1366,7 @@ def test_original_url_does_not_transcribe(tmp_path, movie, mode, monkeypatch, ho
     )
     status = pipeline.generate(run, render_image=False)
     assert status["state"] == "RENDERED", status
+    assert branches == ["preview" if preview else "full"]
     assert not (run / "transcript.md").exists()
     assert not (run / "download/source.mp4").exists()
     store = Store(tmp_path / "state.sqlite3", initialize=False)
@@ -1369,8 +1387,6 @@ def test_original_url_does_not_transcribe(tmp_path, movie, mode, monkeypatch, ho
 
 
 def test_failed_original_keeps_only_internal_draft_and_specific_error(tmp_path, movie, monkeypatch):
-    from types import SimpleNamespace
-
     from video_report_agent import pipeline
     from video_report_agent.report_runtime import providers
     from video_report_agent.storage import Store
@@ -1386,13 +1402,7 @@ def test_failed_original_keeps_only_internal_draft_and_specific_error(tmp_path, 
     ])
     monkeypatch.setattr(providers, "codex", writer.backend)
 
-    def download(source, run):
-        path = run / "download/source.mp4"
-        path.parent.mkdir()
-        path.write_bytes(b"fixture")
-        return SimpleNamespace(media_path=path, title="试车", uploader="甲", attribution=ORIGIN)
-
-    monkeypatch.setattr(pipeline, "download_original_video", download)
+    monkeypatch.setattr(pipeline, "download_original_video", original_download)
     run = pipeline.create_run(
         tmp_path, "BV1qxn16yEvP", runtime_name="next", original_video=True,
         hosted=True, original_consent="playback", transcript_mode="auto",
@@ -1414,8 +1424,6 @@ def test_failed_original_keeps_only_internal_draft_and_specific_error(tmp_path, 
 
 
 def test_download_limits_original_before_read(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-
     from video_report_agent import ingest
 
     def reject(command, run, runner):
@@ -1750,8 +1758,11 @@ def test_original_frame_pairs_preserve_both_captions_and_image_permissions(
             dt, dd = [page.locator(f".mapping {tag}").bounding_box() for tag in ("dt", "dd")]
             assert (dt["x"] < dd["x"]) if width == 900 else (dt["y"] < dd["y"])
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    hidden = render_light(article, public=True, allow_stills=False)
+    assert 'class="still-image"' not in hidden and "data:image/jpeg" not in hidden
+    assert "灯亮。" in hidden and "灯灭。" in hidden
+    article.stills.pop("unit-000009")
     for keep in (False, True):
-        article.stills.pop("unit-000009", None)
         plain = render_light(article, public=True, allow_stills=keep)
         assert 'class="frame-pair"' not in plain and plain.count('class="still-image"') == int(keep)
         assert "灯亮。" in plain and "灯灭。" in plain

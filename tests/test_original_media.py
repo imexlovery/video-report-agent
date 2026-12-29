@@ -59,36 +59,25 @@ def test_muxed_vertical_and_uncertain_sizes():
     assert Watch().width == 1600 and Watch(width=640).width == 640
 
 
-@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs FFmpeg")
-def test_real_segment_and_compression(tmp_path, monkeypatch):
-    path = tmp_path / "source.mp4"
+def make_movie(path, video, audio, seconds, keyframe_interval, options):
     subprocess.run(
         [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=s=1280x720:r=15",
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=frequency=440",
-            "-t",
-            "14",
-            "-g",
-            "15",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "ultrafast",
-            "-c:a",
-            "aac",
-            path,
+            "ffmpeg", "-v", "error",
+            "-f", "lavfi", "-i", video,
+            "-f", "lavfi", "-i", audio,
+            "-t", str(seconds),
+            "-c:v", "libx264", "-g", str(keyframe_interval), *options,
+            "-c:a", "aac", path,
         ],
         check=True,
     )
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs FFmpeg")
+def test_real_segment_and_compression(tmp_path, monkeypatch):
+    path = tmp_path / "source.mp4"
+    make_movie(path, "testsrc2=s=1280x720:r=15", "sine=frequency=440", 14, 15,
+               ["-preset", "ultrafast"])
     movie = Movie.open(path)
     limit = round(path.stat().st_size * 0.68)
     monkeypatch.setattr(upload_media, "TARGET_BYTES", limit)
@@ -351,33 +340,7 @@ def test_long_small_file_uses_bounded_parts_and_keeps_timeline(tmp_path):
     from video_report_agent.report_runtime.original import Original
 
     path = tmp_path / "long.mp4"
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "color=s=160x90:r=2",
-            "-f",
-            "lavfi",
-            "-i",
-            "anullsrc=r=8000:cl=mono",
-            "-t",
-            "2365",
-            "-c:v",
-            "libx264",
-            "-g",
-            "10",
-            "-bf",
-            "0",
-            "-c:a",
-            "aac",
-            path,
-        ],
-        check=True,
-    )
+    make_movie(path, "color=s=160x90:r=2", "anullsrc=r=8000:cl=mono", 2365, 10, ["-bf", "0"])
     movie = Movie.open(path)
     for hosted in (False, True):
         source = Original(movie, hosted)

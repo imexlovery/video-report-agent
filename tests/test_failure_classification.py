@@ -50,17 +50,39 @@ def test_asr_http_diagnostics_are_safe(tmp_path, monkeypatch, http, code, expect
 
 
 
+@pytest.mark.parametrize("stage", ["reuse_download", "transcribe_audio"])
+def test_pipeline_persists_public_asr_error(tmp_path, monkeypatch, stage):
+    from video_report_agent import pipeline
 
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "fixture-only")
+    run = pipeline.create_run(tmp_path, "BV1aTtb6uE7d", asr_backend="paraformer",
+                              asr_model="paraformer-v2")
+    monkeypatch.setenv("ASR_BACKEND", "mlx")
+    calls = []
 
+    def download(source, workspace, **kwargs):
+        path = workspace / "download/source.wav"
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b"fixture")
+        return SimpleNamespace(media_path=path, title="示例", uploader="甲", attribution="来源")
 
-def test_pipeline_persists_public_asr_error(tmp_path, monkeypatch):
-    from video_report_agent.pipeline import create_run, generate
-    run = create_run(tmp_path, 'BV1aTtb6uE7d')
+    def extract(source, output):
+        output.write_bytes(b"fixture")
+        return SimpleNamespace(path=output, probe=SimpleNamespace(duration_ms=1000))
+
     def fail(*args, **kwargs):
-        raise CloudAsrError('submit', 'HTTP request rejected', http_status=400,
-                            provider_code='Arrearage')
-    monkeypatch.setattr('video_report_agent.pipeline.reuse_download', fail)
-    status = generate(run)
+        calls.append(kwargs)
+        raise CloudAsrError("submit", "HTTP request rejected", http_status=400,
+                            provider_code="Arrearage")
+
+    monkeypatch.setattr(pipeline, "download_bilibili_video", download)
+    monkeypatch.setattr(pipeline, "extract_audio", extract)
+    monkeypatch.setattr(pipeline, stage, fail)
+    status = pipeline.generate(run)
+    assert len(calls) == 1
+    if stage == "transcribe_audio":
+        assert calls[0]["backend"] == "paraformer"
+        assert calls[0]["model"] == "paraformer-v2"
     assert status['error_code'] == 'ASR_BILLING_UNAVAILABLE'
     assert status['http_status'] == 400
     assert status['provider_code'] == 'Arrearage'
