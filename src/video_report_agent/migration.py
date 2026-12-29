@@ -1,19 +1,12 @@
 """Explicit offline import of legacy run materials; never used by online queries."""
 
-import json
 import time
 from pathlib import Path
 
-from .reuse import cache_key, valid_asr_payload, validated_transcript
-from .storage import TERMINAL, TEXT_FILES, Store, encode
-
-
-def read_json(path):
-    try:
-        payload = json.loads(path.read_text())
-        return payload if isinstance(payload, dict) else {}
-    except (OSError, ValueError):
-        return {}
+from .retention import MEDIA_SUFFIXES
+from .reuse import cache_key, transcript_documents, valid_asr_payload, validated_transcript
+from .run_files import read_object as read_json
+from .storage import ASR_CHECKPOINTS, TERMINAL, TEXT_FILES, Store, encode
 
 
 def inventory(root):
@@ -54,7 +47,7 @@ def import_run(store: Store, source: Path, *, workspace=None):
     metadata = read_json(source / "input.json")
     status = read_json(source / "status.json")
     status.setdefault("run_id", source.name)
-    names = list(TEXT_FILES)
+    names = [*TEXT_FILES, *ASR_CHECKPOINTS]
     if metadata.get("subtitle_file"):
         names.append(metadata["subtitle_file"])
     names.extend(
@@ -120,19 +113,7 @@ def import_run(store: Store, source: Path, *, workspace=None):
         media = [
             path
             for path in (source / "download").glob("source.*")
-            if path.suffix
-            in {
-                ".mp4",
-                ".m4a",
-                ".webm",
-                ".opus",
-                ".mp3",
-                ".ogg",
-                ".aac",
-                ".flac",
-                ".wav",
-                ".mkv",
-            }
+            if path.suffix in MEDIA_SUFFIXES
             and path.is_file()
             and path.stat().st_size
         ]
@@ -155,7 +136,11 @@ def import_run(store: Store, source: Path, *, workspace=None):
             asr = read_json(source / "asr.json")
             for kind, valid, payload in (
                 ("asr", valid_asr_payload(asr), {"asr": asr}),
-                ("transcript", bool(validated), {"documents": documents, "metadata": metadata}),
+                (
+                    "transcript",
+                    bool(validated),
+                    {"documents": transcript_documents(documents), "metadata": metadata},
+                ),
                 (
                     "download",
                     bool(media) and bool(documents.get("download/source.info.json")),

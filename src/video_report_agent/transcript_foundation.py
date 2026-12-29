@@ -16,7 +16,7 @@ import re
 import subprocess
 import tempfile
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
@@ -29,7 +29,7 @@ from video_report_agent.audio import probe_media_duration_ms
 
 TRANSCRIPT_SCHEMA_VERSION = "visual-report-transcript-foundation.v1"
 NORMALIZER_VERSION = "nfkc-whitespace-punctuation-opencc-t2s.v1"
-FUSION_VERSION = "local-span-fusion.v1"
+FUSION_VERSION = "local-span-fusion.v2"
 OCR_VERSION = "rapidocr-ppocrv6-small-onnxruntime.v1"
 OCR_ENGINE = "onnxruntime"
 OCR_DETECTION_MODEL = "PP-OCRv6-small"
@@ -227,10 +227,6 @@ class TranscriptBuild:
     manifest: TranscriptManifest
 
 
-def _opencc_simplify(value: str) -> str:
-    return _opencc_converter().convert(value)
-
-
 @lru_cache(maxsize=1)
 def _opencc_converter() -> Any:
     try:
@@ -262,7 +258,7 @@ def _presentation_text(value: str) -> str:
 def normalize_text(value: str) -> str:
     """Return closed comparison text; no lexical content is generated."""
 
-    return _opencc_simplify(_presentation_text(value))
+    return _opencc_converter().convert(_presentation_text(value))
 
 
 def parse_roi(value: object) -> tuple[float, float, float, float]:
@@ -301,8 +297,6 @@ def roi_pixel_bounds(
     top = max(0, min(height - 1, math.floor(height * y1)))
     right = max(left + 1, min(width, math.ceil(width * x2)))
     bottom = max(top + 1, min(height, math.ceil(height * y2)))
-    if right <= left or bottom <= top:
-        raise OcrError("ROI does not contain any pixels")
     return left, top, right, bottom
 
 
@@ -579,16 +573,7 @@ def _identify_ocr_samples(samples: Sequence[_OcrSample]) -> list[_OcrSample]:
     identified: list[_OcrSample] = []
     for index, sample in enumerate(ordered, start=1):
         candidate_id = sample.candidate_id or f"ocr-frame-{index:06d}"
-        identified.append(
-            _OcrSample(
-                timestamp_ms=sample.timestamp_ms,
-                frame_path=sample.frame_path,
-                text=sample.text,
-                normalized_text=sample.normalized_text,
-                confidence=sample.confidence,
-                candidate_id=candidate_id,
-            )
-        )
+        identified.append(replace(sample, candidate_id=candidate_id))
     return identified
 
 
@@ -601,12 +586,11 @@ def _consensus_for_group(
     clusters: list[list[_OcrSample]] = []
     representatives: list[_OcrSample] = []
     for sample in considered:
-        matching = [
-            (index, _similarity(sample.normalized_text, representative.normalized_text))
-            for index, representative in enumerate(representatives)
-            if _similarity(sample.normalized_text, representative.normalized_text)
-            >= OCR_TEXT_SIMILARITY_THRESHOLD
-        ]
+        matching = []
+        for index, representative in enumerate(representatives):
+            score = _similarity(sample.normalized_text, representative.normalized_text)
+            if score >= OCR_TEXT_SIMILARITY_THRESHOLD:
+                matching.append((index, score))
         if not matching:
             clusters.append([sample])
             representatives.append(sample)
@@ -981,11 +965,11 @@ def parse_subtitle_file(path: Path) -> list[SourceTextEvent]:
     return events
 
 
-def _subtitle_name_score(path: Path) -> tuple[int, str]:
+def _subtitle_sort_key(path: Path) -> tuple[int, str]:
     name = path.name.lower()
     chinese = any(token in name for token in ("zh", "chi", "zho", "chs", "中文", "简中", "繁中"))
     english = any(token in name for token in ("en", "eng", "英文"))
-    return (2 if chinese else (0 if not english else -1), name)
+    return (0 if chinese else 2 if english else 1, name)
 
 
 def select_subtitle_file(paths: Iterable[Path]) -> Path | None:
@@ -995,7 +979,7 @@ def select_subtitle_file(paths: Iterable[Path]) -> Path | None:
             for path in paths
             if path.is_file() and path.suffix.lower() in SUPPORTED_SUBTITLE_SUFFIXES
         ),
-        key=lambda path: (-_subtitle_name_score(path)[0], _subtitle_name_score(path)[1]),
+        key=_subtitle_sort_key,
     )
     return candidates[0] if candidates else None
 
@@ -1037,15 +1021,14 @@ def _probe_subtitle_streams(
     )
 
 
-def _stream_language_score(stream: dict[str, Any]) -> tuple[int, str]:
+def _stream_is_chinese(stream: dict[str, Any]) -> bool:
     tags = stream.get("tags")
     tags = tags if isinstance(tags, dict) else {}
     language = str(tags.get("language", "")).lower()
     title = str(tags.get("title", "")).lower()
-    chinese = any(
+    return any(
         token in f"{language} {title}" for token in ("zh", "chi", "zho", "中文", "简", "繁")
     )
-    return (2 if chinese else 0, f"{language}:{title}")
 
 
 def discover_subtitle_source(
@@ -1091,15 +1074,10 @@ def discover_subtitle_source(
         return SubtitleDiscovery(status="FAILED", warning="SUBTITLE_DISCOVERY_FAILED")
     if not streams:
         return SubtitleDiscovery(status="ABSENT", warning="SUBTITLE_ABSENT")
-    ordered = sorted(
-        enumerate(streams),
-        key=lambda item: (
-            -_stream_language_score(item[1])[0],
-            item[0],
-            _stream_language_score(item[1])[1],
-        ),
+    # max preserves the first stream in each language preference group.
+    stream_position, selected = max(
+        enumerate(streams), key=lambda item: _stream_is_chinese(item[1])
     )
-    stream_position, selected = ordered[0]
     codec = str(selected.get("codec_name", "")).lower()
     suffix = SUPPORTED_SUBTITLE_CODECS.get(codec)
     if suffix is None:
@@ -1322,10 +1300,9 @@ def find_local_replacement(asr_text: str, candidate_text: str) -> list[dict[str,
     right = _presentation_text(candidate_text)
     if left == right:
         return []
-    opcodes = SequenceMatcher(None, left, right, autojunk=False).get_opcodes()
+    matcher = SequenceMatcher(None, left, right, autojunk=False)
+    opcodes = matcher.get_opcodes()
     changes = [index for index, opcode in enumerate(opcodes) if opcode[0] != "equal"]
-    if not changes:
-        return []
 
     groups: list[list[int]] = [[changes[0]]]
     for change_index in changes[1:]:
@@ -1368,8 +1345,8 @@ def find_local_replacement(asr_text: str, candidate_text: str) -> list[dict[str,
                 "unchanged_context": unchanged_context,
                 "left_context": left_start,
                 "right_context": len(left) - left_end,
-                "eligible_context": unchanged_context >= 4,
-                "candidate_similarity": _similarity(left, right),
+                "eligible_context": unchanged_context >= LOCAL_CONTEXT_MIN_CHARACTERS,
+                "candidate_similarity": matcher.ratio(),
             }
         )
     return spans
@@ -1411,11 +1388,7 @@ def _ocr_is_stable(event: SourceTextEvent) -> bool:
 def _ocr_frame_consensus_matches_span(
     asr_text: str, event: SourceTextEvent, target_span: dict[str, Any]
 ) -> bool:
-    """Require every retained consensus frame to support the same local diff.
-
-    This keeps a stable correction from borrowing confidence from an adjacent
-    insertion/deletion or another frame-level change in the same OCR sample.
-    """
+    """Require the same local change in at least two retained consensus frames."""
 
     raw_candidates = event.provenance.get("frame_candidates")
     if not isinstance(raw_candidates, list):
@@ -1430,58 +1403,23 @@ def _ocr_frame_consensus_matches_span(
         candidate_id not in candidates for candidate_id in candidate_ids
     ):
         return False
-    target_key = (
-        target_span["operation"],
-        target_span["asr_start"],
-        target_span["asr_end"],
-        normalize_text(target_span["candidate_span"]),
-    )
-    target_start = target_span["asr_start"]
-    target_end = target_span["asr_end"]
+
+    def span_key(span):
+        return (
+            span["operation"], span["asr_start"], span["asr_end"],
+            normalize_text(span["candidate_span"]),
+        )
+
+    target_key = span_key(target_span)
     target_support = 0
     for candidate_id in candidate_ids:
         candidate_text = candidates[candidate_id].get("observed_text")
         if not isinstance(candidate_text, str):
             return False
+        # find_local_replacement already groups nearby edits into one mixed span.
         spans = find_local_replacement(asr_text, candidate_text)
-        keys = tuple(
-            sorted(
-                (
-                    span["operation"],
-                    span["asr_start"],
-                    span["asr_end"],
-                    normalize_text(span["candidate_span"]),
-                )
-                for span in spans
-            )
-        )
-        if not keys or target_key not in keys:
-            continue
-        target_support += 1
-        target_contaminated = False
-        for span in spans:
-            span_key = (
-                span["operation"],
-                span["asr_start"],
-                span["asr_end"],
-                normalize_text(span["candidate_span"]),
-            )
-            if span_key == target_key:
-                continue
-            span_start = span["asr_start"]
-            span_end = span["asr_end"]
-            gap = (
-                target_start - span_end
-                if span_end <= target_start
-                else span_start - target_end
-                if target_end <= span_start
-                else 0
-            )
-            if gap < LOCAL_DIFF_SEPARATOR_MIN_CHARACTERS:
-                target_contaminated = True
-                break
-        if target_contaminated:
-            target_support -= 1
+        if any(span_key(span) == target_key for span in spans):
+            target_support += 1
     return target_support >= 2
 
 
@@ -1512,11 +1450,7 @@ def _span_is_eligible(
     asr_text: str | None = None,
     repeated_candidate_support: Mapping[str, int] | None = None,
 ) -> bool:
-    if (
-        not span["eligible_context"]
-        or span["unchanged_context"] < LOCAL_CONTEXT_MIN_CHARACTERS
-        or span["candidate_similarity"] < 0.60
-    ):
+    if not span["eligible_context"] or span["candidate_similarity"] < 0.60:
         return False
     asr_span = span["asr_span"]
     candidate_span = span["candidate_span"]
@@ -1665,33 +1599,32 @@ def _build_unit(
             for event in correction_candidates
             for span in find_local_replacement(asr_event.text, event.text)
         ]
-        accepted = [
-            (event, span)
-            for event, span in span_candidates
+        accepted = []
+        unresolved = []
+        proposals: dict[tuple[int, int], set[str]] = {}
+        for event, span in span_candidates:
             if _span_is_eligible(
                 event,
                 span,
                 asr_text=asr_event.text,
                 repeated_candidate_support=repeated_candidate_support,
-            )
-        ]
-        unresolved = [
-            _span_record(event, span)
-            for event, span in span_candidates
-            if not _span_is_eligible(
-                event,
-                span,
-                asr_text=asr_event.text,
-                repeated_candidate_support=repeated_candidate_support,
-            )
-            and span["eligible_context"]
-        ]
-        proposals: dict[tuple[int, int], set[str]] = {}
-        for _, span in accepted:
-            proposals.setdefault((span["asr_start"], span["asr_end"]), set()).add(
-                span["candidate_span"]
-            )
+            ):
+                accepted.append((event, span))
+                proposals.setdefault((span["asr_start"], span["asr_end"]), set()).add(
+                    span["candidate_span"]
+                )
+            elif span["eligible_context"]:
+                unresolved.append(_span_record(event, span))
+
         conflicting_ranges = {key for key, values in proposals.items() if len(values) > 1}
+        # Ranges are half-open. Track the farthest end so nested edits and
+        # chains of overlaps all remain unresolved, while adjacent edits survive.
+        furthest = None
+        for interval in sorted(proposals):
+            if furthest and interval[0] < furthest[1]:
+                conflicting_ranges.update((furthest, interval))
+            if not furthest or interval[1] > furthest[1]:
+                furthest = interval
         if conflicting_ranges:
             unresolved.extend(
                 _span_record(event, span, reason="conflicting_candidates")
@@ -1736,7 +1669,6 @@ def _build_unit(
             if base_source != "asr" or "bilibili_ai" in correction_sources:
                 provenance["canonical_text_source"] = "+".join(correction_sources)
                 resolution = f'{"+".join(correction_sources)}_corrected_{base_source}'
-            provenance["selected_source_event_ids"] = selected_source_ids
             accepted_spans = [
                 _span_record(event, span)
                 for event, span in sorted(accepted, key=lambda item: item[1]["asr_start"])
@@ -1762,19 +1694,11 @@ def _build_unit(
                 provenance["rejected_event_ids"] = [
                     candidate.event_id for candidate in rejected_ocr
                 ]
-        elif any(
-            event.source != "ocr" or event in stable_ocr_events
-            for event in candidate_events
-        ):
-            resolution = (
-                "unresolved"
-                if any(event.normalized_text != asr_norm for event in candidate_events)
-                else "sources_agree"
-            )
-            if resolution == "unresolved":
-                flags.append("UNRESOLVED")
-                if unresolved:
-                    provenance["unresolved_spans"] = unresolved
+        elif reliable_values:
+            resolution = "unresolved"
+            flags.append("UNRESOLVED")
+            if unresolved:
+                provenance["unresolved_spans"] = unresolved
         elif ocr_events:
             local_ocr_conflicts = [
                 (event, span)
@@ -1947,10 +1871,7 @@ def _event_sort_key(event: SourceTextEvent) -> tuple[int, int, int, str]:
 
 
 def _jsonl_rows(items: Iterable[BaseModel]) -> str:
-    return "".join(
-        json.dumps(item.model_dump(mode="json"), ensure_ascii=False, separators=(",", ":")) + "\n"
-        for item in items
-    )
+    return _jsonl_objects(item.model_dump(mode="json") for item in items)
 
 
 def _jsonl_objects(items: Iterable[dict[str, Any]]) -> str:

@@ -194,3 +194,25 @@ def test_short_share_validates_redirect(tmp_path, monkeypatch, short_host, desti
             create_run(tmp_path, value)
         assert not list(tmp_path.iterdir())
     assert calls == [(short_url, {"follow_redirects": False, "timeout": 10})]
+
+
+@pytest.mark.parametrize("command,entry", [
+    ("fetch-source", "source_access.acquire_source"),
+    ("fetch-douyin", "douyin.fetch_douyin_media"),
+    ("fetch-xiaohongshu", "xiaohongshu.fetch_xiaohongshu_media"),
+])
+def test_audio_extraction_failure_has_structured_output(tmp_path, monkeypatch, capsys, command,
+                                                       entry):
+    from video_report_agent import cli
+    from video_report_agent.audio import AudioExtractionError
+
+    def unavailable(*args, **kwargs):
+        raise AudioExtractionError("FFmpeg unavailable")
+
+    monkeypatch.setattr(cli, "load_dotenv", lambda *_: None)
+    monkeypatch.setattr("sys.argv", ["video-report", command, URL, "--output", str(tmp_path)])
+    monkeypatch.setattr("video_report_agent." + entry, unavailable)
+    assert cli.main() == 1
+    assert json.loads(capsys.readouterr().out) == {
+        "error": "AUDIO_EXTRACTION_ERROR", "message": "FFmpeg unavailable",
+    }

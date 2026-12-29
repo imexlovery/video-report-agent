@@ -911,3 +911,33 @@ def test_source_event_words_and_asr_only_manifest_are_preserved() -> None:
     assert events[0].provenance["word_timestamps"] == [{"word": "ASR"}]
     assert result.manifest.status == "READY"
     assert result.manifest.transcript_mode == "asr-only"
+
+
+@pytest.mark.parametrize(
+    "alternatives,expected,conflicts",
+    [
+        (["ABxyEFGHIJ", "ABCuvFGHIJ"], "ABCDEFGHIJ", 2),
+        (["ABCuvFGHIJ", "ABxyEFGHIJ", "ABCDEFGHzJ"], "ABCDEFGHzJ", 2),
+        (["ABxyEFGHIJ", "ABuvEFGHIJ"], "ABCDEFGHIJ", 2),
+        (["ABxyzEFGHIJ", "ABxyzEFGHIJ", "ABCDuvGHIJ"], "ABxyzuvGHIJ", 0),
+        (["ABxyEFGHIJ", "ABCuvFGHIJ", "ABCDzwGHIJ"], "ABCDEFGHIJ", 3),
+    ],
+)
+def test_subtitle_conflicts_preserve_independent_edits(alternatives, expected, conflicts):
+    unit = build_canonical_transcript(
+        video_id="demo",
+        duration_ms=10_000,
+        asr_events=[_event("asr", "anchor", "ABCDEFGHIJ")],
+        subtitle_events=[
+            _event("subtitle_track", f"sub-{i}", text) for i, text in enumerate(alternatives)
+        ],
+    ).canonical_units[0]
+
+    assert unit.canonical_text == expected
+    assert ("UNRESOLVED" in unit.flags) == bool(conflicts)
+    assert unit.provenance["selected_source_event_ids"] == [
+        f"sub-{i}" for i in range(conflicts, len(alternatives))
+    ]
+    assert [span["reason"] for span in unit.provenance.get("unresolved_spans", [])] == [
+        "conflicting_candidates"
+    ] * conflicts

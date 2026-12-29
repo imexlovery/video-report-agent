@@ -17,6 +17,8 @@ from .transcript import build_transcript
 
 def compare_asr(manifest_path: Path, runs: Path) -> Path:
     manifest = json.loads(manifest_path.read_text())
+    if not isinstance(manifest.get("clips"), list) or not manifest["clips"]:
+        raise ValueError("clips must be a non-empty list")
     run = runs.resolve() / ("asr-compare-" + uuid.uuid4().hex)
     run.mkdir(parents=True)
     configs, unavailable = {}, {}

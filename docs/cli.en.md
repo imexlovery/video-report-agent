@@ -130,6 +130,8 @@ uv run video-report preflight 'VIDEO_URL_OR_SHARE_TEXT'
 uv run video-report fetch-source 'VIDEO_URL_OR_SHARE_TEXT' --output .local/materials
 ```
 
+When audio extraction fails, `fetch-source`, `fetch-douyin` and `fetch-xiaohongshu` print JSON with `error` set to `AUDIO_EXTRACTION_ERROR` and a `message`, then exit with code 1.
+
 Bilibili short links on `b23.tv` and `bili2233.cn` are supported. `preflight` anonymously checks subtitle text or reads a small media range and returns `READY`, `LOGIN_REQUIRED` or `UNAVAILABLE`. `fetch-source` saves `source-material.json` in a per-video directory and extracts audio if no subtitles are available. It stops before ASR or report generation.
 
 `transcribe` and `generate` use the same acquisition path in automatic mode. If the platform explicitly requires login, run `fetch-source`, `transcribe` or `generate` on your computer with `--browser edge` or `--cookies LOCAL_FILE`. Manual source selection and visual enhancement are available only for Bilibili. Embedded callers enable `source_access=True`; login additionally requires `source_login=True` and execution-only `VIDEO_SOURCE_BROWSER` / `VIDEO_SOURCE_COOKIE_FILE` settings. Credentials are not persisted in run metadata.

@@ -121,7 +121,11 @@ def parse_web_tracks(data):
         for number, wire, track in _fields(message):
             if number != 3 or wire != 2:
                 continue
-            fields = {number: value for number, _, value in _fields(track)}
+            fields = {}
+            for number, wire, value in _fields(track):
+                if number in (3, 4, 5) and wire != 2:
+                    raise ValueError("invalid subtitle text field")
+                fields[number] = value
             if 3 in fields and 5 in fields:
                 tracks.append(
                     {
@@ -375,11 +379,9 @@ class BilibiliSubtitles:
                     str(t.get("lan", "")),
                 )
             )
-            result = {"status": "OFF", "count": 0}
             if not candidates:
-                result["status"] = (
-                    "LOGIN_REQUIRED" if not logged_in else "FAILED" if failures else "ABSENT"
-                )
+                status = "LOGIN_REQUIRED" if not logged_in else "FAILED" if failures else "ABSENT"
+                result = {"status": status, "count": 0}
             else:
                 for track in candidates:
                     result = {

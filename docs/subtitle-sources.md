@@ -60,6 +60,8 @@ BILIBILI_SUBTITLE_BROWSER=edge uv run video-report audit-subtitles \
 
 命令逐个查询，输出可获取状态、覆盖信息、字幕 Canonical Transcript，以及按一分钟时间窗排列的 AI/已有 ASR 文本，不新跑 ASR 或报告。时间窗边界可能造成表面差异，文本相似度也不是准确率；判定谁更准确时，应回查整份文本和原视频的声音或画面字幕，分别检查数字、术语、条件句和遗漏。
 
+`audit-subtitles` 会跳过无效地址和无法解析的短链，继续检查下一项。`results.json` 的失败记录包含从 1 开始的清单序号 `index` 和错误分类 `error_category`，`summary.json` 的失败数也包含这些样本。
+
 ## 接口依据
 
 Protobuf 字段结构参考 [bilibili-ai-subtitle](https://github.com/ccBilly-aipm/bilibili-ai-subtitle)（MIT）；同时核对已安装 yt-dlp 和 [bili-subtitle 协议笔记](https://github.com/ymt200120/bili-subtitle/blob/main/docs/PROTOCOL.md)中的签名及分 P 绑定。这些播放器接口不是承诺稳定的官方开放 API；实际可用性以返回的轨道及正文为准。

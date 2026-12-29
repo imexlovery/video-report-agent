@@ -193,3 +193,10 @@ def test_youtube_snapshot_retains_description():
         info={"id": ID, "duration": 10, "description": "原视频简介"},
     )
     assert result["description"] == "原视频简介"
+
+
+def test_youtube_duration_rejects_boolean():
+    source = validate_source_url(WATCH, allow_youtube=True)
+    with pytest.raises(UrlIngestError) as error:
+        youtube_subtitles.fetch_youtube_subtitles(source, info={"id": ID, "duration": True})
+    assert error.value.category == "VIDEO_DURATION_INVALID"

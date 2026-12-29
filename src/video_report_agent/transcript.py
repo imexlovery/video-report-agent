@@ -147,7 +147,6 @@ def build_transcript(
             ocr_events = []
     else:
         write_ocr_events = False
-        ocr_events = []
 
     build = build_canonical_transcript(
         video_id=manifest["video_id"],
@@ -202,8 +201,9 @@ def _build_selected(args, root, asr_path, duration_ms, metadata):
                 "path": Path(args.subtitle_file).name,
             }
         else:
-            item = snapshot["sources"].get(source, {"status": "ABSENT", "count": 0})
-            statuses[source] = {k: v for k, v in item.items() if k != "body"}
+            item = snapshot["sources"].get(source, {})
+            if source not in snapshot["sources"]:
+                statuses[source] = {"status": "ABSENT", "count": 0}
             groups[source] = [
                 SourceTextEvent(
                     event_id=f"{source}-{index:06d}",

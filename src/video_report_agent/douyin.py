@@ -6,25 +6,19 @@ import re
 import time
 import uuid
 from pathlib import Path
-from types import MethodType
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 
 import httpx
-from yt_dlp import YoutubeDL
-from yt_dlp.cookies import YoutubeDLCookieJar
 from yt_dlp.utils import DownloadError, ExtractorError
 
 from .ingest import DouyinSource, UrlIngestError
 from .platform_media import (
-    QuietLogger,
-    finish_acquisition,
-    metadata_for,
+    fetch_platform_media,
     platform_domain,
     read_platform_cookies,
-    save_subtitles,
 )
 
-_HOSTS = {"www.douyin.com", "douyin.com", "v.douyin.com", "www.iesdouyin.com"}
+DOUYIN_HOSTS = {"www.douyin.com", "douyin.com", "v.douyin.com", "www.iesdouyin.com"}
 _HOME = "https://www.douyin.com/"
 
 
@@ -37,7 +31,7 @@ def validate_douyin_url(value: str) -> DouyinSource:
         try:
             parsed = urlsplit(link)
             host = parsed.hostname
-            valid = parsed.scheme == "https" and host in _HOSTS and parsed.netloc == host
+            valid = parsed.scheme == "https" and host in DOUYIN_HOSTS and parsed.netloc == host
         except ValueError:
             valid = False
         if not valid:
@@ -138,32 +132,12 @@ def fetch_douyin_media(
     value: str, output: Path, *, browser: str | None = None, cookie_file: Path | None = None,
 ) -> dict:
     source = validate_douyin_url(value)
-    options = {
-        "quiet": True, "no_warnings": True, "logger": QuietLogger(),
-        "noplaylist": True, "cachedir": False, "socket_timeout": 10, "extractor_retries": 0,
-    }
-    cookies = YoutubeDLCookieJar()
-    auth_mode = "anonymous"
-    for attempt in range(2):
-        with YoutubeDL(options) as ydl:
-            ydl.cookiejar = cookies
-            extractor = ydl.get_info_extractor("Douyin")
-            extractor._real_extract = MethodType(extract_douyin, extractor)
-            try:
-                info = ydl.extract_info(source.canonical_url, download=False, ie_key="Douyin")
-            except DownloadError as exc:
-                if "PLATFORM_LOGIN_REQUIRED" in str(exc):
-                    if attempt == 0:
-                        cookies = read_douyin_cookies(browser, cookie_file)
-                        auth_mode = "cookie"
-                        continue
-                    raise UrlIngestError("LOGIN_REQUIRED", "抖音未接受当前登录态。") from None
-                raise UrlIngestError(
-                    "DOUYIN_UNAVAILABLE", "抖音未返回可用视频，请检查视频可访问性及平台请求校验。",
-                ) from None
-            metadata = metadata_for(source, info)
-            subtitles = save_subtitles(
-                ydl, info.get("subtitles") or {}, output.resolve() / source.video_id,
-                metadata["duration_ms"], original_language=info.get("language"),
-            )
-        return finish_acquisition(source, metadata, subtitles, cookies, output, auth_mode)
+    try:
+        return fetch_platform_media(
+            source, output, ie_key="Douyin", extract=extract_douyin,
+            read_cookies=lambda: read_douyin_cookies(browser, cookie_file),
+        )
+    except DownloadError:
+        raise UrlIngestError(
+            "DOUYIN_UNAVAILABLE", "抖音未返回可用视频，请检查视频可访问性及平台请求校验。",
+        ) from None

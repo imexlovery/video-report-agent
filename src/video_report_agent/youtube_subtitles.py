@@ -1,19 +1,15 @@
 """Anonymous YouTube metadata and subtitle acquisition for transcript-only runs."""
 
-import math
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlsplit
 
 from yt_dlp import YoutubeDL
 from yt_dlp.networking.exceptions import RequestError
 from yt_dlp.utils import DownloadError
 
-from .bilibili_subtitles import validate_cues
-from .ingest import MAX_VIDEO_SECONDS, UrlIngestError, YouTubeSource
-from .transcript_foundation import SubtitleParseError, parse_subtitle_file
-
-MAX_SUBTITLE_BYTES = 8 * 1024 * 1024
+from .ingest import UrlIngestError, YouTubeSource, validate_duration
+from .platform_media import MAX_SUBTITLE_BYTES as MAX_SUBTITLE_BYTES
+from .platform_media import parse_subtitle_cues, read_subtitle_text
+from .transcript_foundation import SubtitleParseError
 
 
 def _same_language(tag, language):
@@ -61,19 +57,7 @@ def _read_track(ydl, entries, duration_ms, *, automatic):
                     parsed.query, keep_blank_values=True,
                 )):
                     continue
-                with ydl.urlopen(url) as response:
-                    data = response.read(MAX_SUBTITLE_BYTES + 1)
-                if len(data) > MAX_SUBTITLE_BYTES:
-                    continue
-                with TemporaryDirectory() as directory:
-                    path = Path(directory) / f"track.{extension}"
-                    path.write_text(data.decode("utf-8-sig"), encoding="utf-8")
-                    events = parse_subtitle_file(path)
-                return validate_cues([
-                    {"from": event.start_ms / 1000, "to": event.end_ms / 1000,
-                     "content": event.text}
-                    for event in events
-                ], duration_ms)
+                return parse_subtitle_cues(read_subtitle_text(ydl, url), extension, duration_ms)
             except (RequestError, OSError, ValueError, SubtitleParseError):
                 continue
     return []
@@ -96,11 +80,7 @@ def fetch_youtube_subtitles(
                 raise UrlIngestError("YOUTUBE_UNAVAILABLE", "无法读取这个 YouTube 视频。") from None
         if not info or info.get("id") != source.external_id or info.get("is_live"):
             raise UrlIngestError("URL_INVALID", "请选择可以访问的 YouTube 单视频。")
-        duration = info.get("duration")
-        if not isinstance(duration, (int, float)) or not math.isfinite(duration) or duration <= 0:
-            raise UrlIngestError("VIDEO_DURATION_INVALID", "无法确认视频时长，不能处理此视频。")
-        if duration > MAX_VIDEO_SECONDS:
-            raise UrlIngestError("VIDEO_TOO_LONG", "单个视频最长支持 5 小时。")
+        duration = validate_duration(info.get("duration"))
         title = info.get("title") or source.external_id
         uploader = info.get("uploader") or info.get("channel") or "作者未记录"
         duration_ms = round(duration * 1000)

@@ -16,10 +16,11 @@ from yt_dlp.utils import DownloadError
 
 from .bilibili_preview import BiliBiliIE
 from .bilibili_subtitles import BilibiliSubtitles, SubtitleError
-from .douyin import extract_douyin, validate_douyin_url
+from .douyin import DOUYIN_HOSTS, extract_douyin, validate_douyin_url
 from .ingest import (
     BILIBILI_HOSTS,
     BILIBILI_SHORT_HOSTS,
+    YOUTUBE_HOSTS,
     BilibiliSource,
     DouyinSource,
     UrlIngestError,
@@ -30,7 +31,7 @@ from .ingest import (
     validate_source_url,
 )
 from .platform_media import QuietLogger, metadata_for, read_platform_cookies, save_subtitles
-from .xiaohongshu import extract_xiaohongshu, validate_xiaohongshu_url
+from .xiaohongshu import XIAOHONGSHU_HOSTS, extract_xiaohongshu, validate_xiaohongshu_url
 from .youtube_subtitles import fetch_youtube_subtitles
 
 
@@ -57,12 +58,11 @@ def resolve_source(value):
         raise UrlIngestError("URL_INVALID", "视频链接格式无效。") from None
     if host in BILIBILI_HOSTS or host in BILIBILI_SHORT_HOSTS:
         return validate_bilibili_url(link)
-    if host in {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"}:
+    if host in YOUTUBE_HOSTS:
         return validate_source_url(link, allow_youtube=True)
-    if host in {"douyin.com", "www.douyin.com", "v.douyin.com", "www.iesdouyin.com"}:
+    if host in DOUYIN_HOSTS:
         return validate_douyin_url(link)
-    if host in {"xiaohongshu.com", "www.xiaohongshu.com", "xhslink.com", "www.xhslink.com",
-                "xhslink.cn", "www.xhslink.cn"}:
+    if host in XIAOHONGSHU_HOSTS:
         return validate_xiaohongshu_url(link)
     raise UrlIngestError("URL_INVALID", "支持 B站、YouTube、抖音和小红书的单视频链接。")
 
@@ -80,18 +80,14 @@ class AccessLogger(QuietLogger):
 
 
 def _subtitle_snapshot(source, cookies, on_metadata=None):
-    if isinstance(source, BilibiliSource):
-        with httpx.Client(timeout=15, follow_redirects=False, headers={
-            "User-Agent": "Mozilla/5.0", "Referer": "https://www.bilibili.com/",
-        }) as client:
-            for cookie in cookies:
-                if cookie.name == "SESSDATA":
-                    client.cookies.set("SESSDATA", cookie.value, domain="api.bilibili.com")
-            with BilibiliSubtitles(client=client, authenticate=False) as subtitles:
-                return subtitles.fetch(source, first_available=True, on_metadata=on_metadata)
-    if isinstance(source, YouTubeSource):
-        return fetch_youtube_subtitles(source, cookies=cookies)
-    return None
+    with httpx.Client(timeout=15, follow_redirects=False, headers={
+        "User-Agent": "Mozilla/5.0", "Referer": "https://www.bilibili.com/",
+    }) as client:
+        for cookie in cookies:
+            if cookie.name == "SESSDATA":
+                client.cookies.set("SESSDATA", cookie.value, domain="api.bilibili.com")
+        with BilibiliSubtitles(client=client, authenticate=False) as subtitles:
+            return subtitles.fetch(source, first_available=True, on_metadata=on_metadata)
 
 
 def _open_media(ydl, formats, *, track="acodec"):

@@ -76,6 +76,20 @@ def test_prepared_subtitles_enter_transcript_without_source_requests(tmp_path, m
     assert "Original words" in (run / "transcript.md").read_text()
     saved = Store(tmp_path / "state.sqlite3").documents(run.name)["source-preparation.json"]
     assert "download_info" not in saved
+    store = Store(tmp_path / "state.sqlite3")
+    with store.read() as db:
+        payload = db.execute(
+            "SELECT payload_json FROM cache_entries WHERE kind='transcript'"
+        ).fetchone()[0]
+    assert "source-preparation.json" not in json.loads(payload)["documents"]
+
+    second = pipeline.create_run(
+        tmp_path, URL, transcript_mode="auto", transcript_only=True,
+        source_access=True, prepared_source={**material, "prepared_at": time.time() + 1},
+    )
+    assert pipeline.generate(second)["transcript_reused_from"] == run.name
+    assert not (second / "source-preparation.json").exists()
+    assert store.documents(second.name)["source-preparation.json"] != saved
 
 
 def test_cached_format_is_loaded_without_extracting_source_url(tmp_path, monkeypatch):

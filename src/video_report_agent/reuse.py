@@ -1,5 +1,6 @@
 """Reuse completed local input artifacts across independent report runs."""
 
+import errno
 import json
 import os
 import time
@@ -8,9 +9,19 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from .ingest import DownloadResult, UrlIngestError, _metadata, subtitle_snapshot_name
+from .run_files import write_text_atomic
 from .schemas import AsrSegment
-from .storage import CacheProductionFailed, Store, encode
+from .storage import TRANSCRIPT_FILES, CacheProductionFailed, Store, encode
 from .transcript_foundation import FUSION_VERSION, NORMALIZER_VERSION
+
+ASR_FIELDS = (
+    "asr_backend",
+    "asr_provider",
+    "asr_model",
+    "asr_language",
+    "asr_parameters",
+    "asr_base_url",
+)
 
 
 def previous_runs(run: Path, video_id: str, *, database_path=None):
@@ -37,19 +48,7 @@ def cache_key(kind, metadata, documents=None):
             request_subtitles=metadata.get("transcript_mode") == "fused",
         )
     else:
-        identity.update(
-            {
-                key: metadata.get(key)
-                for key in (
-                    "asr_backend",
-                    "asr_provider",
-                    "asr_model",
-                    "asr_language",
-                    "asr_parameters",
-                    "asr_base_url",
-                )
-            }
-        )
+        identity.update({key: metadata.get(key) for key in ASR_FIELDS})
     if kind == "transcript":
         selected = metadata.get("resolved_transcript_sources") or metadata.get("transcript_sources")
         if selected:
@@ -87,21 +86,20 @@ def cache_key(kind, metadata, documents=None):
 
 
 def acquire_cache(store, kind, key, run, execution_id):
-    if (run / "cancel.requested").exists():
-        raise CacheProductionFailed("Cancelled while waiting for input cache")
-    deadline = float(os.getenv("VIDEO_REPORT_RUN_DEADLINE", "inf"))
-    if time.monotonic() >= deadline:
-        raise CacheProductionFailed("Execution deadline reached while waiting for input cache")
-    disposition, row = store.claim_cache(kind, key, run.name, execution_id)
-    if disposition != "WAIT":
-        return disposition, row
-    producer, execution = row["producer_run"], row["execution_id"]
-    while True:
+    def check_wait():
         if (run / "cancel.requested").exists():
             raise CacheProductionFailed("Cancelled while waiting for input cache")
         deadline = float(os.getenv("VIDEO_REPORT_RUN_DEADLINE", "inf"))
         if time.monotonic() >= deadline:
             raise CacheProductionFailed("Execution deadline reached while waiting for input cache")
+
+    check_wait()
+    disposition, row = store.claim_cache(kind, key, run.name, execution_id)
+    if disposition != "WAIT":
+        return disposition, row
+    producer, execution = row["producer_run"], row["execution_id"]
+    while True:
+        check_wait()
         store.reconcile_producer(producer, execution)
         row = store.cache(kind, key)
         if row["execution_id"] != execution or row["state"] == "FAILED":
@@ -112,16 +110,8 @@ def acquire_cache(store, kind, key, run, execution_id):
 
 
 def same_asr_config(previous: dict, metadata: dict) -> bool:
-    identity = (
-        "asr_backend",
-        "asr_provider",
-        "asr_model",
-        "asr_language",
-        "asr_parameters",
-        "asr_base_url",
-    )
     return bool(previous.get("asr_backend")) and all(
-        previous.get(key) == metadata.get(key) for key in identity
+        previous.get(key) == metadata.get(key) for key in ASR_FIELDS
     )
 
 
@@ -129,18 +119,7 @@ def validated_asr(candidate: Path, metadata: dict):
     try:
         previous = json.loads((candidate / "input.json").read_text())
         payload = json.loads((candidate / "asr.json").read_text())
-        segments = payload.get("segments")
-        if (
-            not same_asr_config(previous, metadata)
-            or not isinstance(segments, list)
-            or not segments
-        ):
-            return None
-        parsed = [AsrSegment.model_validate(segment) for segment in segments]
-        # ASR normalization drops invalid rows but retains their source ordinals.
-        # Gaps are valid; duplicate or reversed ordinals are not.
-        ordinals = [segment.ordinal for segment in parsed]
-        if any(left >= right for left, right in zip(ordinals, ordinals[1:])):
+        if not same_asr_config(previous, metadata) or not valid_asr_payload(payload):
             return None
         return candidate / "asr.json"
     except (OSError, ValueError, TypeError, AttributeError, ValidationError):
@@ -148,7 +127,10 @@ def validated_asr(candidate: Path, metadata: dict):
 
 
 def valid_asr_payload(payload):
+    if not isinstance(payload, dict) or not isinstance(payload.get("segments"), list):
+        return False
     try:
+        # Filtering may leave gaps in source ordinals, never duplicates or reversals.
         parsed = [AsrSegment.model_validate(segment) for segment in payload["segments"]]
         return bool(parsed) and all(a.ordinal < b.ordinal for a, b in zip(parsed, parsed[1:]))
     except (ValueError, KeyError, TypeError, ValidationError):
@@ -161,11 +143,18 @@ def reuse_asr(run: Path, metadata: dict, *, database_path=None):
     row = store.cache("asr", key)
     if not row or row["state"] != "READY":
         return None
-    payload = json.loads(row["payload_json"])
-    if not valid_asr_payload(payload["asr"]):
+    try:
+        payload = json.loads(row["payload_json"])
+    except (ValueError, TypeError):
+        payload = None
+    if not (
+        row["producer_run"] and isinstance(payload, dict) and valid_asr_payload(payload.get("asr"))
+    ):
+        store.invalidate_corrupt_cache(row)
         return None
-    (run / "asr.json").write_text(encode(payload["asr"]))
-    store.document(run.name, "asr.json", encode(payload["asr"]))
+    body = encode(payload["asr"])
+    write_text_atomic(run / "asr.json", body)
+    store.document(run.name, "asr.json", body)
     store.use_cache(run.name, "asr", key, row["producer_run"])
     return row["producer_run"]
 
@@ -175,7 +164,9 @@ def validated_transcript(candidate: Path, metadata: dict):
     try:
         manifest = json.loads((candidate / "transcript-manifest.json").read_text())
         if (
-            manifest.get("status")
+            not isinstance(manifest, dict)
+            or not isinstance(manifest.get("artifacts"), dict)
+            or manifest.get("status")
             not in (
                 {"READY", "DEGRADED"}
                 if (metadata.get("transcript_sources") or metadata.get("transcript_mode") == "auto")
@@ -236,20 +227,34 @@ def reuse_download(
             continue
         for row in media_rows:
             media = Path(row["path"])
-            if not media.is_file() or not media.stat().st_size:
+            try:
+                available = media.is_file() and media.stat().st_size
+            except FileNotFoundError:
+                available = False
+            if not available:
                 store.artifact(candidate.name, row["name"], media, "media")
                 continue
             if not audio_only and media.suffix not in {".mp4", ".mkv", ".webm"}:
                 continue
             target = run / "download"
             target.mkdir(exist_ok=True)
+            linked = target / media.name
+            try:
+                os.link(media, linked)
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                if exc.errno != errno.EXDEV:
+                    raise
+                continue
             info = target / "source.info.json"
-            info.write_text(info_body)
+            write_text_atomic(info, info_body)
             try:
                 title, uploader, attribution = _metadata(info, source)
             except UrlIngestError:
+                linked.unlink(missing_ok=True)
+                info.unlink(missing_ok=True)
                 continue
-            os.link(media, target / media.name)
             for name, body in documents.items():
                 if name.startswith("download/"):
                     (run / name).write_text(body)
@@ -261,6 +266,19 @@ def reuse_download(
     return None, None
 
 
+def transcript_documents(documents):
+    """Share only generated transcript artifacts. Input subtitles belong to their run."""
+    return {
+        name: body
+        for name, body in documents.items()
+        if name in TRANSCRIPT_FILES or (
+            name.startswith("download/source.")
+            and "/" not in name.removeprefix("download/")
+            and Path(name).suffix in {".srt", ".vtt", ".ass"}
+        )
+    }
+
+
 def reuse_transcript(run: Path, metadata: dict, *, database_path=None, key=None):
     store = Store(database_path or run.parent / "state.sqlite3", initialize=False)
     key = key or cache_key("transcript", metadata, store.documents(run.name))
@@ -268,11 +286,11 @@ def reuse_transcript(run: Path, metadata: dict, *, database_path=None, key=None)
     if not row or row["state"] != "READY":
         return None
     payload = json.loads(row["payload_json"])
-    for name, body in payload["documents"].items():
+    for name, body in transcript_documents(payload["documents"]).items():
         store.document(run.name, name, body)
         target = run / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(body)
+        write_text_atomic(target, body)
     metadata.update(
         {
             key: payload["metadata"][key]

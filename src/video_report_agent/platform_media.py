@@ -1,20 +1,21 @@
 """Shared local acquisition helpers for subtitle-first platform inputs."""
 
 import json
-import math
 import os
 from http.cookiejar import Cookie, LoadError, MozillaCookieJar
 from http.cookies import SimpleCookie
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import MethodType
 
 from yt_dlp import YoutubeDL
 from yt_dlp.cookies import YDLLogger, YoutubeDLCookieJar, extract_cookies_from_browser
 from yt_dlp.networking.exceptions import RequestError
+from yt_dlp.utils import DownloadError
 
 from .audio import extract_audio
 from .bilibili_subtitles import validate_cues
-from .ingest import MAX_VIDEO_SECONDS, UrlIngestError, _download_video
+from .ingest import UrlIngestError, _download_video, validate_duration
 from .transcript_foundation import SubtitleParseError, parse_subtitle_file
 
 
@@ -73,12 +74,7 @@ def read_platform_cookies(host, env, browser=None, cookie_file=None):
 
 
 def metadata_for(source, info):
-    duration = info.get("duration")
-    if (isinstance(duration, bool) or not isinstance(duration, (int, float))
-            or not math.isfinite(duration) or duration <= 0):
-        raise UrlIngestError("VIDEO_DURATION_INVALID", "无法确认视频时长。")
-    if duration > MAX_VIDEO_SECONDS:
-        raise UrlIngestError("VIDEO_TOO_LONG", "单个视频最长支持 5 小时。")
+    duration = validate_duration(info.get("duration"), invalid_message="无法确认视频时长。")
     return {
         "platform": source.platform, "video_id": source.video_id, "url": source.public_url,
         "title": info.get("title") or source.external_id,
@@ -86,6 +82,28 @@ def metadata_for(source, info):
         "uploader": info.get("channel") or info.get("uploader") or "作者未记录",
         "duration_ms": round(duration * 1000),
     }
+
+
+MAX_SUBTITLE_BYTES = 8 * 1024 * 1024
+
+
+def read_subtitle_text(ydl, url):
+    with ydl.urlopen(url) as response:
+        raw = response.read(MAX_SUBTITLE_BYTES + 1)
+    if len(raw) > MAX_SUBTITLE_BYTES:
+        raise ValueError("Subtitle track exceeds the size limit")
+    return raw.decode("utf-8-sig")
+
+
+def parse_subtitle_cues(data, extension, duration_ms):
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / f"subtitles.{extension}"
+        path.write_text(data, encoding="utf-8")
+        events = parse_subtitle_file(path)
+    return validate_cues([
+        {"from": event.start_ms / 1000, "to": event.end_ms / 1000,
+         "content": event.text} for event in events
+    ], duration_ms)
 
 
 def save_subtitles(ydl, tracks, run, duration_ms, original_language=None):
@@ -111,19 +129,8 @@ def save_subtitles(ydl, tracks, run, duration_ms, original_language=None):
                     url = entry.get("url", "")
                     if not url.startswith("https://"):
                         continue
-                    with ydl.urlopen(url) as response:
-                        raw = response.read(8 * 1024 * 1024 + 1)
-                    if len(raw) > 8 * 1024 * 1024:
-                        continue
-                    data = raw.decode("utf-8-sig")
-                with TemporaryDirectory() as directory:
-                    path = Path(directory) / f"subtitles.{extension}"
-                    path.write_text(data, encoding="utf-8")
-                    events = parse_subtitle_file(path)
-                cues = validate_cues([
-                    {"from": event.start_ms / 1000, "to": event.end_ms / 1000,
-                     "content": event.text} for event in events
-                ], duration_ms)
+                    data = read_subtitle_text(ydl, url)
+                cues = parse_subtitle_cues(data, extension, duration_ms)
                 run.mkdir(parents=True, exist_ok=True)
                 target = run / "subtitles.json"
                 target.write_text(json.dumps({
@@ -162,3 +169,34 @@ def finish_acquisition(source, metadata, subtitles, cookies, output, auth_mode):
         json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8",
     )
     return result
+
+
+def fetch_platform_media(source, output, *, ie_key, extract, read_cookies):
+    """Try public subtitles first. Only an explicit login challenge permits reading cookies."""
+    options = {
+        "quiet": True, "no_warnings": True, "logger": QuietLogger(),
+        "noplaylist": True, "cachedir": False, "socket_timeout": 10, "extractor_retries": 0,
+    }
+    cookies = YoutubeDLCookieJar()
+    for auth_mode in ("anonymous", "cookie"):
+        with YoutubeDL(options) as ydl:
+            ydl.cookiejar = cookies
+            extractor = ydl.get_info_extractor(ie_key)
+            extractor._real_extract = MethodType(extract, extractor)
+            try:
+                info = ydl.extract_info(source.canonical_url, download=False, ie_key=ie_key)
+            except DownloadError as exc:
+                if "PLATFORM_LOGIN_REQUIRED" not in str(exc):
+                    raise
+                if auth_mode == "cookie":
+                    raise UrlIngestError(
+                        "LOGIN_REQUIRED", f"{source.platform}未接受当前登录态。",
+                    ) from None
+                cookies = read_cookies()
+                continue
+            metadata = metadata_for(source, info)
+            subtitles = save_subtitles(
+                ydl, info.get("subtitles") or {}, output.resolve() / source.video_id,
+                metadata["duration_ms"], original_language=info.get("language"),
+            )
+        return finish_acquisition(source, metadata, subtitles, cookies, output, auth_mode)

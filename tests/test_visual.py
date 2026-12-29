@@ -226,3 +226,27 @@ def test_video_track_fetch_uses_part_metadata_and_keeps_existing_description(tmp
     assert result.name == "visual.mp4"
     assert result.read_bytes() == b"video-track"
     assert visual.read_json(tmp_path / "download/source.info.json")["description"] == "original"
+
+
+@pytest.mark.parametrize("failure,count", [
+    (FileNotFoundError(), 0), (subprocess.TimeoutExpired("node", 1), None),
+    (subprocess.CompletedProcess(["node"], 1, ""), None),
+])
+def test_no_confirmed_visual_usage_without_request_receipt(
+    tmp_path, monkeypatch, vision_model, failure, count
+):
+    from video_report_agent.usage import execution_statistics
+
+    def start(*args, **kwargs):
+        if isinstance(failure, Exception):
+            raise failure
+        return failure
+
+    config, requests, _ = vision_model
+    monkeypatch.setattr(visual.subprocess, "run", start)
+    with pytest.raises(visual.VisualError):
+        visual.describe_frames(tmp_path, provider="fixture", model="report-model", agent_dir=config)
+    invocation = visual.read_json(tmp_path / "visual/invocation.json")
+    assert invocation["status"] == "failed" and invocation["request_count"] is count
+    stats = execution_statistics(tmp_path, {})
+    assert stats["llm_calls"] == 0 and not stats["model_calls"] and not requests

@@ -69,3 +69,13 @@ def test_comparison_uses_same_audio_and_asr_only_once_per_backend(tmp_path, monk
         mapped = json.loads((root / "source-mapping.json").read_text())
         assert mapped["segments"][0]["source_start_ms"] == 4100
     assert json.loads((run / "status.json").read_text())["state"] == "COMPLETE"
+
+
+def test_empty_comparison_does_not_claim_success(tmp_path):
+    import pytest
+
+    manifest = tmp_path / "clips.json"
+    manifest.write_text('{"clips":[]}')
+    with pytest.raises(ValueError, match="clips"):
+        comparison.compare_asr(manifest, tmp_path / "runs")
+    assert not (tmp_path / "runs").exists()

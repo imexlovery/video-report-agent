@@ -393,3 +393,47 @@ def test_repeated_unavailable_media_reclaims_with_execution_checks(tmp_path, mon
     assert {"cancel": "cancelled", "deadline": "deadline", "stale": "execution"}[stop] in result[
         "error"
     ].lower()
+
+
+def test_export_replaces_complete_files_and_preserves_access_modes(tmp_path):
+    run = create_run(tmp_path, URL)
+    store = Store(tmp_path / "state.sqlite3")
+    execution = store.claim_run(run.name)
+    store.document(run.name, "transcript.md", "新正文")
+    store.save_report(run, execution, "<html>新报告</html>")
+    for name in ("input.json", "status.json", "transcript.md", "report.html"):
+        path = run / name
+        path.write_text("old")
+        path.chmod(0o640)
+        with path.open() as reader:
+            store.export(run.name)
+            assert reader.read() == "old"
+        assert path.stat().st_mode & 0o777 == 0o640
+    assert json.loads((run / "status.json").read_text())["run_id"] == run.name
+    assert json.loads((run / "input.json").read_text())["video_id"].endswith("p1")
+    assert (run / "transcript.md").read_text() == "新正文"
+    assert (run / "report.html").read_text() == "<html>新报告</html>"
+
+
+@pytest.mark.parametrize("default", [True, False])
+def test_split_asr_checkpoints_survive_cancellation_cleanup(tmp_path, default):
+    from video_report_agent.retention import cleanup_cancelled_run
+
+    run = create_run(tmp_path, URL)
+    store = Store(tmp_path / "state.sqlite3")
+    execution = store.claim_run(run.name)
+    write_json(run / "asr-task.json", {"chunks": [{"task_file": "unrelated.json"}]})
+    for i in range(3):
+        write_json(run / f"asr-task.part-{i}.json", {"task_id": f"part-{i}"})
+    write_json(run / "unrelated.json", {})
+    if default:
+        store.capture(run, execution)
+    else:
+        store.capture(run, execution, names=("asr.json", "asr-task.json"))
+    cleanup_cancelled_run(run)
+    docs = store.documents(run.name)
+    for i in range(2):
+        name = f"asr-task.part-{i}.json"
+        assert not (run / name).exists()
+        assert json.loads(docs[name])["task_id"] == f"part-{i}"
+    assert "asr-task.part-2.json" not in docs and "unrelated.json" not in docs

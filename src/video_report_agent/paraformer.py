@@ -249,8 +249,6 @@ class ParaformerBackend:
                     http_status=response.status_code, provider_code=provider_code(submitted),
                 )
             response.raise_for_status()
-            if not task_id:
-                raise CloudAsrError("submit", "Response has no task_id")
             stage = "poll"
             waiting = time.perf_counter()
             while time.perf_counter() - waiting < self.wait_seconds:

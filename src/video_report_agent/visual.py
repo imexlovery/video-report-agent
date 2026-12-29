@@ -372,13 +372,14 @@ def describe_frames(
         package = Path(executable).resolve().parent
         while not (package / "package.json").is_file() and package != package.parent:
             package = package.parent
-        invocation["request_count"] = 1
         result = subprocess.run(
             ["node", str(Path(__file__).with_name("visual_request.mjs")),
              str(package), str(agent_dir)],
             input=json.dumps({**payload, "api_key": api_key}),
             capture_output=True, text=True, timeout=190,
         )
+        # A launched process without a receipt cannot confirm whether a request was sent.
+        invocation["request_count"] = None
         reply = json.loads(result.stdout)
         invocation["request_count"] = reply["request_count"]
         if reply.get("error") == "image_input_required":
@@ -394,6 +395,8 @@ def describe_frames(
         save_observations(output, manifest, response)
         invocation["status"] = "completed"
     except Exception as exc:
+        if isinstance(exc, subprocess.TimeoutExpired):
+            invocation["request_count"] = None
         invocation.update(status="failed", error_type=type(exc).__name__)
         if isinstance(exc, VisualError):
             raise

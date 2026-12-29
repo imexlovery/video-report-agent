@@ -7,8 +7,8 @@ from collections import Counter
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from .bilibili_subtitles import BilibiliSubtitles, SubtitleError
-from .ingest import validate_bilibili_url
+from .bilibili_subtitles import BilibiliSubtitles
+from .ingest import UrlIngestError, validate_bilibili_url
 from .transcript import build_transcript
 from .transcript_foundation import normalize_text
 
@@ -48,12 +48,14 @@ def audit_subtitles(manifest_path, output):
     output.mkdir(parents=True, exist_ok=True)
     rows = []
     with BilibiliSubtitles() as client:
-        for entry in entries:
-            source = validate_bilibili_url(entry["url"])
-            folder = output / source.video_id
-            folder.mkdir(exist_ok=True)
+        for index, entry in enumerate(entries, 1):
             started = time.monotonic()
+            source = None
             try:
+                url = entry.get("url") if isinstance(entry, dict) else None
+                source = validate_bilibili_url(url)
+                folder = output / source.video_id
+                folder.mkdir(exist_ok=True)
                 snapshot = client.fetch(source)
                 (folder / "bilibili-subtitles.json").write_text(
                     json.dumps(snapshot, ensure_ascii=False, indent=2)
@@ -94,16 +96,18 @@ def audit_subtitles(manifest_path, output):
                         )
                         row["comparison_windows"] = len(windows)
                         row["asr_model"] = asr.get("model")
-            except (SubtitleError, OSError, ValueError) as exc:
+            except (UrlIngestError, OSError, ValueError) as exc:
                 row = {
-                    "video_id": source.video_id,
+                    "index": index,
+                    "video_id": source.video_id if source else None,
+                    "error_category": getattr(exc, "category", type(exc).__name__),
                     "error": str(exc),
                     "fetch_seconds": round(time.monotonic() - started, 3),
                 }
             rows.append(row)
             (output / "results.json").write_text(json.dumps(rows, ensure_ascii=False, indent=2))
             print(
-                f"{len(rows)}/{len(entries)} {source.video_id} "
+                f"{index}/{len(entries)} {row['video_id'] or '-'} "
                 f"{ {k: v['status'] for k, v in row.get('sources', {}).items()} }",
                 flush=True,
             )

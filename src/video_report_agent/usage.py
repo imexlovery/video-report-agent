@@ -10,17 +10,10 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .media_config import QWEN_FILETRANS_MODEL
+from .run_files import jsonl_objects, read_object
 
 # Bump for schema OR counting/pricing semantics changes, even if fields stay identical.
 USAGE_CACHE_VERSION = 6
-
-
-def read_object(path):
-    try:
-        value = json.loads(path.read_text())
-        return value if isinstance(value, dict) else {}
-    except (OSError, ValueError):
-        return {}
 
 
 def number(value):
@@ -118,54 +111,50 @@ def _visual_call(run):
     }
 
 
-def _llm_costs(run):
-    """Count only completed assistant-message events, never streamed usage copies."""
-    calls, tokens, estimates, cny_estimates, unknown = 0, 0, [], [], 0
-    path = run / "pi.events.jsonl"
-    if path.is_file():
-        with path.open("rb") as stream:
-            for line in stream:
-                if not line.endswith(b"\n"):
-                    break
-                try:
-                    event = json.loads(line)
-                except (ValueError, UnicodeError):
-                    continue
-                if not isinstance(event, dict) or event.get("type") != "message_end":
-                    continue
-                message = event.get("message", {})
-                if message.get("role") != "assistant":
-                    continue
-                calls += 1
-                usage = message.get("usage") or {}
-                count = usage.get("totalTokens")
-                if number(count):
-                    tokens += count
-                cost = (usage.get("cost") or {}).get("total")
-                # Zero-filled custom pricing and failed calls do not prove free usage.
-                estimate = cny_cost(message, event.get("_trace_received_at"))
-                if estimate is not None:
-                    cny_estimates.append(estimate["total"])
-                elif number(cost) and cost > 0:
-                    estimates.append(cost)
-                else:
-                    unknown += 1
+def _model_calls(run):
     from .report_runtime.bridge import calls as next_calls
 
+    for event in jsonl_objects(run / "pi.events.jsonl", complete_lines=True):
+        message = event.get("message")
+        if event.get("type") != "message_end" or not isinstance(message, dict):
+            continue
+        if message.get("role") != "assistant":
+            continue
+        yield "pi", {
+            "message": {
+                key: message[key]
+                for key in ("provider", "model", "timestamp", "usage", "stopReason")
+                if key in message
+            },
+            "received_at": event.get("_trace_received_at"),
+        }
     for event in next_calls(run):
+        yield "next", event
+    if visual := _visual_call(run):
+        yield "visual", visual
+
+
+def _llm_costs(run, *, collected=None):
+    """Count only completed assistant-message events, never streamed usage copies."""
+    calls, tokens, estimates, cny_estimates, unknown = 0, 0, [], [], 0
+    for source, event in _model_calls(run):
+        if collected is not None:
+            collected.append(event)
         calls += 1
-        usage = event["message"]["usage"]
-        tokens += usage.get("totalTokens", 0)
-        if "cost" in usage:
-            estimates.append(usage["cost"]["total"])
-        else:
-            unknown += 1
-    visual = _visual_call(run)
-    if visual:
-        calls += 1
-        tokens += visual["message"]["usage"]["totalTokens"]
-        estimate = cny_cost(visual["message"], visual.get("received_at"))
-        cost = (visual["message"]["usage"].get("cost") or {}).get("total")
+        message = event["message"]
+        usage = message.get("usage") or {}
+        count = usage.get("totalTokens")
+        if number(count):
+            tokens += count
+        if source == "next":
+            if "cost" in usage:
+                estimates.append(usage["cost"]["total"])
+            else:
+                unknown += 1
+            continue
+        # Zero-filled custom pricing and failed calls do not prove free usage.
+        estimate = cny_cost(message, event.get("received_at"))
+        cost = (usage.get("cost") or {}).get("total")
         if estimate is not None:
             cny_estimates.append(estimate["total"])
         elif number(cost) and cost > 0:
@@ -221,68 +210,24 @@ def call_costs(run, status, asr_rate):
 
 def execution_statistics(run, status):
     """Structured facts captured by the trusted host before cancellation removes exports."""
-    calls, attempts = [], None
-    for name in ("pi.events.jsonl", "model-attempts.jsonl"):
-        path = run / name
-        if not path.exists():
-            continue
-        if name == "model-attempts.jsonl":
-            attempts = []
-        with path.open("rb") as stream:
-            for line in stream:
-                if not line.endswith(b"\n"):
-                    break
-                try:
-                    event = json.loads(line)
-                except (ValueError, UnicodeError):
-                    continue
-                if not isinstance(event, dict):
-                    continue
-                if name == "model-attempts.jsonl":
-                    attempts.append(event)
-                elif event.get("type") == "message_end":
-                    message = event.get("message") or {}
-                    if message.get("role") == "assistant":
-                        calls.append(
-                            {
-                                "message": {
-                                    key: message[key]
-                                    for key in (
-                                        "provider",
-                                        "model",
-                                        "timestamp",
-                                        "usage",
-                                        "stopReason",
-                                    )
-                                    if key in message
-                                },
-                                "received_at": event.get("_trace_received_at"),
-                            }
-                        )
-    from .report_runtime.bridge import calls as next_calls
-    calls.extend(next_calls(run))
-    if visual := _visual_call(run):
-        calls.append(visual)
-    pipeline_events = []
-    trace = run / "run.trace.jsonl"
-    if trace.exists():
-        for line in trace.read_text().splitlines():
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(event, dict):
-                pipeline_events.append(event)
+    calls = []
+    costs = _llm_costs(run, collected=calls)
+    asr = read_object(run / "asr.json")
+    attempts_file = run / "model-attempts.jsonl"
+    attempts = (
+        list(jsonl_objects(attempts_file, complete_lines=True)) if attempts_file.is_file() else None
+    )
     return {
-        **call_costs(run, status, None),
-        "pipeline_events": pipeline_events,
+        **costs,
+        **_asr_costs(run, status, None, asr),
+        "pipeline_events": list(jsonl_objects(run / "run.trace.jsonl")),
         "model_calls": calls,
         "model_attempts": attempts,
         "models": sorted(
             {call["message"]["model"] for call in calls if call["message"].get("model")}
         ),
         "duration_ms": read_object(run / "transcript-manifest.json").get("duration_ms"),
-        "asr": read_object(run / "asr.json"),
+        "asr": asr,
     }
 
 
@@ -353,15 +298,19 @@ def _write_cache(path, data):
                 pass
 
 
-def cached_call_costs(run, status, asr_rate):
-    """Reuse LLM estimates and ASR metadata; recalculate ASR cost for each call."""
+def _llm_signature(run):
     path = run / "pi.events.jsonl"
-    signature = {
+    return {
         "pi": _signature(path),
         "next": _signature(run / "next/receipt.json"),
         "visual_usage": _signature(run / "visual" / "usage.json"),
         "visual_invocation": _signature(run / "visual" / "invocation.json"),
     }
+
+
+def cached_call_costs(run, status, asr_rate):
+    """Reuse LLM estimates and ASR metadata; recalculate ASR cost for each call."""
+    signature = _llm_signature(run)
     cache_path = run / "usage.json"
     cache = read_object(cache_path)
     llm = cache.get("llm")
@@ -372,12 +321,7 @@ def cached_call_costs(run, status, asr_rate):
         and _valid_llm(llm)
     ):
         llm = _llm_costs(run)
-        if signature == {
-            "pi": _signature(path),
-            "next": _signature(run / "next/receipt.json"),
-            "visual_usage": _signature(run / "visual" / "usage.json"),
-            "visual_invocation": _signature(run / "visual" / "invocation.json"),
-        }:
+        if signature == _llm_signature(run):
             _write_cache(
                 cache_path,
                 {

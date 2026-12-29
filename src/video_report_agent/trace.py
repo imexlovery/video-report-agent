@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from uuid import uuid4
 
 from .redaction import redact
+from .run_files import jsonl_objects
 
 
 class RunTrace:
@@ -22,23 +23,22 @@ class RunTrace:
             "stage": stage,
             **redact(fields),
         }
-        with self.path.open("a") as stream:
-            stream.write(json.dumps(record, ensure_ascii=False) + "\n")
+        with self.path.open("a+b") as stream:
+            # Recovery runs after the worker stops, possibly mid-record.
+            if stream.tell():
+                stream.seek(-1, 2)
+                if stream.read(1) != b"\n":
+                    stream.write(b"\n")
+            stream.write((json.dumps(record, ensure_ascii=False) + "\n").encode())
 
     def cancelled(self):
         """Close interrupted spans after the worker has stopped writing."""
         active = {}
-        if self.path.exists():
-            for line in self.path.read_text().splitlines():
-                try:
-                    event = json.loads(line)
-                except ValueError:
-                    # A killed worker may leave its final line incomplete.
-                    continue
-                if event.get("type") == "stage_start":
-                    active[event["span_id"]] = event
-                elif event.get("type") == "stage_end":
-                    active.pop(event["span_id"], None)
+        for event in jsonl_objects(self.path):
+            if event.get("type") == "stage_start":
+                active[event["span_id"]] = event
+            elif event.get("type") == "stage_end":
+                active.pop(event["span_id"], None)
         now = time.time()
         for span_id, event in active.items():
             self.emit("stage_end", span_id, event["stage"], status="cancelled",

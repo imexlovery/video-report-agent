@@ -218,7 +218,8 @@ def test_protobuf_tracks_retain_language_and_reject_truncation():
         parse_web_tracks(payload[:-1])
 
 
-def test_signed_metadata_part_binding_and_credential_scope(monkeypatch):
+@pytest.mark.parametrize("bad_wire", [False, True])
+def test_signed_metadata_part_binding_and_credential_scope(monkeypatch, bad_wire):
     monkeypatch.setenv("BILIBILI_SESSDATA", "test-secret")
     monkeypatch.setattr("video_report_agent.bilibili_subtitles.time.time", lambda: 1700000000)
     requests = []
@@ -281,6 +282,9 @@ def test_signed_metadata_part_binding_and_credential_scope(monkeypatch):
                 },
             )
         if "subtitle/web/view" in path:
+            if bad_wire:
+                track = bytes([3 * 8, 1]) + _bytes(5, b"https://example.invalid")
+                return httpx.Response(200, content=_bytes(1, _bytes(3, track)))
             return httpx.Response(200, content=b"\x0a\x00")
         assert request.url.host == "aisubtitle.hdslb.com"
         assert "cookie" not in request.headers
@@ -288,6 +292,7 @@ def test_signed_metadata_part_binding_and_credential_scope(monkeypatch):
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as http:
         result = BilibiliSubtitles(client=http).fetch(validate_bilibili_url(URL + "?p=2"))
+    assert ("WEB_SUBTITLE_FAILED" in result["warnings"]) == bad_wire
     assert result["cid"] == 12
     assert result["description"] == "示例简介原文"
     assert result["sources"]["bilibili_ai"]["status"] == "READY"
@@ -463,3 +468,27 @@ def test_waiter_can_use_own_captions_when_shared_asr_fails(tmp_path, monkeypatch
         results = list(workers.map(pipeline.generate, runs))
     assert [result["state"] for result in results] == ["TRANSCRIPT_READY"] * 2
     assert all(result["transcript_primary_source"] == "bilibili_ai" for result in results)
+
+
+def test_subtitle_audit_records_bad_urls_and_continues(tmp_path, monkeypatch):
+    from video_report_agent.compare_subtitles import audit_subtitles
+
+    monkeypatch.setattr(httpx, "get", lambda *a, **kw: httpx.Response(404))
+    monkeypatch.setattr("video_report_agent.bilibili_subtitles.read_sessdata", lambda *a: None)
+    monkeypatch.setattr(BilibiliSubtitles, "fetch", lambda *a: {
+        "sources": {"bilibili_ai": {"status": "ABSENT"}}, "title": "合成视频",
+        "duration_ms": 5000, "authenticated": False, "warnings": [],
+    })
+    manifest = tmp_path / "input.json"
+    manifest.write_text(json.dumps({"videos": [
+        {"url": "bad"}, {"url": "https://b23.tv/abcd"}, {"url": URL},
+    ]}))
+    output = tmp_path / "audit"
+    summary = audit_subtitles(manifest, output)
+    assert summary["sample_count"] == 3 and summary["request_failures"] == 2
+    rows = json.loads((output / "results.json").read_text())
+    assert [(r["index"], r["error_category"]) for r in rows[:2]] == [
+        (1, "URL_INVALID"), (2, "URL_RESOLVE_FAILED"),
+    ]
+    assert rows[2]["video_id"] == validate_bilibili_url(URL).video_id
+    assert json.loads((output / "summary.json").read_text()) == summary

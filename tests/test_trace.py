@@ -31,3 +31,17 @@ def test_pipeline_download_failure_closes_span(tmp_path, monkeypatch):
     assert [e["type"] for e in events] == ["stage_start", "stage_end"]
     assert events[-1]["stage"] == "download"
     assert events[-1]["status"] == "error"
+
+
+@pytest.mark.parametrize("tail", [b'{"event":', b'{"event":"\xe4\xb8', b'{}'])
+def test_cancel_reconciles_partial_worker_trace_with_statistics(tmp_path, tail):
+    from video_report_agent.usage import execution_statistics
+
+    trace = RunTrace(tmp_path)
+    trace.emit("stage_start", "one", "asr")
+    with trace.path.open("ab") as stream:
+        stream.write(tail)
+    trace.cancelled()
+    events = execution_statistics(tmp_path, {})["pipeline_events"]
+    assert [event["type"] for event in events[-2:]] == ["stage_end", "run_cancelled"]
+    assert events[-2]["span_id"] == "one" and events[-2]["status"] == "cancelled"

@@ -53,3 +53,13 @@ def test_report_only_ab_preserves_failures_and_does_not_retry(tmp_path, monkeypa
     assert json.loads((output / "results.json").read_text()) == rows
     assert (output / "skill-snapshot/SKILL.md").is_file()
     assert (output / "runtime-snapshot/report_content.py").is_file()
+
+
+def test_empty_evaluation_does_not_claim_success(tmp_path):
+    import pytest
+
+    manifest = tmp_path / "samples.json"
+    manifest.write_text('{"cases":[]}')
+    with pytest.raises(ValueError, match="cases"):
+        evaluate(manifest, tmp_path / "results")
+    assert not (tmp_path / "results").exists()

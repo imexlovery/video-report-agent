@@ -109,14 +109,22 @@ def main():
             return 1
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
-    if args.command in {"preflight", "fetch-source"}:
-        from .audio import extract_audio
+    if args.command in {"preflight", "fetch-source", "fetch-douyin", "fetch-xiaohongshu"}:
+        from .audio import AudioExtractionError, extract_audio
+        from .douyin import fetch_douyin_media
         from .ingest import UrlIngestError
         from .source_access import acquire_source, preflight_source
+        from .xiaohongshu import fetch_xiaohongshu_media
 
         try:
             if args.command == "preflight":
                 result = preflight_source(args.url)
+            elif args.command in {"fetch-douyin", "fetch-xiaohongshu"}:
+                acquire = (fetch_douyin_media if args.command == "fetch-douyin"
+                           else fetch_xiaohongshu_media)
+                result = acquire(
+                    args.url, args.output, browser=args.browser, cookie_file=args.cookies,
+                )
             else:
                 source, snapshot, downloaded = acquire_source(
                     args.url, args.output, browser=args.browser, cookie_file=args.cookies,
@@ -127,25 +135,12 @@ def main():
                 if downloaded:
                     audio = extract_audio(downloaded.media_path, material_root / "audio.wav")
                     result["audio_path"] = str(audio.path.resolve())
-        except UrlIngestError as exc:
-            print(json.dumps({"error": exc.category, "message": str(exc)}, ensure_ascii=False))
+        except (UrlIngestError, AudioExtractionError) as exc:
+            error = exc.category if isinstance(exc, UrlIngestError) else "AUDIO_EXTRACTION_ERROR"
+            print(json.dumps({"error": error, "message": str(exc)}, ensure_ascii=False))
             return 1
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if result.get("available", True) else 1
-    if args.command in {"fetch-douyin", "fetch-xiaohongshu"}:
-        from .douyin import fetch_douyin_media
-        from .ingest import UrlIngestError
-        from .xiaohongshu import fetch_xiaohongshu_media
-
-        try:
-            acquire = (fetch_douyin_media if args.command == "fetch-douyin"
-                       else fetch_xiaohongshu_media)
-            result = acquire(args.url, args.output, browser=args.browser, cookie_file=args.cookies)
-        except UrlIngestError as exc:
-            print(json.dumps({"error": exc.category, "message": str(exc)}, ensure_ascii=False))
-            return 1
-        print(json.dumps(result, ensure_ascii=False, indent=2))
-        return 0
     if args.command == "audit-subtitles":
         from .compare_subtitles import audit_subtitles
 

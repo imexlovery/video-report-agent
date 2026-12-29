@@ -41,6 +41,10 @@ def review_trace(run: Path):
 
 def evaluate(manifest: Path, output: Path, *, timeout: float = 600, repeats: int = 1):
     spec = json.loads(manifest.read_text())
+    if not isinstance(spec.get("cases"), list) or not spec["cases"]:
+        raise ValueError("cases must be a non-empty list")
+    if repeats < 1:
+        raise ValueError("repeats must be positive")
     output.mkdir(parents=True, exist_ok=False)
     shutil.copy2(manifest, output / "manifest.json")
     shutil.copytree(SKILL, output / "skill-snapshot")
