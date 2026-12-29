@@ -57,7 +57,14 @@ from .term_correction import TERM_DOCUMENTS, search_config
 from .trace import RunTrace
 from .transcript import build_transcript
 from .transcript_foundation import parse_roi
-from .visual import VISUAL_DOCUMENTS, describe_frames, fetch_video, sample_frames
+from .visual import (
+    VISUAL_DOCUMENTS,
+    describe_frames,
+    fetch_evidence_video,
+    fetch_video,
+    require_aligned_tracks,
+    sample_frames,
+)
 from .youtube_subtitles import fetch_youtube_subtitles
 
 SOURCE_FIELDS = ("title", "description", "uploader", "attribution", "duration_ms", "preview")
@@ -814,6 +821,7 @@ def generate(
                 if not native:
                     initialize_pi_config(PI_AGENT_DIR)
                 with trace.span("visual", input={"artifact": "transcript.md"}) as detail:
+                    needs_audio = native.get("verify") and native.get("native_media", True)
                     video = next(
                         (
                             p
@@ -838,7 +846,8 @@ def generate(
                             database_path=store.path,
                         )
                         if media is None:
-                            video = fetch_video(source, run)
+                            fetch = fetch_evidence_video if needs_audio else fetch_video
+                            video = fetch(source, run)
                         else:
                             video = media.media_path
                             metadata["download_audio_only"] = False
@@ -848,6 +857,8 @@ def generate(
                         for info in (run / "download").glob("*.info.json"):
                             store.document(run.name, "download/" + info.name, info.read_text())
                         detail.update(reused_from=reused)
+                    if needs_audio:
+                        require_aligned_tracks(video)
                     if not native:
                         try:
                             manifest = sample_frames(video, run, run / "canonical-transcript.jsonl")

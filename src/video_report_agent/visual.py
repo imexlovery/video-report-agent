@@ -7,11 +7,12 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import httpx
 
 from .bilibili_subtitles import BilibiliSubtitles, SubtitleError
-from .ingest import UrlIngestError
+from .ingest import UrlIngestError, download_bilibili_video
 
 VISUAL_DOCUMENTS = (
     "visual/manifest.json",
@@ -36,6 +37,37 @@ REPORT_PROMPT = """本次开启画面辅助理解：完整读取 visual/observat
 class VisualError(UrlIngestError):
     def __init__(self, message):
         super().__init__("VISUAL_ANALYSIS_FAILED", message)
+
+
+def fetch_evidence_video(source, run: Path) -> Path:
+    """Get a muxed file without replacing the ASR download or its metadata."""
+    directory = run / "download"
+    directory.mkdir(exist_ok=True)
+    with TemporaryDirectory(dir=directory) as staging:
+        media = download_bilibili_video(source, Path(staging))
+        return media.media_path.replace(directory / ("visual" + media.media_path.suffix))
+
+
+def require_aligned_tracks(video: Path) -> None:
+    """Check the first audio and video streams used by the clip readers."""
+    try:
+        data = subprocess.check_output([
+            "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
+            "-show_entries", "stream=codec_type,start_time,duration", "-of", "json", video,
+        ], timeout=20, stderr=subprocess.DEVNULL)
+        streams = json.loads(data)["streams"]
+        picture, sound = [next(s for s in streams if s["codec_type"] == kind)
+                          for kind in ("video", "audio")]
+        starts = [float(s["start_time"]) for s in (picture, sound)]
+        # Matroska may not report per-track duration.
+        if not all(abs(t) <= 0.25 for t in starts):
+            raise ValueError
+        if "duration" in picture and "duration" in sound:
+            lengths = [float(s["duration"]) for s in (picture, sound)]
+            if not min(lengths) > 0 or not abs(lengths[0] - lengths[1]) <= 1:
+                raise ValueError
+    except (KeyError, TypeError, ValueError, StopIteration, subprocess.SubprocessError):
+        raise VisualError("带声取证需要时间对齐的原声与画面。") from None
 
 
 def fetch_video(source, run: Path) -> Path:
