@@ -167,3 +167,22 @@ def test_no_backup_keeps_fresh_primary_url():
     payload = {"dash": {"audio": [{"base_url": "https://primary.test/audio"}]}}
     select_backup_urls(payload, backup=True)
     assert payload["dash"]["audio"][0]["base_url"] == "https://primary.test/audio"
+
+
+def test_module_download_works_without_yt_dlp_on_path(tmp_path, monkeypatch):
+    source = ingest.validate_bilibili_url("BV1bFbK6BEut")
+    monkeypatch.setenv("PATH", "")
+    media = tmp_path / "download/source.mp4"
+    script = (
+        "from pathlib import Path\n"
+        f"media = Path({str(media)!r})\n"
+        "media.write_bytes(b'video')\n"
+        """media.with_name("source.info.json").write_text(
+            '{"uploader":"demo","title":"test","duration":30}')\n"""
+        "print(media)"
+    )
+    processes = controlled_workers(monkeypatch, [script], budget=10, checkpoint=5)
+    assert ingest.download_bilibili_video(source, tmp_path).media_path.read_bytes() == b"video"
+    assert processes[0][0][:3] == [sys.executable, "-m", "video_report_agent.download_worker"]
+    with pytest.raises(ingest.UrlIngestError, match="视频时长查询"):
+        ingest.probe_bilibili_video(source)

@@ -63,3 +63,5 @@ BILIBILI_SUBTITLE_BROWSER=edge uv run video-report audit-subtitles \
 ## 接口依据
 
 Protobuf 字段结构参考 [bilibili-ai-subtitle](https://github.com/ccBilly-aipm/bilibili-ai-subtitle)（MIT）；同时核对已安装 yt-dlp 和 [bili-subtitle 协议笔记](https://github.com/ymt200120/bili-subtitle/blob/main/docs/PROTOCOL.md)中的签名及分 P 绑定。这些播放器接口不是承诺稳定的官方开放 API；实际可用性以返回的轨道及正文为准。
+
+`audit-subtitles` 会跳过无效地址和无法解析的短链，继续检查下一项。`results.json` 的失败记录包含从 1 开始的清单序号 `index` 和错误分类 `error_category`，`summary.json` 的失败数也包含这些样本。

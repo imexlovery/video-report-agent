@@ -1,7 +1,6 @@
 """Shared local acquisition helpers for subtitle-first platform inputs."""
 
 import json
-import math
 import os
 from http.cookiejar import Cookie, LoadError, MozillaCookieJar
 from http.cookies import SimpleCookie
@@ -14,7 +13,7 @@ from yt_dlp.networking.exceptions import RequestError
 
 from .audio import extract_audio
 from .bilibili_subtitles import validate_cues
-from .ingest import MAX_VIDEO_SECONDS, UrlIngestError, _download_video
+from .ingest import UrlIngestError, _download_video, validate_duration
 from .transcript_foundation import SubtitleParseError, parse_subtitle_file
 
 
@@ -73,12 +72,7 @@ def read_platform_cookies(host, env, browser=None, cookie_file=None):
 
 
 def metadata_for(source, info):
-    duration = info.get("duration")
-    if (isinstance(duration, bool) or not isinstance(duration, (int, float))
-            or not math.isfinite(duration) or duration <= 0):
-        raise UrlIngestError("VIDEO_DURATION_INVALID", "无法确认视频时长。")
-    if duration > MAX_VIDEO_SECONDS:
-        raise UrlIngestError("VIDEO_TOO_LONG", "单个视频最长支持 5 小时。")
+    duration = validate_duration(info.get("duration"), invalid_message="无法确认视频时长。")
     return {
         "platform": source.platform, "video_id": source.video_id, "url": source.public_url,
         "title": info.get("title") or source.external_id,

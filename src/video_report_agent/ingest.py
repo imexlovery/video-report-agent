@@ -152,8 +152,8 @@ def _parse_bilibili_url(value: object) -> tuple[str, str, int, str]:
         raise UrlIngestError("URL_INVALID", "url must not include credentials or a port")
     if parsed.fragment:
         raise UrlIngestError("URL_INVALID", "url must not include a fragment")
-    match = re.fullmatch(r"/video/(BV[0-9A-Za-z]{10})/?", parsed.path)
-    if match is None or _BVID_PATTERN.fullmatch(match.group(1)) is None:
+    match = re.fullmatch(rf"/video/({_BVID_PATTERN.pattern})/?", parsed.path)
+    if match is None:
         raise UrlIngestError("URL_INVALID", "url must use /video/<BVID>")
     bvid = match.group(1)
     page_values = [
@@ -225,6 +225,17 @@ def subtitle_snapshot_name(video_id: str) -> str:
     return video_id.split("-", 1)[0] + "-subtitles.json"
 
 
+def validate_duration(duration, *, invalid_message="无法确认视频时长，不能处理此视频。"):
+    if (
+        isinstance(duration, bool) or not isinstance(duration, (int, float))
+        or not math.isfinite(duration) or duration <= 0
+    ):
+        raise UrlIngestError("VIDEO_DURATION_INVALID", invalid_message)
+    if duration > MAX_VIDEO_SECONDS:
+        raise UrlIngestError("VIDEO_TOO_LONG", "单个视频最长支持 5 小时。")
+    return duration
+
+
 def probe_bilibili_video(
     source: BilibiliSource, *, runner: CommandRunner | None = None,
 ) -> dict:
@@ -250,14 +261,7 @@ def probe_bilibili_video(
         raise UrlIngestError(
             "VIDEO_METADATA_UNAVAILABLE", "无法查询视频时长，请稍后重试。",
         ) from exc
-    duration = payload.get("duration")
-    if (
-        isinstance(duration, bool) or not isinstance(duration, (int, float))
-        or not math.isfinite(duration) or duration <= 0
-    ):
-        raise UrlIngestError("VIDEO_DURATION_INVALID", "无法确认视频时长，不能处理此视频。")
-    if duration > MAX_VIDEO_SECONDS:
-        raise UrlIngestError("VIDEO_TOO_LONG", "单个视频最长支持 5 小时。")
+    duration = validate_duration(payload.get("duration"))
     return {
         "bvid": source.bvid, "page_number": source.page_number,
         "video_id": source.video_id, "url": source.canonical_url,
@@ -433,14 +437,7 @@ def _metadata(
         raise UrlIngestError("DOWNLOAD_ERROR", "yt-dlp metadata is unavailable") from exc
     if not isinstance(payload, dict):
         raise UrlIngestError("DOWNLOAD_ERROR", "yt-dlp metadata is invalid")
-    duration = payload.get("duration")
-    if (
-        isinstance(duration, bool) or not isinstance(duration, (int, float))
-        or not math.isfinite(duration) or duration <= 0
-    ):
-        raise UrlIngestError("VIDEO_DURATION_INVALID", "无法确认视频时长，不能处理此视频。")
-    if duration > MAX_VIDEO_SECONDS:
-        raise UrlIngestError("VIDEO_TOO_LONG", "单个视频最长支持 5 小时。")
+    validate_duration(payload.get("duration"))
     title = payload.get("title")
     uploader = payload.get("uploader") or payload.get("channel")
     if not isinstance(title, str) or not title.strip():
@@ -498,7 +495,9 @@ def _download_video(
         download_dir.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise UrlIngestError("DOWNLOAD_ERROR", "download directory is unavailable") from exc
-    executable = shutil.which("yt-dlp")
+    # The supervised worker imports yt_dlp in this interpreter. Only an
+    # explicitly supplied command runner needs a separate executable.
+    executable = shutil.which("yt-dlp") if runner is not None else "yt-dlp"
     if executable is None:
         raise UrlIngestError("DOWNLOAD_ERROR", "yt-dlp is unavailable")
     max_duration = MAX_VIDEO_SECONDS
