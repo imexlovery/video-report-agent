@@ -56,10 +56,12 @@ _MATH_ATOM = (
     rf"(?:\([A-Za-z0-9_\u0370-\u03ff{_MATH_SCRIPTS}() .,+*/^=≈≠≤≥×÷−-]*\))?"
     rf"[{_MATH_SCRIPTS}]*"
 )
+_OPERATOR = r"(?:=|≈|≠|≤|≥|×|÷|\+|−|\*|/|\^)"
 _FORMULA = re.compile(
     r"\\\(.*?\\\)|\\\[.*?\\\]|\$\$.*?\$\$|\$[^$\n]+\$"
     r"|(?<![A-Za-z0-9_\u0370-\u03ff])" + _MATH_ATOM
-    + r"(?:\s*(?:=|≈|≠|≤|≥|×|÷|\+|−|\*|/|\^)\s*" + _MATH_ATOM + r")+",
+    # A hyphen alone can join words. Accept it once a formula has started.
+    + rf"\s*{_OPERATOR}\s*{_MATH_ATOM}(?:\s*(?:{_OPERATOR}|-)\s*{_MATH_ATOM})*",
     re.S,
 )
 
@@ -154,9 +156,6 @@ class _Document(HTMLParser):
                     del self.stack[index:]
                     break
 
-    def handle_data(self, data):
-        pass
-
     def handle_comment(self, data):
         self._marker(f"<!--{data}-->")
 
@@ -186,12 +185,17 @@ _EXPLICIT_NUMBER = re.compile(
     r"|百分之[零一二两三四五六七八九十百千万亿点\d.]+"
     r"|[零一二两三四五六七八九十百千万亿点]+(?:小时|分钟|年|月|日|天|周|秒|次|项|人|"
     r"位|倍|条|份|家|所|台|户|批|本|张|款|场|只|级|名|支|块|门|栋|株|件|组|辆|层|片|粒|毫克|微克|毫升|公斤)"
-    r"|[二两三四五六七八九十百千万亿点]+个"
+    r"|(?!一个)[零一二两三四五六七八九十百千万亿点]+个"
 )
 
 
 def _numbers(text: str) -> list[str]:
     return [re.sub(r"\s+", "", value) for value in _EXPLICIT_NUMBER.findall(text)]
+
+
+def _changed_values(old: str, new: str) -> bool:
+    return (_numbers(old) != _numbers(new)
+            or Counter(_FORMULA.findall(old)) != Counter(_FORMULA.findall(new)))
 
 
 def merge_style_change(before: str, candidate: str, *, _allow_partial=True) -> tuple[str, dict]:
@@ -287,14 +291,20 @@ def merge_style_change(before: str, candidate: str, *, _allow_partial=True) -> t
                     pairs = []
                     break
                 pairs.append((original.slots[i], edited.slots[j]))
-            old_text = "".join(old["text"] for old, _ in pairs)
-            new_text = "".join(new["text"] for _, new in pairs)
-            if (_numbers(old_text) != _numbers(new_text)
-                    or Counter(_FORMULA.findall(old_text)) != Counter(_FORMULA.findall(new_text))):
+            # Empty source gaps cannot be replaced. Validate exactly the text
+            # that will survive, including unchanged protected inline content.
+            if not pairs:
+                continue
+            changes = {old["start"]: new["text"] for old, new in pairs
+                       if old["start"] != old["end"]}
+            slots = [slot for slot in original.slots if slot["group"] == group]
+            old_text = "".join(slot["text"] for slot in slots)
+            new_text = "".join(changes.get(slot["start"], slot["text"]) for slot in slots)
+            if _changed_values(old_text, new_text):
                 stats["numeric_or_formula_blocks_restored"] += 1
                 continue
-            replacements.extend((old["start"], old["end"], new["text"]) for old, new in pairs
-                                if old["start"] != old["end"])
+            replacements.extend((slot["start"], slot["end"], changes[slot["start"]])
+                                for slot in slots if slot["start"] in changes)
         output = before
         for start, end, merged in sorted(replacements, reverse=True):
             output = output[:start] + merged + output[end:]
@@ -325,8 +335,7 @@ def merge_style_change(before: str, candidate: str, *, _allow_partial=True) -> t
         indices = [i for i, slot in enumerate(original.slots) if slot["group"] == group]
         old = "".join(original.slots[i]["text"] for i in indices)
         new = "".join(values[i] for i in indices)
-        if (_numbers(old) != _numbers(new)
-                or Counter(_FORMULA.findall(old)) != Counter(_FORMULA.findall(new))):
+        if _changed_values(old, new):
             numeric_blocks.add(group)
         if group in numeric_blocks:
             for i in indices:
@@ -560,7 +569,6 @@ def edit_report(run: Path, runner: PiRunner) -> dict:
         _atomic_text(directory / "candidate.html", candidate)
         delivered, checks = merge_style_change(before, candidate)
         result.update(checks)
-        _atomic_text(path, delivered)
         _atomic_text(report, delivered)
         result["status"] = "applied" if delivered != before else "unchanged"
         result.pop("reason")

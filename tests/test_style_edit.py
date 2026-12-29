@@ -81,6 +81,15 @@ def test_inline_recovery_preserves_sibling_container_prose():
     assert '<p>另一段。</p>' in result
 
 
+def test_partial_recovery_validates_only_text_that_will_be_written():
+    original = "<div><strong>2</strong>件<p>甲</p></div><p>讲者说，乙</p>"
+    edited = "<div>2<strong></strong>件<p><em>甲</em></p></div><p>乙</p>"
+    delivered, stats = style_edit.merge_style_change(original, edited)
+    assert delivered == original.replace("讲者说，", "")
+    assert stats["numeric_or_formula_blocks_restored"] == 1
+    assert stats["structure_blocks_restored"] == 1
+
+
 def test_inline_recovery_handles_repeated_container_structures():
     before = ''.join(f'<div>原开{i}<p>原段{i}</p>原尾{i}</div>' for i in range(4))
     candidate = before.replace('原开', '新开').replace('原尾', '新尾')
@@ -103,6 +112,8 @@ def test_inline_change_does_not_bypass_parent_source_protection():
 
 
 @pytest.mark.parametrize("before,after", [
+    ("共有二十一个样本", "共有一个样本"),
+    ("共有一百零一个样本", "共有一个样本"),
     ("每天服用一片", "每天服用两片"),
     ("甲组20%，乙组30%", "甲组30%，乙组20%"),
     ("剂量为100毫克", "剂量为100微克"),
@@ -123,6 +134,8 @@ def test_component_text_can_change_without_modifying_markup():
 
 
 @pytest.mark.parametrize("before,after", [
+    ("y=a-b", "y=a-c"),
+    ("y = a - b - c", "y = a - b - d"),
     ("E=mc²", "E=mc³"),
     ("λ = v/f", "ν = v/f"),
     ("f(x) = sin(x)", "f(x) = cos(x)"),
