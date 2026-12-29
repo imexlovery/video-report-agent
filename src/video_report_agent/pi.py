@@ -44,6 +44,14 @@ def initialize_pi_config(directory: Path) -> None:
         )
 
 
+def _recovery_settings() -> dict:
+    return {"retry": {
+        "enabled": False,
+        "maxRetries": 0,
+        "provider": {"maxRetries": 0, "timeoutMs": PUBLIC_PROVIDER_TIMEOUT_MS},
+    }}
+
+
 class PiError(RuntimeError):
     def __init__(self, category: str, message: str, *, failure_category: str | None = None):
         self.category = category
@@ -195,16 +203,7 @@ class PiRunner:
             target = directory / name
             if source.is_file() and not target.exists() and not target.is_symlink():
                 target.symlink_to(source)
-        (directory / "settings.json").write_text(json.dumps({
-            "retry": {
-                "enabled": False,
-                "maxRetries": 0,
-                "provider": {
-                    "maxRetries": 0,
-                    "timeoutMs": PUBLIC_PROVIDER_TIMEOUT_MS,
-                },
-            },
-        }, indent=2))
+        (directory / "settings.json").write_text(json.dumps(_recovery_settings(), indent=2))
         return directory
 
     @staticmethod
@@ -282,11 +281,7 @@ class PiRunner:
                             selections.append(self.model_recovery[role])
                 snapshot_models(config, PI_AGENT_DIR, selections)
                 if self.model_recovery:
-                    settings = {
-                        "retry": {"enabled": False, "maxRetries": 0,
-                                  "provider": {"maxRetries": 0,
-                                               "timeoutMs": PUBLIC_PROVIDER_TIMEOUT_MS}},
-                    }
+                    settings = _recovery_settings()
                 else:
                     settings_path = PI_AGENT_DIR / "settings.json"
                     shared = (
@@ -302,15 +297,14 @@ class PiRunner:
                 shutil.rmtree(config, ignore_errors=True)
 
     async def _run(self, workspace: Path, *, generation: Path | None, config: Path) -> Path:
-        workspace = workspace.resolve()
         if not (workspace / "transcript.md").is_file():
             raise PiError("IMPLEMENTATION_FAILURE", "transcript.md is missing")
         executable = "pi" if generation is not None else shutil.which("pi")
         if executable is None:
             raise PiError("ENVIRONMENT_FAILURE", "pi is not installed")
-        initialize_pi_config(PI_AGENT_DIR)
         env = os.environ.copy()
         if generation is None:
+            initialize_pi_config(PI_AGENT_DIR)
             env["PI_CODING_AGENT_DIR"] = str(
                 self._prepare_recovery_config(workspace)
                 if self.model_recovery else PI_AGENT_DIR
@@ -689,6 +683,7 @@ class PiRunner:
 
         await send({"id": "generate", "type": "prompt", "message": prompt})
         last_assistant = None
+        request_seconds = 0
         active_request = None
         pending_recovery = None
         pending_model_command = None
@@ -898,12 +893,6 @@ class PiRunner:
                     key = (message.get("provider") or current.get("provider"),
                            message.get("model") or current.get("model"))
                     failure_count = failures.get(key, 1)
-                    request_seconds = 0
-                    if message.get("timestamp") and event.get("_trace_received_at"):
-                        started = message["timestamp"]
-                        if started > 10_000_000_000:
-                            started /= 1000
-                        request_seconds = max(0, event["_trace_received_at"] - started)
                     recovery = self._select_recovery(
                         category, current, model_state["initial"], model_state["alternate"],
                         failure_count, request_seconds, provider_code=provider_code,
@@ -999,6 +988,7 @@ class PiRunner:
                         await send({"id": f"recover-{recovery_number}", "type": "prompt",
                                     "message": recovery_prompt})
                     last_assistant = None
+                    request_seconds = 0
         if model_recovery:
             raise PiError(
                 "ENVIRONMENT_FAILURE", "Pi 在 Agent 正常结束前退出；本任务未完成。",

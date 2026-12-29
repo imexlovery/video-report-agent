@@ -149,7 +149,8 @@ def test_recovery_applies_each_models_thinking_before_continuing(tmp_path, think
         assert process.prompt_thinking == ["low"]
 
 
-def test_public_resume_keeps_one_pi_session_and_prior_work(tmp_path):
+@pytest.mark.parametrize("timing", ["normal", "no_message_time", "late_message", "no_start"])
+def test_public_resume_keeps_one_pi_session_and_prior_work(tmp_path, timing):
     primary = ("qwenai", "deepseek-v4.1-flash")
     alternate = ("heyroute ", "grok-4.7")
     first = []
@@ -164,6 +165,12 @@ def test_public_resume_keeps_one_pi_session_and_prior_work(tmp_path):
         {"type": "thinking", "thinking": "分析"}, {"type": "text", "text": "partial"},
         {"type": "toolCall", "arguments": {"path": "report.html"}},
     ]
+    if timing == "no_message_time":
+        first[-2]["message"].pop("timestamp")
+    elif timing == "late_message":
+        first[-2]["message"]["timestamp"] = time.time() * 1000
+    elif timing == "no_start":
+        first[-3].pop("timestamp")
     second = provider_attempt(*alternate, 22, stop_reason="stop")
     process = RecoveryProcess([first, second], tmp_path)
     (tmp_path / "prior-work.txt").write_text("saved work")
@@ -207,6 +214,8 @@ def test_public_resume_keeps_one_pi_session_and_prior_work(tmp_path):
     interrupted = next(event for event in attempts
                        if event["kind"] == "request_finished" and event["attempt"] == 21)
     assert interrupted["usage"]["totalTokens"] == 0
+    scheduled, = [e for e in attempts if e["kind"] == "recovery_scheduled"]
+    assert scheduled["request_seconds"] == interrupted["elapsed_seconds"] >= 150
     assert interrupted["output_bytes"] == len('分析partial{"path": "report.html"}'.encode())
 
 
@@ -488,6 +497,9 @@ def test_docker_recovery_snapshots_final_provider(tmp_path, monkeypatch, drawing
         directory.mkdir()
 
     async def no_provider_call(self, workspace, **kwargs):
+        retry = json.loads((kwargs["config"] / "settings.json").read_text())["retry"]
+        assert retry == {"enabled": False, "maxRetries": 0,
+                         "provider": {"maxRetries": 0, "timeoutMs": 600_000}}
         return workspace / "report.html"
 
     monkeypatch.setattr(pi, "snapshot_models", snapshot)
