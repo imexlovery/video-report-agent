@@ -3,27 +3,23 @@
 import json
 import re
 from pathlib import Path
-from types import MethodType
 from urllib.parse import parse_qs, parse_qsl, urlencode, urljoin, urlsplit
 
 import httpx
-from yt_dlp import YoutubeDL
-from yt_dlp.cookies import YoutubeDLCookieJar
 from yt_dlp.extractor.xiaohongshu import XiaoHongShuIE
 from yt_dlp.utils import DownloadError, ExtractorError, js_to_json
 
 from .ingest import UrlIngestError, XiaohongshuSource
 from .platform_media import (
-    QuietLogger,
-    finish_acquisition,
-    metadata_for,
+    fetch_platform_media,
     read_platform_cookies,
-    save_subtitles,
 )
 
 _ORIGINAL_EXTRACT = XiaoHongShuIE._real_extract
-_HOSTS = {"xiaohongshu.com", "www.xiaohongshu.com", "xhslink.com", "www.xhslink.com",
-          "xhslink.cn", "www.xhslink.cn"}
+XIAOHONGSHU_HOSTS = {
+    "xiaohongshu.com", "www.xiaohongshu.com", "xhslink.com",
+    "www.xhslink.com", "xhslink.cn", "www.xhslink.cn",
+}
 
 
 def validate_xiaohongshu_url(value):
@@ -35,7 +31,10 @@ def validate_xiaohongshu_url(value):
         try:
             parsed = urlsplit(link)
             host = parsed.hostname
-            valid = parsed.scheme in {"http", "https"} and host in _HOSTS and parsed.netloc == host
+            valid = (
+                parsed.scheme in {"http", "https"} and host in XIAOHONGSHU_HOSTS
+                and parsed.netloc == host
+            )
         except ValueError:
             valid = False
         if not valid:
@@ -84,12 +83,12 @@ def extract_xiaohongshu(self, url):
         raise ExtractorError("XHS_LINK_UNAVAILABLE", expected=True)
     if note.get("type") != "video" or not note.get("video"):
         raise ExtractorError("XHS_NOT_VIDEO", expected=True)
+    video = note["video"]
+    duration_ms = video.get("media", {}).get("video", {}).get("duration")
+    duration = (duration_ms / 1000 if isinstance(duration_ms, (int, float))
+                else video.get("capa", {}).get("duration"))
     callback = self.get_param("video_report_metadata_callback")
     if callback:
-        video = note["video"]
-        duration_ms = video.get("media", {}).get("video", {}).get("duration")
-        duration = (duration_ms / 1000 if isinstance(duration_ms, (int, float))
-                    else video.get("capa", {}).get("duration"))
         callback({"title": note.get("title") or note_id,
                   "uploader": note.get("user", {}).get("nickname") or "作者未记录",
                   "duration": duration})
@@ -100,7 +99,6 @@ def extract_xiaohongshu(self, url):
         info = _ORIGINAL_EXTRACT(self, url)
     finally:
         self._download_webpage = original_page
-    video = note["video"]
     subtitles = {}
     try:
         v2 = json.loads(video.get("mediaV2") or "{}")
@@ -112,10 +110,6 @@ def extract_xiaohongshu(self, url):
             ]
     except (ValueError, TypeError, AttributeError):
         pass
-    duration_ms = video.get("media", {}).get("video", {}).get("duration")
-    duration = duration_ms / 1000 if isinstance(duration_ms, (int, float)) else (
-        video.get("capa", {}).get("duration")
-    )
     return {**info, "description": note.get("desc") or info.get("description") or "",
             "duration": duration, "subtitles": subtitles,
             "uploader": note.get("user", {}).get("nickname") or info.get("uploader_id")}
@@ -125,41 +119,18 @@ def fetch_xiaohongshu_media(
     value: str, output: Path, *, browser: str | None = None, cookie_file: Path | None = None,
 ) -> dict:
     source = validate_xiaohongshu_url(value)
-    cookies = YoutubeDLCookieJar()
-    auth_mode = "anonymous"
-    options = {
-        "quiet": True, "no_warnings": True, "logger": QuietLogger(),
-        "noplaylist": True, "cachedir": False, "socket_timeout": 10, "extractor_retries": 0,
-    }
-    for attempt in range(2):
-        with YoutubeDL(options) as ydl:
-            ydl.cookiejar = cookies
-            extractor = ydl.get_info_extractor("XiaoHongShu")
-            extractor._real_extract = MethodType(extract_xiaohongshu, extractor)
-            try:
-                info = ydl.extract_info(source.canonical_url, download=False, ie_key="XiaoHongShu")
-            except DownloadError as exc:
-                error = str(exc)
-                if "PLATFORM_LOGIN_REQUIRED" in error:
-                    if attempt == 0:
-                        cookies = read_platform_cookies(
-                            "xiaohongshu.com", "XIAOHONGSHU_COOKIE", browser, cookie_file,
-                        )
-                        auth_mode = "cookie"
-                        continue
-                    raise UrlIngestError("LOGIN_REQUIRED", "小红书未接受当前登录态。") from None
-                if "XHS_NOT_VIDEO" in error:
-                    raise UrlIngestError(
-                        "URL_INVALID", "请选择视频笔记，暂不处理图文笔记。",
-                    ) from None
-                raise UrlIngestError(
-                    "XHS_UNAVAILABLE",
-                    "无法读取小红书视频，请重新复制完整分享链接并保留 xsec_token；"
-                    "也可能是内容不可访问。",
-                ) from None
-            metadata = metadata_for(source, info)
-            subtitles = save_subtitles(
-                ydl, info.get("subtitles") or {}, output.resolve() / source.video_id,
-                metadata["duration_ms"], original_language=info.get("language"),
-            )
-        return finish_acquisition(source, metadata, subtitles, cookies, output, auth_mode)
+    try:
+        return fetch_platform_media(
+            source, output, ie_key="XiaoHongShu", extract=extract_xiaohongshu,
+            read_cookies=lambda: read_platform_cookies(
+                "xiaohongshu.com", "XIAOHONGSHU_COOKIE", browser, cookie_file,
+            ),
+        )
+    except DownloadError as exc:
+        if "XHS_NOT_VIDEO" in str(exc):
+            raise UrlIngestError("URL_INVALID", "请选择视频笔记，暂不处理图文笔记。") from None
+        raise UrlIngestError(
+            "XHS_UNAVAILABLE",
+            "无法读取小红书视频，请重新复制完整分享链接并保留 xsec_token；"
+            "也可能是内容不可访问。",
+        ) from None

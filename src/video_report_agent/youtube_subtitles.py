@@ -1,18 +1,15 @@
 """Anonymous YouTube metadata and subtitle acquisition for transcript-only runs."""
 
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlsplit
 
 from yt_dlp import YoutubeDL
 from yt_dlp.networking.exceptions import RequestError
 from yt_dlp.utils import DownloadError
 
-from .bilibili_subtitles import validate_cues
 from .ingest import UrlIngestError, YouTubeSource, validate_duration
-from .transcript_foundation import SubtitleParseError, parse_subtitle_file
-
-MAX_SUBTITLE_BYTES = 8 * 1024 * 1024
+from .platform_media import MAX_SUBTITLE_BYTES as MAX_SUBTITLE_BYTES
+from .platform_media import parse_subtitle_cues, read_subtitle_text
+from .transcript_foundation import SubtitleParseError
 
 
 def _same_language(tag, language):
@@ -60,19 +57,7 @@ def _read_track(ydl, entries, duration_ms, *, automatic):
                     parsed.query, keep_blank_values=True,
                 )):
                     continue
-                with ydl.urlopen(url) as response:
-                    data = response.read(MAX_SUBTITLE_BYTES + 1)
-                if len(data) > MAX_SUBTITLE_BYTES:
-                    continue
-                with TemporaryDirectory() as directory:
-                    path = Path(directory) / f"track.{extension}"
-                    path.write_text(data.decode("utf-8-sig"), encoding="utf-8")
-                    events = parse_subtitle_file(path)
-                return validate_cues([
-                    {"from": event.start_ms / 1000, "to": event.end_ms / 1000,
-                     "content": event.text}
-                    for event in events
-                ], duration_ms)
+                return parse_subtitle_cues(read_subtitle_text(ydl, url), extension, duration_ms)
             except (RequestError, OSError, ValueError, SubtitleParseError):
                 continue
     return []
