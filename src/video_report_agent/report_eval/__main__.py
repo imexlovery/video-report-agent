@@ -50,7 +50,9 @@ def normalize(spec, root, generate=False, adapter=None):
                 dict(name=c.get("variant", "saved"), run=c["run"], repeat=c.get("repeat", 1))
             ]
             if c.get("checkpoints"):
-                c.setdefault("reference", str(root / c["run"] / "transcript.md"))
+                base = root / c["run"]
+                c.setdefault("reference", str((base.parent if base.is_file() else base)
+                                               / "transcript.md"))
         if not c["variants"]:
             raise ValueError("缺少报告")
         axis = c.get("axis", "fixed")
@@ -148,6 +150,15 @@ def export(out, expected=None):
     if any(r["errors"] or any(a["errors"] for a in r["reviews"]) for r in rows):
         return 2
     samples = {(r["case"], r["variant"], r["repeat"]) for r in rows}
+    manifest = out / "manifest.json"
+    if manifest.is_file():
+        planned = [
+            (c["id"], v["name"], v.get("repeat", 1))
+            for c in load(manifest)["cases"] for v in c["variants"]
+        ]
+        if len(planned) != len(rows) or samples != set(planned):
+            print("评审结果与计划案例、方案或轮次不一致", file=sys.stderr)
+            return 1
     if not rows or len(samples) != len(rows) or any(
         not row["reviews"] or any(not complete_review(row, a) for a in row["reviews"])
         for row in rows
@@ -191,6 +202,7 @@ def execute(argv=None):
     a = p.parse_args(argv)
     if a.export:
         return export(a.export.resolve(), a.expected)
+    labels = None
     if a.expected:
         labels = load(a.expected)
         if not isinstance(labels, list) or not labels:
@@ -208,6 +220,10 @@ def execute(argv=None):
         spec = load(a.manifest)
     if a.case:
         spec["cases"] = [c for c in spec["cases"] if c["id"] in a.case]
+        if labels:
+            labels = [x for x in labels if x["case"] in a.case]
+            if not labels:
+                raise ValueError("筛选后没有预期项")
     adapter = a.adapter.resolve() if a.adapter else None
     normalize(spec, root, a.generate, adapter)
     profile = {}
@@ -224,6 +240,8 @@ def execute(argv=None):
     out.mkdir(parents=True)
     save(out / "manifest.json", {**spec, "source_root": str(root)})
     save(out / "profile.json", profile)
+    if labels:
+        save(out / "expected.json", labels)
     save(out / "schema.json", FullAnswer.model_json_schema())
     shutil.copyfile(ROOT / "rubric.md", out / "rubric.md")
     shutil.copyfile(ROOT / "reader.md", out / "reader.md")
@@ -236,14 +254,7 @@ def execute(argv=None):
         for group in pool.map(run, spec["cases"]):
             rows.extend(group)
             save(out / "results.json", rows)
-    expected = a.expected
-    if a.case and expected:
-        labels = [x for x in load(expected) if x["case"] in a.case]
-        if not labels:
-            raise ValueError("筛选后没有预期项")
-        expected = out / "expected.json"
-        save(expected, labels)
-    return export(out, expected)
+    return export(out)
 
 
 def main(argv=None):

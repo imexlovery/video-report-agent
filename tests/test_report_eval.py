@@ -507,3 +507,67 @@ def test_full_export_requires_complete_review_evidence(tmp_path, defect):
         "invalid": 1, "gap": 1, "duplicate": 2, "partial": 2, "truncated": 2, "none": 0
     }[defect]
     assert [item["round"] for item in result["items"]] == [r["round"] for r in row["reviews"]]
+
+
+def test_export_requires_every_planned_variant_and_repeat(tmp_path):
+    row = dict(sample(), scope="full", has_input=True, errors=[], titles={"fidelity.logic": "顺序"})
+    for review in row["reviews"]:
+        review["receipt"] = dict(status="validated", stop_reason="stop")
+        review["checks"][0].update(status="pass", severity="none", origin="judge")
+    save(tmp_path / "profile.json", {})
+    plan = dict(cases=[dict(id="a", variants=[dict(name="b"), dict(name="b", repeat=2)])])
+    save(tmp_path / "manifest.json", plan)
+    save(tmp_path / "results.json", [row])
+    assert export(tmp_path) == 1
+    save(tmp_path / "results.json", [row, dict(row, repeat=3)])
+    assert export(tmp_path) == 1
+    save(tmp_path / "results.json", [row, dict(row, repeat=2)])
+    assert export(tmp_path) == 0
+
+
+def test_case_must_have_matching_labels_before_judging(tmp_path, monkeypatch):
+    from video_report_agent.report_eval import __main__ as cli
+
+    expected = tmp_path / "labels.json"
+    save(expected, [dict(case="unselected", variant="a", check="fidelity", want="pass")])
+    monkeypatch.setattr(cli, "evaluate", lambda *a: pytest.fail("must not spend review budget"))
+    out = tmp_path / "eval"
+    assert main(["--manifest", str(SMOKE / "manifest.json"), "--case", "positive",
+                 "--expected", str(expected), "--output", str(out)]) == 2
+    assert not out.exists()
+
+
+def test_failed_generation_receipt_overrules_summary(tmp_path, monkeypatch):
+    from video_report_agent.report_eval import runner
+
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "report.html").write_text("<h1>旧稿</h1>")
+    save(run / "evaluation.json", dict(status="failed"))
+    save(tmp_path / "results.json", [dict(case="a", variant="b", run="run", status="complete")])
+    monkeypatch.setattr(runner, "render", lambda *a: pytest.fail("stale draft"))
+    out = tmp_path / "eval"
+    assert main(["--results", "batch=" + str(tmp_path), "--output", str(out)]) == 2
+    row, = load(out / "results.json")
+    assert row["generation"]["status"] == "failed"
+    assert row["errors"] and not row["reviews"]
+
+
+def test_stability_excludes_duplicate_or_invalid_review():
+    r = sample()
+    r["reviews"][1]["round"] = 1
+    assert stability([r])["excluded"] == 1
+    r = dict(sample(), scope="full", titles={"fidelity.logic": "顺序"})
+    for review in r["reviews"]:
+        review["receipt"] = dict(status="validated", stop_reason="stop")
+    assert stability([r])["same"] == 1
+    r["reviews"][1]["receipt"]["status"] = "invalid"
+    assert stability([r])["excluded"] == 1
+
+
+def test_review_is_not_proof_that_actual_input_contained_fact():
+    row = finding(check="video.order", status="review", severity="none",
+                  source=[], input_status="present")
+    assert grade(row, key="video.order")[1]
+    row.update(input_status="unknown")
+    assert not grade(row, key="video.order")[1]

@@ -119,6 +119,7 @@ def test_blind_sample_includes_endpoints_and_excludes_headings():
 def test_full_judge_and_radar_offline(tmp_path, monkeypatch):
     def fake(command, **kwargs):
         payload = json.loads(kwargs["input"])
+        judge.save(tmp_path / "receipt.json", dict(model="fake", stop_reason="stop"))
         assert set(payload["schema"]["required"]) == {"findings", "ratings", "passages"}
         judge.save(
             tmp_path / "answer.json",

@@ -111,6 +111,8 @@ def evaluate(case, root, out, profile, rounds, generate=False, adapter=None):
                 for key in ("generation_seconds", "usage", "status"):
                     if key in historical:
                         row["generation"].setdefault(key, historical[key])
+                if historical.get("status", "complete") != "complete":
+                    row["generation"]["status"] = historical["status"]
                 if row["generation"].get("status", "complete") != "complete":
                     raise ValueError("历史生成未完成")
             save(folder / "input.json", source)
@@ -132,8 +134,9 @@ def evaluate(case, root, out, profile, rounds, generate=False, adapter=None):
             row["na"] = []
             if not source["actual"]:
                 row["na"] += list(set(CHECKS) - set(req["checks"]))
-            if not any(k.startswith("g") for k in data["blocks"]):
-                row["na"] += ["diagram", "relation"]
+            for kind in ("diagram", "relation"):
+                if not any(k.startswith(kind + ".") for k in req["checks"]):
+                    row["na"].append(kind)
             focus = profile and profile["provider"] == "ollama"
             row["scope"] = (
                 "focus"

@@ -17,12 +17,14 @@ def exclusion(row, review):
     if review.get("errors") or quality.get("errors"):
         return "评审或证据校验错误"
     receipt = review.get("receipt") or {}
-    if receipt.get("status") != "validated" or receipt.get("stop_reason", "stop") != "stop":
+    if receipt.get("status") != "validated" or receipt.get("stop_reason") != "stop":
         return "无有效回执"
     if (reader := receipt.get("reader")) and (
-        reader.get("status") != "validated" or reader.get("stop_reason", "stop") != "stop"
+        reader.get("status") != "validated" or reader.get("stop_reason") != "stop"
     ):
         return "初读未完成"
+    if not receipt.get("model"):
+        return "缺少评委模型"
     number = review.get("round")
     if (
         type(number) is not int

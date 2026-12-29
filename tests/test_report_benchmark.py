@@ -418,3 +418,11 @@ def test_browser_offline_filter_pair_and_untrusted_html(tmp_path):
             assert not errors
             page.close()
         browser.close()
+
+
+@pytest.mark.parametrize("field", ["model", "stop_reason"])
+def test_unidentified_or_unfinished_judge_is_not_a_comparable_pair(field):
+    row = sample("a", [1, 3])
+    for r in row["reviews"]:
+        del r["receipt"][field]
+    assert reliability([row])["axes"]["style"]["pairs"] == 0
