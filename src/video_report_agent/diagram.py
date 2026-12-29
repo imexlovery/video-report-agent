@@ -115,8 +115,11 @@ def embed_diagram(report: Path, run: Path) -> None:
                         r"url\(\s*(['\"]?)#([^)'\"\s]+)\1\s*\)",
                         lambda match: f"url(#{ids.get(match[2], match[2])})", value,
                     )
-                    if value.startswith("#") and value[1:] in ids:
+                    local = key.rsplit("}", 1)[-1]
+                    if local == "href" and value.startswith("#") and value[1:] in ids:
                         value = "#" + ids[value[1:]]
+                    elif local in {"aria-labelledby", "aria-describedby"}:
+                        value = " ".join(ids.get(token, token) for token in value.split())
                     node.set(key, value)
         svg.set("width", "100%")
         svg.attrib.pop("height", None)

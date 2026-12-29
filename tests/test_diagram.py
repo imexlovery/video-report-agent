@@ -597,3 +597,22 @@ def test_real_pi_cancellation_stops_pending_drawing_retry(tmp_path, monkeypatch)
         tmp_path, monkeypatch, True, False, "runtime_key",
         transient_failure="http", cancel_in_retry=True,
     )
+
+
+def test_svg_reference_prefix_preserves_matching_color(tmp_path):
+    directory = tmp_path / "assets/diagram"
+    directory.mkdir(parents=True)
+    (directory / "request.json").write_text('{"source_units":["u1"],"caption":"来源"}')
+    (directory / "diagram.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">'
+        '<title id="caption">局部</title><desc id="description">描述</desc>'
+        '<g id="abc"><path fill="#abc" d="M0 0 L4 2 L0 4"/></g>'
+        '<use href="#abc" stroke="#abc" aria-labelledby="caption description"/></svg>'
+    )
+    report = tmp_path / "report.html"
+    report.write_text(f"<html><body>{PLACEHOLDER}</body></html>")
+    embed_diagram(report, tmp_path)
+    result = report.read_text()
+    assert 'fill="#abc"' in result and 'stroke="#abc"' in result
+    assert 'id="report-diagram-abc"' in result and 'href="#report-diagram-abc"' in result
+    assert 'aria-labelledby="report-diagram-caption report-diagram-description"' in result
