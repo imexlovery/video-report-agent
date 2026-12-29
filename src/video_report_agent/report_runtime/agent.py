@@ -332,20 +332,10 @@ class Writer:
             w = windows.pop(item.id, None)
             if not w or (item.channel == "audio" and w["mode"] != "clip"):
                 raise ValueError("只能记录本轮实际返回的音画及可用通道")
-            uid = w["id"]
-            records.append(
-                dict(
-                    **item.model_dump(),
-                    unit_id=uid,
-                    quote=s.source.units[uid]["text"],
-                    start_ms=int(w["start"] * 1000),
-                    end_ms=int(w["end"] * 1000),
-                )
-            )
+            records.append(dict(**item.model_dump(), **media.observation_source(s.source, w)))
         # A provider receipt is not a semantic observation. The model cannot
         # invent this channel or the interval it covers.
         for ref, w in windows.items():
-            uid = w["id"]
             description = (
                 "已提供该时段的原声和采样画面。"
                 if w["mode"] == "clip"
@@ -354,19 +344,13 @@ class Writer:
             records.append(
                 dict(
                     id=ref,
-                    unit_id=uid,
-                    quote=s.source.units[uid]["text"],
-                    start_ms=int(w["start"] * 1000),
-                    end_ms=int(w["end"] * 1000),
+                    **media.observation_source(s.source, w),
                     channel="media",
                     text=description + "未单独记录内容。",
                     status="observed",
                 )
             )
-        data = json.dumps(records, ensure_ascii=False)
-        source = Evidence(s.source.transcript, data)
-        (s.output / "observations.json").write_text(data)
-        s.source = source
+        media.save_observations(s, records)
 
     def evidence_gap(self):
         original = self.s.original

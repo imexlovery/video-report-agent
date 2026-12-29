@@ -2,8 +2,7 @@
 
 import json
 
-from ..next_report.evidence import Evidence
-from .media import clips, duration, frames, inspection_window
+from .media import clips, duration, frames, inspection_window, observation_source, save_observations
 
 
 def select(session):
@@ -106,10 +105,7 @@ def verify(session):
         records.append(
             dict(
                 id=f"av-{len(records) + 1}",
-                unit_id=uid,
-                quote=session.source.units[uid]["text"],
-                start_ms=int(w["start"] * 1000),
-                end_ms=int(w["end"] * 1000),
+                **observation_source(session.source, w),
                 channel=channel,
                 text=text,
                 status="observed",
@@ -117,9 +113,7 @@ def verify(session):
         )
     if not records:
         return "skip:empty"
-    data = json.dumps(records, ensure_ascii=False)
-    session.source = Evidence(session.source.transcript, data)
-    (session.output / "observations.json").write_text(data)
+    save_observations(session, records)
     session.hints.append(
         "局部证据与转写可能冲突。采用画面或声音细节时加 data-source-evidence "
         "引用对应 av 编号，保留 unit 引用。"

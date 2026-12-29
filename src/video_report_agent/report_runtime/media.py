@@ -1,10 +1,24 @@
 import base64
+import json
 import math
 import subprocess
 from pathlib import Path
 
 from ..next_report.evidence import Evidence
 from .config import CODEX
+
+
+def observation_source(source, window):
+    uid = window["id"]
+    return dict(unit_id=uid, quote=source.units[uid]["text"],
+                start_ms=int(window["start"] * 1000), end_ms=int(window["end"] * 1000))
+
+
+def save_observations(session, records):
+    data = json.dumps(records, ensure_ascii=False)
+    source = Evidence(session.source.transcript, data)
+    (session.output / "observations.json").write_text(data)
+    session.source = source
 
 
 def inspection_window(center, lo, hi):

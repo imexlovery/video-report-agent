@@ -320,3 +320,15 @@ def test_style_keeps_hypothetical_scope(tmp_path):
     s, _ = session(tmp_path, [draft, suggest], style_edit=True)
     s.run(T)
     assert (s.output / "final.txt").read_text() == draft
+
+
+def test_malformed_svg_falls_back_after_a_completed_drawing_call(tmp_path):
+    session_under_test, _ = session(tmp_path, [HEAD + FIG, SVG.removesuffix("</svg>")])
+    session_under_test.run(T)
+    receipt = json.loads((session_under_test.output / "receipt.json").read_text())
+    assert receipt["status"] == "ok"
+    assert receipt["calls"][-1]["name"] == "diagram"
+    assert receipt["calls"][-1]["status"] == "ok"
+    assert receipt["stages"][-1]["status"] == "fallback:text"
+    html = (session_under_test.output / "report.html").read_text()
+    assert "流程说明。" in html and "data:image/svg+xml;base64," not in html
