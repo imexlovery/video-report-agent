@@ -13,7 +13,7 @@ from uuid import uuid4
 import httpx
 
 from ..failures import RequestDeadline
-from .attempts import InterruptedCall, checkpoint
+from .attempts import PROVIDER_CODES, InterruptedCall, checkpoint
 from .config import RESPONSES, endpoint
 from .original import request_summary
 
@@ -141,8 +141,8 @@ async def _lines(response):
         yield "".join(pending), False
 
 
-def _provider_error(event):
-    if event["type"] in ("error", "response.refusal.delta", "response.refusal.done"):
+def _refusal(event):
+    if event["type"] in ("response.refusal.delta", "response.refusal.done"):
         return True
     part, item = event.get("part"), event.get("item")
     if isinstance(part, dict) and part.get("type") == "refusal":
@@ -189,7 +189,15 @@ def _video_event(info, event, size):
 def record_event(info, event, size, original):
     kind = event["type"]
     info["events_received"] += 1
-    if _provider_error(event):
+    # An explicit refusal must survive EOF or a later transport failure.
+    if _refusal(event):
+        info["stream_failure"] = "output_content_rejected"
+    elif kind == "error":
+        error = event.get("error")
+        code = (error if isinstance(error, dict) else event).get("code")
+        if info.get("stream_failure") in (None, "server_error", "rate_limit_exceeded"):
+            info["stream_failure"] = code if code in PROVIDER_CODES else "unclassified"
+    if "stream_failure" in info:
         info["provider_error"] = True
     info.update(
         last_event_at=time.time(),

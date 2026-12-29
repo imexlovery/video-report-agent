@@ -587,3 +587,44 @@ def test_abort_crosses_isolation_boundary(tmp_path, monkeypatch, missing):
     if missing is True:
         assert (tmp_path / "next/evidence-draft.txt").read_text() == "合成草稿"
         assert not (tmp_path / "next/answer-1.txt").exists()
+
+
+@pytest.mark.parametrize("event,category", [
+    ({"type": "response.refusal.done"}, "output_content_rejected"),
+    ({"type": "response.content_part.added", "part": {"type": "refusal"}},
+     "output_content_rejected"),
+    ({"type": "error", "code": "invalid_api_key"}, "auth_or_quota_failure"),
+    ({"type": "error", "error": {"code": "content_filter"}}, "input_content_rejected"),
+    ({"type": "error", "code": "opaque-private"}, "unknown_provider_failure"),
+    ({"type": "response.completed", "response": {
+        "status": "completed", "model": "gpt-6.2-sol", "output": [
+            {"type": "message", "content": [{"type": "refusal"}]},
+            {"type": "message", "content": [{"type": "output_text", "text": "draft"}]},
+        ]}}, "output_content_rejected"),
+])
+def test_refusal_cannot_become_a_draft_or_retry(tmp_path, monkeypatch, event, category):
+    import json
+
+    import httpx
+
+    from video_report_agent.report_runtime import Session
+
+    sent = []
+
+    async def send(self, request, **kwargs):
+        sent.append(json.loads(request.content)["model"])
+        stream = httpx.ByteStream(f"data: {json.dumps(event)}\n\n".encode())
+        return httpx.Response(200, request=request, stream=stream)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    session = Session(
+        tmp_path, providers.api.responses("fixture"), "gpt-6.2-sol", "high",
+        provider=config.RESPONSES, hosted=True, trace_root=tmp_path,
+        fallback=config.selection("gpt-6.1-terra", "low", provider=config.RESPONSES),
+    )
+    with pytest.raises(ValueError):
+        session.ask("write", "synthetic")
+    assert sent == ["gpt-6.2-sol"]
+    assert session.calls[0]["failure_category"] == category
+    assert session.fallback is not None
+    assert "opaque-private" not in (tmp_path / "model-attempts.jsonl").read_text()
