@@ -29,7 +29,7 @@ from video_report_agent.audio import probe_media_duration_ms
 
 TRANSCRIPT_SCHEMA_VERSION = "visual-report-transcript-foundation.v1"
 NORMALIZER_VERSION = "nfkc-whitespace-punctuation-opencc-t2s.v1"
-FUSION_VERSION = "local-span-fusion.v1"
+FUSION_VERSION = "local-span-fusion.v2"
 OCR_VERSION = "rapidocr-ppocrv6-small-onnxruntime.v1"
 OCR_ENGINE = "onnxruntime"
 OCR_DETECTION_MODEL = "PP-OCRv6-small"
@@ -1665,33 +1665,32 @@ def _build_unit(
             for event in correction_candidates
             for span in find_local_replacement(asr_event.text, event.text)
         ]
-        accepted = [
-            (event, span)
-            for event, span in span_candidates
+        accepted = []
+        unresolved = []
+        proposals: dict[tuple[int, int], set[str]] = {}
+        for event, span in span_candidates:
             if _span_is_eligible(
                 event,
                 span,
                 asr_text=asr_event.text,
                 repeated_candidate_support=repeated_candidate_support,
-            )
-        ]
-        unresolved = [
-            _span_record(event, span)
-            for event, span in span_candidates
-            if not _span_is_eligible(
-                event,
-                span,
-                asr_text=asr_event.text,
-                repeated_candidate_support=repeated_candidate_support,
-            )
-            and span["eligible_context"]
-        ]
-        proposals: dict[tuple[int, int], set[str]] = {}
-        for _, span in accepted:
-            proposals.setdefault((span["asr_start"], span["asr_end"]), set()).add(
-                span["candidate_span"]
-            )
+            ):
+                accepted.append((event, span))
+                proposals.setdefault((span["asr_start"], span["asr_end"]), set()).add(
+                    span["candidate_span"]
+                )
+            elif span["eligible_context"]:
+                unresolved.append(_span_record(event, span))
+
         conflicting_ranges = {key for key, values in proposals.items() if len(values) > 1}
+        # Ranges are half-open. Track the farthest end so nested edits and
+        # chains of overlaps all remain unresolved, while adjacent edits survive.
+        furthest = None
+        for interval in sorted(proposals):
+            if furthest and interval[0] < furthest[1]:
+                conflicting_ranges.update((furthest, interval))
+            if not furthest or interval[1] > furthest[1]:
+                furthest = interval
         if conflicting_ranges:
             unresolved.extend(
                 _span_record(event, span, reason="conflicting_candidates")
