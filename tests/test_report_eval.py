@@ -37,7 +37,7 @@ def test_saved_runs_independent_and_safe(tmp_path):
     assert not row["errors"]
     assert row["scope"] == "browser"
     assert row["expected_rounds"] == 1
-    assert all(c["status"] == "review" for c in row["reviews"][0]["checks"])
+    checks = row["reviews"][0]["checks"]
     pairs = {(f["check"], f["status"]) for f in row["rules"]}
     assert {
         ("visual.mobile", "pass"),
@@ -51,6 +51,8 @@ def test_saved_runs_independent_and_safe(tmp_path):
     assert {s["view"] for s in data["shots"]} == {"desktop", "mobile"}
     assert all((folder / s["file"]).is_file() for s in data["shots"])
     req = load(folder / "request.json")
+    assert sorted(c["check"] for c in checks) == sorted(req["checks"])
+    assert all(c["status"] == "review" for c in checks)
     assert req["candidates"] == {"b2": ["possible_third_person_narration"]}
     assert "diagram.g1" in req["checks"] and "relation.g1" in req["checks"]
     assert not any("本文" in b["text"] for b in req["blocks"].values())

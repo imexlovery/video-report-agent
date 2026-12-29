@@ -45,6 +45,11 @@ def test_fallback_requires_same_transport_and_different_model(override):
         provider=config.CHAT, model="primary", base_url="https://host.invalid", api_key="fixture"
     )
     backup = primary.model_copy(update={"model": "backup", **override})
-    with pytest.raises(ValueError):
-        with scope.bind(models.Route(primary=primary, fallback=backup)):
-            config.settings(provider=config.CHAT, model="primary", fallback=backup.selection())
+    with pytest.raises(ValueError, match="同渠道备用"):
+        models.Route(primary=primary, fallback=backup)
+    valid = primary.model_copy(update={"model": "backup"})
+    with scope.bind(models.Route(primary=primary, fallback=valid)):
+        settings = config.settings(
+            provider=config.CHAT, model="primary", fallback=valid.selection()
+        )
+        assert settings["profile_refs"]["fallback"] == valid.reference()

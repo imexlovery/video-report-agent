@@ -216,19 +216,33 @@ def test_delete_timeout_preserves_verified_cleanup_record(server, monkeypatch):
     assert part.upload == dict(cleanup="unconfirmed", pending_file_id="file-demo", proof=proof)
 
 
-def test_stuck_dns_does_not_hold_up_failure_or_start_a_late_request(monkeypatch):
+@pytest.mark.parametrize("late_success", [False, True])
+def test_stuck_dns_times_out_without_a_late_request(monkeypatch, server, late_success):
     import socket
 
     entered = threading.Event()
     release = threading.Event()
     finished = threading.Event()
 
+    root, seen = server
+    address = socket.getaddrinfo("127.0.0.1", int(root.rsplit(":", 1)[1]), type=socket.SOCK_STREAM)
+    resolvers, connections = [], []
+    connect = socket.socket.connect
+
+    def observe(sock, target):
+        connections.append(target)
+        return connect(sock, target)
+
     def resolve(*args, **kw):
+        resolvers.append(threading.current_thread())
         entered.set()
         release.wait(1.5)
         finished.set()
+        if late_success:
+            return address
         raise socket.gaierror("offline")
 
+    monkeypatch.setattr(socket.socket, "connect", observe)
     monkeypatch.setattr(socket, "getaddrinfo", resolve)
     monkeypatch.setenv("NO_PROXY", "*")
     monkeypatch.setenv("no_proxy", "*")
@@ -243,3 +257,7 @@ def test_stuck_dns_does_not_hold_up_failure_or_start_a_late_request(monkeypatch)
     finally:
         release.set()
         assert finished.wait(1)
+    for thread in resolvers:
+        thread.join(timeout=1)
+        assert not thread.is_alive()
+    assert connections == [] and seen == []

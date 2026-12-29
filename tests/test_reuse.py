@@ -6,7 +6,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from storage_fixtures import import_fixtures
+from storage_fixtures import asr_data, import_fixtures, manifest
 
 from video_report_agent import pi as pi_module
 from video_report_agent import pipeline
@@ -14,7 +14,6 @@ from video_report_agent.asr import DEFAULT_ASR_MODEL, AsrRun, normalize_asr_segm
 from video_report_agent.ingest import validate_bilibili_url
 from video_report_agent.retention import cleanup_media
 from video_report_agent.reuse import reuse_download, reuse_transcript, validated_asr
-from video_report_agent.transcript_foundation import FUSION_VERSION, NORMALIZER_VERSION
 
 URL = "https://www.bilibili.com/video/BV1cZ8x6sEhF/"
 
@@ -31,7 +30,6 @@ def import_legacy_fixtures(monkeypatch):
 
 
 sql_reuse_transcript, sql_reuse_download = reuse_transcript, reuse_download
-sql_cleanup_media = cleanup_media
 
 
 def reuse_transcript(run, metadata):
@@ -44,27 +42,23 @@ def reuse_download(source, run, **options):
     return sql_reuse_download(source, run, **options)
 
 
-def cleanup_media(root):
-    import_fixtures(root)
-    return sql_cleanup_media(root)
+def install_report_runner(monkeypatch, report):
+    monkeypatch.setattr(
+        pipeline,
+        "PiRunner",
+        lambda *, review: SimpleNamespace(run=report, provider="test", model="test",
+                                thinking="low", api_key="fixture-key"),
+    )
 
 
-def built_fixture(run, unit):
+def built_fixture(run):
+    unit = SimpleNamespace(
+        unit_id="unit-000001", start_ms=0, end_ms=1000, canonical_text="fresh text"
+    )
     metadata = json.loads((run / "input.json").read_text())
     (run / "canonical-transcript.jsonl").write_text(json.dumps(vars(unit)) + "\n")
     (run / "source-text-events.jsonl").write_text("{}\n")
-    pipeline.write_json(
-        run / "transcript-manifest.json",
-        {
-            "status": "READY",
-            "video_id": metadata["video_id"],
-            "transcript_mode": "asr-only",
-            "normalizer_version": NORMALIZER_VERSION,
-            "fusion_version": FUSION_VERSION,
-            "canonical_unit_count": 1,
-            "artifacts": {"canonical_transcript": "canonical-transcript.jsonl"},
-        },
-    )
+    pipeline.write_json(run / "transcript-manifest.json", manifest(metadata["video_id"]))
     return SimpleNamespace(canonical_units=[unit]), {}, {}
 
 
@@ -82,26 +76,8 @@ def completed(tmp_path):
     unit = {"unit_id": "unit-000001", "start_ms": 0, "end_ms": 1000, "canonical_text": "hello"}
     (run / "canonical-transcript.jsonl").write_text(json.dumps(unit) + "\n")
     (run / "source-text-events.jsonl").write_text("{}\n")
-    pipeline.write_json(
-        run / "asr.json",
-        {"segments": [{"ordinal": 0, "start_ms": 0, "end_ms": 1000, "text": "hello", "words": []}]},
-    )
-    pipeline.write_json(
-        run / "transcript-manifest.json",
-        {
-            "status": "READY",
-            "video_id": metadata["video_id"],
-            "transcript_mode": "asr-only",
-            "normalizer_version": NORMALIZER_VERSION,
-            "fusion_version": FUSION_VERSION,
-            "canonical_unit_count": 1,
-            "artifacts": {
-                "canonical_transcript": "canonical-transcript.jsonl",
-                "source_text_events": "source-text-events.jsonl",
-                "transcript_manifest": "transcript-manifest.json",
-            },
-        },
-    )
+    pipeline.write_json(run / "asr.json", asr_data("hello"))
+    pipeline.write_json(run / "transcript-manifest.json", manifest(metadata["video_id"], full=True))
     # A failed report must not invalidate completed transcription.
     pipeline.write_json(run / "status.json", {"state": "FAILED"})
     return run, metadata
@@ -151,6 +127,7 @@ def test_pipeline_reuses_inputs_and_generates_new_report(
         monkeypatch.setenv("MEDIA_MAX_AGE_DAYS", "7")
         expired = time.time() - 8 * 86400
         os.utime(previous / "status.json", (expired, expired))
+        import_fixtures(previous.parent)
         cleanup_media(previous.parent)
         assert not (previous / "download/source.mp4").exists()
     run = pipeline.create_run(
@@ -371,10 +348,7 @@ def test_completed_asr_is_reused_when_transcript_is_incomplete(
 
     def build(*args, **kwargs):
         calls.append("canonical")
-        unit = SimpleNamespace(
-            unit_id="unit-000001", start_ms=0, end_ms=1000, canonical_text="fresh text"
-        )
-        return built_fixture(run, unit)
+        return built_fixture(run)
 
     def sample(media, current, units):
         assert os.path.samefile(media, previous / "download/source.mp4")
@@ -399,12 +373,7 @@ def test_completed_asr_is_reused_when_transcript_is_incomplete(
     monkeypatch.setattr(pipeline, "sample_frames", sample)
     monkeypatch.setattr(pipeline, "describe_frames", describe)
     monkeypatch.setattr(pipeline, "fetch_video", lambda *_: pytest.fail("video already cached"))
-    monkeypatch.setattr(
-        pipeline,
-        "PiRunner",
-        lambda *, review: SimpleNamespace(run=report, provider="test", model="test",
-                                thinking="low", api_key="fixture-key"),
-    )
+    install_report_runner(monkeypatch, report)
     status = pipeline.generate(run)
     assert status["state"] == "RENDERED"
     assert status["download_reused_from"] == previous.name
@@ -434,10 +403,7 @@ def test_invalid_asr_is_not_reused(completed, monkeypatch):
         )
 
     def build(*args, **kwargs):
-        unit = SimpleNamespace(
-            unit_id="unit-000001", start_ms=0, end_ms=1000, canonical_text="fresh text"
-        )
-        return built_fixture(run, unit)
+        return built_fixture(run)
 
     async def report(current):
         (current / "report.html").write_text("<html><body>fixture</body></html>")
@@ -445,12 +411,7 @@ def test_invalid_asr_is_not_reused(completed, monkeypatch):
     monkeypatch.setattr(pipeline, "extract_audio", extract)
     monkeypatch.setattr(pipeline, "transcribe_audio", transcribe)
     monkeypatch.setattr(pipeline, "build_transcript", build)
-    monkeypatch.setattr(
-        pipeline,
-        "PiRunner",
-        lambda *, review: SimpleNamespace(run=report, provider="test", model="test",
-                                thinking="low", api_key="fixture-key"),
-    )
+    install_report_runner(monkeypatch, report)
     assert pipeline.generate(run)["state"] == "RENDERED"
     assert called == ["asr"]
 

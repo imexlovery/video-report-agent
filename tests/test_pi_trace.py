@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 import time
+from copy import deepcopy
 
 import pytest
 from test_pi import Process
@@ -50,7 +51,10 @@ def test_compact_trace_preserves_tool_payload_usage_and_completion(tmp_path, mon
     compact_cost = _llm_costs(tmp_path)
     (tmp_path / 'pi.events.jsonl').write_bytes((tmp_path / 'pi.raw.events.jsonl').read_bytes())
     assert _llm_costs(tmp_path) == compact_cost
-    assert message['content'][0]['thinking'] == 'private reasoning'  # input never mutated
+    event = {'type': 'message_end', 'message': message}
+    original = deepcopy(event)
+    assert compact_event(event)['message'] == final
+    assert event == original
 
 
 def test_default_does_not_write_raw_log(tmp_path, monkeypatch):
