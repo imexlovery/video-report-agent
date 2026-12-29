@@ -44,7 +44,7 @@ def fixture_rows():
                 row.update(base_url=URLS[provider], api_key_env=KEYS[provider])
             from video_report_agent.report_runtime import catalog
 
-            row["pricing"] = catalog.info(provider, model)["usd_per_million"]
+            row["pricing"] = catalog.info(provider, model)["usd_per_million"].copy()
             if model == ASTRA:
                 row["pricing"]["cache_write_12h"] = 20
             rows[alias] = row

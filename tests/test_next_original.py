@@ -45,8 +45,6 @@ def isolated(monkeypatch):
     monkeypatch.setattr(codex, "login", deny)
     monkeypatch.setattr(config, "login", deny)
     monkeypatch.setenv("OPENAI_API_KEY", "test-only")
-    monkeypatch.delenv("VREPORT_PROVIDER", raising=False)
-    monkeypatch.delenv("VREPORT_CATALOG_TTL_HOURS", raising=False)
 
 
 @pytest.fixture

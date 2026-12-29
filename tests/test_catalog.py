@@ -34,18 +34,16 @@ def offline(monkeypatch, tmp_path):
     monkeypatch.setattr(httpx.Client, "send", lambda *a, **k: pytest.fail("no remote calls"))
 
 
-def test_exact_match_and_no_cross_provider(monkeypatch):
+def test_exact_match_and_no_cross_provider():
     assert config.image_capable("deepseek", "deepseek-flash")
     assert not config.image_capable("deepseek", "deepseek-v4-pro")
     assert config.native_capable("gemini", "gemini-3.8-flash")
     assert not config.native_capable("openai-responses", "gpt-6-luna")
     assert config.image_capable("openai-codex", "gpt-6-luna")
-    monkeypatch.setenv("VREPORT_CHAT_BASE_URL", "https://example.invalid/v1")
     assert not catalog.info(config.CHAT, "gpt-6.3-astra")["matched"]
     change(config.CHAT, "test-model", inputs=["text", "image"])
     assert config.image_capable(config.CHAT, "test-model")
     assert not catalog.info(config.CHAT, "test-model")["usd_per_million"]
-    monkeypatch.setenv("VREPORT_CHAT_BASE_URL", "https://openrouter.ai/api/v1/chat/completions")
     change(config.CHAT, "openai/gpt-6.3-astra", inputs=["text", "image"])
     assert config.image_capable(config.CHAT, "openai/gpt-6.3-astra")
 
@@ -79,6 +77,8 @@ def test_atomic_refresh(monkeypatch):
         catalog.refresh()
     assert "image" in catalog.info("deepseek", "mock")["inputs"]
     catalog.cache_path().write_bytes(b"broken")
+    assert catalog.info("deepseek", "deepseek-flash")["matched"]
+    assert not catalog.info("deepseek", "mock")["matched"]
     assert config.image_capable("deepseek", "deepseek-flash")
 
 
@@ -99,7 +99,6 @@ def test_weekend_and_peak():
     "provider,model", [(config.DEEPSEEK, "deepseek-flash"), (config.CHAT, "test-model")]
 )
 def test_real_chat_shape_with_mock_endpoint(tmp_path, monkeypatch, provider, model):
-    monkeypatch.setenv("VREPORT_CHAT_BASE_URL", "https://mock.invalid/v1")
     change(config.CHAT, "test-model", inputs=["text", "image"])
 
     def send(client, request, **kw):
@@ -228,7 +227,7 @@ def test_operator_rates_and_missing_counts(monkeypatch):
         config.selection("local/vendor", provider=config.CHAT)
 
 
-def test_catalog_updates_are_only_explicit(monkeypatch,capsys):
+def test_catalog_updates_are_only_explicit(monkeypatch):
     history=[]
     monkeypatch.setattr(catalog,"refresh",lambda:history.append(1))
     monkeypatch.setenv("VREPORT_CATALOG_TTL_HOURS","24")
@@ -319,7 +318,6 @@ def test_catalog_response_cache_writes():
 def test_gateway_metadata_and_output_limit(monkeypatch):
     from video_report_agent.report_runtime import chat
 
-    monkeypatch.setenv("VREPORT_CHAT_BASE_URL", "https://example.invalid/v1")
     row = dict(
         id="fixture",
         limit=dict(context=1000000, output=512),
@@ -522,3 +520,13 @@ def test_gemini_movie_without_audio_breakdown_is_unpriced(monkeypatch):
         entry = dict(rate_source="operator", model="mock", catalog=None, updated=None,
                      usd_per_million=dict(input=1, output=2, input_audio=4))
         assert (price.price(entry, usage, 0) is None) == bool(parts)
+
+
+def test_fixture_prices_do_not_modify_catalog():
+    from next_fixtures import fixture_rows
+
+    catalog._load.cache_clear()
+    original = catalog.info(config.RESPONSES, ASTRA)["usd_per_million"].copy()
+    fixture = fixture_rows()
+    assert fixture[ASTRA]["pricing"]["cache_write_12h"] == 20
+    assert catalog.info(config.RESPONSES, ASTRA)["usd_per_million"] == original

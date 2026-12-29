@@ -227,9 +227,6 @@ def test_protected_rows_and_unrequested_checks(tmp_path):
 
 
 def test_codex_drawing_and_check_can_overlap_without_mixing_artifacts(tmp_path, monkeypatch):
-    monkeypatch.setattr(
-        "video_report_agent.report_runtime.config.levels", lambda *_: ("low", "high")
-    )
     s, _ = writer(tmp_path, [], budget=3)
     s.provider = config.CODEX
     s.effort = "high"

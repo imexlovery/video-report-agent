@@ -120,10 +120,10 @@ def test_acquisition_cleans_credentials_and_saves_only_public_metadata(
     tmp_path, monkeypatch, download_fails,
 ):
     monkeypatch.setenv("DOUYIN_COOKIE", "UIFID=private-identity; sessionid=private-session")
-    monkeypatch.setattr(YoutubeDL, "extract_info", lambda *a, **kw: {
+    raw = {
         "id": VIDEO_ID, "title": "Title", "channel": "Author", "duration": 12,
         "url": "https://media.example/?private-token=value", "http_headers": {"Cookie": "secret"},
-    })
+    }
     files = []
 
     def download(source, run, *, media_metadata, cookie_file, **kwargs):
@@ -144,9 +144,8 @@ def test_acquisition_cleans_credentials_and_saves_only_public_metadata(
         path=path, probe=SimpleNamespace(duration_ms=12000),
     ))
     source = douyin.validate_douyin_url(URL)
-    metadata = platform_media.metadata_for(source, {
-        "title": "Title", "channel": "Author", "duration": 12,
-    })
+    metadata = platform_media.metadata_for(source, raw)
+    assert "http_headers" not in metadata and "private-token" not in str(metadata)
 
     def finish():
         return platform_media.finish_acquisition(

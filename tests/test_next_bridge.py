@@ -108,7 +108,6 @@ def test_no_credential_fallback(monkeypatch):
 
 
 def test_request_error(tmp_path, monkeypatch):
-    monkeypatch.setenv("VREPORT_OPENAI_API_KEY", "demo")
     monkeypatch.setenv("VREPORT_MODEL", "codex-gpt-6.2-sol")
     monkeypatch.setattr(config, "login", lambda: "test")
 
@@ -173,6 +172,8 @@ def test_hosted_backup_and_compact_trace(tmp_path, monkeypatch, status, switch):
     seen = []
 
     def transport(secret, url, **kw):
+        assert secret == "MOCK_CHAT_KEY-private"
+
         def request(model, effort, prompt, media, limit):
             seen.append(model)
             assert limit == {"primary":37001, "backup":3002}[model]
@@ -218,7 +219,8 @@ def test_hosted_backup_and_compact_trace(tmp_path, monkeypatch, status, switch):
         (run / "next").glob("answer-*.txt")
     )
     log = (run / "model-attempts.jsonl").read_text()
-    assert "private fixture" not in log and "fixture-key" not in log and "合成标题" not in log
+    assert "private fixture" not in log and "合成标题" not in log
+    assert "MOCK_CHAT_KEY-private" not in log
     events = [json.loads(x) for x in log.splitlines()]
     assert events[1]["http_status"] == status and events[-1]["kind"] == "task_result"
     if switch:

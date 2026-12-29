@@ -23,6 +23,7 @@ def isolated_models(request, tmp_path_factory, monkeypatch):
 
     path = tmp_path_factory.mktemp("models") / "models.json"
     monkeypatch.setenv("VREPORT_MODELS_FILE", str(path))
+    monkeypatch.setenv("VREPORT_CATALOG_PATH", str(path.with_name("catalog.gz")))
     monkeypatch.delenv("VREPORT_JOB_ROUTE", raising=False)
     monkeypatch.setenv("VREPORT_MODEL", "gpt-6.3-astra")
     for key in KEYS.values():
