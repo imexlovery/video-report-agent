@@ -128,6 +128,11 @@ def readout(field, actual):
     )
 
 
+def finding(spec, evidence, verdict):
+    severity = spec["severity"] if verdict.status == "fail" else "none"
+    return dict(**evidence, **verdict.model_dump(), severity=severity)
+
+
 def run_focus(specs, data, req, folder, assets, model, n):
     receipt = dict(provider="ollama", model=model, usage={}, calls=[], status="started")
     results, errors = [], []
@@ -143,13 +148,7 @@ def run_focus(specs, data, req, folder, assets, model, n):
                     actual = literal_reading(field, evidence["quote"])
                     verdict = readout(field, actual)
                     evidence.update(origin="literal", reading=actual)
-                    results.append(
-                        dict(
-                            **evidence,
-                            **verdict.model_dump(),
-                            severity=spec["severity"] if verdict.status == "fail" else "none",
-                        )
-                    )
+                    results.append(finding(spec, evidence, verdict))
                     continue
                 msg = {"role": "user", "content": prompt}
                 if evidence["check"].startswith(("diagram.", "relation.", "visual.")):
@@ -167,7 +166,6 @@ def run_focus(specs, data, req, folder, assets, model, n):
                     format=Verdict.model_json_schema(),
                     options=dict(temperature=0.2, seed=267 + n, num_ctx=8192, num_predict=320),
                 )
-                field = spec.get("extract")
                 if field:
                     body["format"] = dict(
                         type="object",
@@ -207,13 +205,7 @@ def run_focus(specs, data, req, folder, assets, model, n):
                     verdict = Verdict.model_validate_json(raw["message"]["content"])
                 if not verdict.reason.strip():
                     raise ValueError("定向评审缺少理由")
-                results.append(
-                    dict(
-                        **evidence,
-                        **verdict.model_dump(),
-                        severity=(spec["severity"] if verdict.status == "fail" else "none"),
-                    )
-                )
+                results.append(finding(spec, evidence, verdict))
     finally:
         receipt["seconds"] = round(time.monotonic() - start, 2)
         calls = receipt["calls"]

@@ -8,8 +8,6 @@ import time
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
-
 from ..inspect_report import content_candidates
 from ..report_content import _read_video_description
 from .browser import figure_shots
@@ -19,6 +17,7 @@ from .quality import (
     Passage,
     Rating,
     ReaderAnswer,
+    Strict,
     apply_readings,
     assess,
     sample_blocks,
@@ -149,10 +148,6 @@ def references(case, root):
             links["ref:" + key] = ref[key]
         selected[item["id"]] = links
     return selected, {k: v for group in selected.values() for k, v in group.items()}
-
-
-class Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
 
 
 class Citation(Strict):

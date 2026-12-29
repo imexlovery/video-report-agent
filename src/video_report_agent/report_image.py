@@ -12,6 +12,13 @@ REPORT_CSP = (
     "img-src 'self' data:; font-src data:"
 )
 REPORT_IMAGE_WIDTH = 920
+WAIT_FOR_CONTENT = """async () => {
+    await document.fonts.ready;
+    await Promise.all([...document.images].map(image => {
+        image.loading = 'eager';
+        return image.decode().catch(() => {});
+    }));
+}"""
 
 
 def _has_current_width(output: Path) -> bool:
@@ -56,13 +63,7 @@ def render_report_image(
             page.route("**/*", serve)
             page.goto("http://report.local/report.html", wait_until="load")
             page.add_style_tag(content=".report-theme-toggle { visibility: hidden }")
-            page.evaluate("""async () => {
-                await document.fonts.ready;
-                await Promise.all([...document.images].map(image => {
-                    image.loading = 'eager';
-                    return image.decode().catch(() => {});
-                }));
-            }""")
+            page.evaluate(WAIT_FOR_CONTENT)
             if on_page is not None:
                 on_page(page, loading_errors)
             if not allow_broken_images and page.evaluate(

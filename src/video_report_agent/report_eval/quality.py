@@ -37,16 +37,18 @@ WEIGHTS = {"minor": 1, "major": 3, "critical": 6}
 GROUP = {"narration": "style", "video": "coverage"}
 
 
-class Rating(BaseModel):
+class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class Rating(Strict):
     key: str
     score: StrictInt
     blocks: list[str]
     reason: str
 
 
-class Passage(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class Passage(Strict):
     block: str
     action: Literal["keep", "polish", "rewrite", "unclear"]
     reason: str
@@ -178,16 +180,14 @@ def assess(ratings, req, checks, passages, evidence_errors=()):
     return {"version": 2, "axes": axes, "errors": errors.copy()}, errors
 
 
-class Reading(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class Reading(Strict):
     block: str
     burden: Literal["direct", "reread", "infer", "blocked"]
     retelling: str
     reason: str
 
 
-class ReaderAnswer(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class ReaderAnswer(Strict):
     readings: list[Reading]
 
 

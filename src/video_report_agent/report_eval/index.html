@@ -43,7 +43,6 @@
       color: var(--ink);
     }
     button:disabled {
-      opacity: 0.45;
       cursor: default;
     }
     button.active,
@@ -373,9 +372,6 @@
       .stick {
         position: static;
       }
-      .pair {
-        grid-template-columns: 1fr 1fr;
-      }
       .metric {
         gap: 18px;
       }
@@ -460,7 +456,6 @@
       nav {overflow:auto;flex-wrap:wrap}
       nav button {padding:6px 8px}
       .radar th, .radar td {padding:7px 3px;min-width:54px}
-      .radar td b {font-size:15px}
       .radar text {font-size:19px}
       .radar .scale {font-size:15px}
     }
@@ -1006,16 +1001,8 @@
       const { counts, items } = data.calibration,
         st = data.stability;
       return `<h1>校准与稳定性</h1><p class="sub">每个标注位置逐轮核对。重复一致不保证判断正确。点击样本回到证据。</p>
- <section class="panel metric">${Object.entries({
-   match: "一致",
-   false_positive: "误报",
-   miss: "漏报",
-   unresolved: "未决",
-   misread: "读数不符",
-   invalid: "缺失或歧义",
-   overclaim: "过度断言",
- })
-   .map(([k, v]) => `<div><small>${v}</small><b>${counts[k] || 0}</b></div>`)
+ <section class="panel metric">${["match","false_positive","miss","unresolved","misread","invalid","overclaim"]
+   .map(k => `<div><small>${k==="invalid" ? "缺失或歧义" : names[k]}</small><b>${counts[k] || 0}</b></div>`)
    .join("")}
  <div><small>重复检查一致</small><b>${st.total ? st.same + " / " + st.total : "—"}</b></div></section>
  ${hasQuality && withReader ? `<section class="panel"><h2>同稿复评误差</h2>

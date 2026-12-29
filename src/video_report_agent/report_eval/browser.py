@@ -7,7 +7,7 @@ from urllib.parse import unquote, urlsplit
 from playwright.sync_api import sync_playwright
 
 from ..inspect_report import PAGE_CHECK
-from ..report_image import REPORT_CSP
+from ..report_image import REPORT_CSP, WAIT_FOR_CONTENT
 
 MEASURE = r"""blocks => {
   const rect = el => el.getBoundingClientRect();
@@ -101,9 +101,7 @@ def render(report: Path, folder: Path):
                 page.on("requestfailed", lambda _: errors.append("资源被阻止或加载失败"))
                 page.route("**/*", lambda route: route_report(route, report))
                 page.goto("https://report.local/report.html")
-                page.evaluate("""async()=>{await document.fonts.ready;
-                  await Promise.all([...document.images].map(i=>{
-                   i.loading='eager';return i.decode().catch(()=>{})}));}""")
+                page.evaluate(WAIT_FOR_CONTENT)
                 state = page.evaluate(PAGE_CHECK)
                 view = page.evaluate(MEASURE, state["textBlocks"])
                 view.update(errors=errors, device=width)
