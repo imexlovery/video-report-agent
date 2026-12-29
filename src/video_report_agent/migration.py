@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 
 from .reuse import cache_key, transcript_documents, valid_asr_payload, validated_transcript
-from .storage import TERMINAL, TEXT_FILES, Store, encode
+from .storage import ASR_CHECKPOINTS, TERMINAL, TEXT_FILES, Store, encode
 
 
 def read_json(path):
@@ -54,7 +54,7 @@ def import_run(store: Store, source: Path, *, workspace=None):
     metadata = read_json(source / "input.json")
     status = read_json(source / "status.json")
     status.setdefault("run_id", source.name)
-    names = list(TEXT_FILES)
+    names = [*TEXT_FILES, *ASR_CHECKPOINTS]
     if metadata.get("subtitle_file"):
         names.append(metadata["subtitle_file"])
     names.extend(

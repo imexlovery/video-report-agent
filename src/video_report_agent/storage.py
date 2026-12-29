@@ -14,8 +14,11 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+from .run_files import write_text_atomic
+
 RUN_TIMEOUT_SECONDS = 20 * 60
 TERMINAL = {"RENDERED", "TRANSCRIPT_READY", "FAILED", "CANCELLED"}
+ASR_CHECKPOINTS = ("asr-task.part-0.json", "asr-task.part-1.json")
 TRANSCRIPT_FILES = (
     "asr.json",
     "bilibili-subtitles.json",
@@ -312,6 +315,8 @@ class Store:
 
     def capture(self, run, execution_id, *, names=TEXT_FILES):
         documents = self.documents(run.name) if names == TEXT_FILES else {}
+        if "asr-task.json" in names:
+            names = (*names, *ASR_CHECKPOINTS)
         documents.update(
             {name: (run / name).read_text() for name in names if (run / name).is_file()}
         )
@@ -355,9 +360,9 @@ class Store:
                 continue
             path = run / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(body)
+            write_text_atomic(path, body)
         if include_report and (html := self.html(run_id)) is not None:
-            (run / "report.html").write_text(html)
+            write_text_atomic(run / "report.html", html)
         return run
 
     def artifact(self, run_id, name, path, kind, *, db=None):
