@@ -295,17 +295,20 @@ def test_pi_generation_uses_declared_settings_without_touching_source(tmp_path, 
 
         async def run(self, run):
             assert (run / "transcript.md").read_text() == "冻结校正"
-            for name in ("ocr.jsonl", "visual-observations.jsonl"):
-                assert (run / name).read_text() == name
+            from video_report_agent.task_container import stage_inputs
+
+            for location in (run, stage_inputs(run)):
+                assert (location / "visual/observations.jsonl").read_text() == observation
+                assert not (location / "visual-observations.jsonl").exists()
             assert load(run / "input.json")["term_correction"] is False
             (run / "report.html").write_text("<p>生成测试</p>")
 
     monkeypatch.setattr(generate, "PiRunner", Fake)
     material_dir = tmp_path / "frozen"
     material_dir.mkdir()
-    save(material_dir / "input.json", dict(term_correction=True))
-    for name in ("ocr.jsonl", "visual-observations.jsonl"):
-        (material_dir / name).write_text(name)
+    save(material_dir / "input.json", dict(term_correction=True, visual_enhancement=True))
+    observation = '{"frame_id":"test","text":"画面"}'
+    (material_dir / "visual-observations.jsonl").write_text(observation)
     (material_dir / "transcript.md").write_text("原始")
     (material_dir / "transcript.corrected.md").write_text("冻结校正")
     v = dict(generate=dict(type="pi", material="frozen", skill_dir="skill"))
@@ -594,3 +597,49 @@ def test_legacy_html_uses_adjacent_transcript(tmp_path):
                 checkpoints=[dict(id="q", criterion="来源", evidence=evidence)])
     normalize(dict(cases=[case]), tmp_path)
     assert Path(case["reference"]) == tmp_path / "transcript.md"
+
+
+@pytest.mark.parametrize(
+    "name", ["ocr.jsonl", "visual-observations.jsonl", "visual/observations.jsonl"]
+)
+def test_no_credit_for_sources_pi_cannot_consume(tmp_path, name):
+    save(tmp_path / "input.json", dict(visual_enhancement=False))
+    (tmp_path / "transcript.md").write_text("转写")
+    path = tmp_path / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_text('{"id":"ocr-1","text":"画面"}')
+    settings = dict(provider="local", model="mock", thinking="high")
+    variant = dict(name="one", generate=dict(type="pi", material="."), settings=settings)
+    spec = dict(cases=[dict(id="a", variants=[variant])])
+    with pytest.raises(ValueError, match="冻结"):
+        normalize(spec, tmp_path, generate=True)
+
+
+def test_case_filter_intersects_actual_variant_and_repeat(tmp_path, monkeypatch):
+    from video_report_agent.report_eval import __main__ as cli
+
+    monkeypatch.setattr(cli, "evaluate", lambda *a: pytest.fail("no matching case"))
+    labels = tmp_path / "labels.json"
+    save(labels, [
+        dict(case="absent", variant="a", check="fidelity", want="pass"),
+        dict(case="positive", variant="nonexistent", check="fidelity", want="pass"),
+    ])
+    assert main(["--manifest", str(SMOKE / "manifest.json"), "--case", "positive",
+                 "--case", "absent", "--expected", str(labels), "--output", str(tmp_path / "out")
+                 ]) == 2
+
+
+@pytest.mark.parametrize("missing", ["model", "stop_reason"])
+def test_current_reviews_require_complete_judge_identity(tmp_path, missing):
+    row = dict(sample(), scope="full", has_input=True, errors=[], titles={"fidelity.logic": "顺序"})
+    for r in row["reviews"]:
+        r["receipt"] = dict(status="validated", model="test", stop_reason="stop")
+        del r["receipt"][missing]
+        r["quality"] = dict(version=2)
+        r["checks"][0].update(status="pass", severity="none", origin="judge")
+    save(tmp_path / "profile.json", {})
+    save(tmp_path / "results.json", [row])
+    assert export(tmp_path) == 1
+    assert stability([row])["excluded"] == 1
+    expected = dict(case="a", variant="b", check="fidelity.logic", want="pass")
+    assert calibrate([row], [expected])["counts"] == {"invalid": 2}

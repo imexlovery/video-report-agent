@@ -12,6 +12,26 @@ from .judge import load, save
 from .scratch import scratch_env
 
 
+def frozen_visual(material):
+    """Only credit observations that both local and isolated Pi can actually read."""
+    old = material / "visual-observations.jsonl"
+    current = material / "visual/observations.jsonl"
+    ocr = material / "ocr.jsonl"
+    if ocr.is_file() and ocr.read_text().strip():
+        raise ValueError("冻结 OCR 旁证不能作为 Pi 的独立输入，请提供已融合的转写")
+    if old.is_file() and old.read_text().strip() and current.is_file():
+        raise ValueError("冻结画面描述存在两份来源")
+    path = current if current.is_file() else old
+    enabled = load(material / "input.json").get("visual_enhancement")
+    if enabled:
+        if not path.is_file():
+            raise ValueError("缺少已启用的冻结画面描述")
+        return path
+    if path.is_file() and path.read_text().strip():
+        raise ValueError("冻结输入未启用画面描述")
+    return None
+
+
 def produce(v, root, folder, row, adapter, video):
     spec = v["generate"]
     settings = row["settings"]
@@ -23,14 +43,10 @@ def produce(v, root, folder, row, adapter, video):
     try:
         if spec["type"] == "pi":
             material = root / spec["material"]
-            for name in (
-                "transcript.md",
-                "input.json",
-                "download/source.info.json",
-                "visual/observations.jsonl",
-                "visual-observations.jsonl",
-                "ocr.jsonl",
-            ):
+            if visual := frozen_visual(material):
+                (run / "visual").mkdir()
+                shutil.copyfile(visual, run / "visual/observations.jsonl")
+            for name in ("transcript.md", "input.json", "download/source.info.json"):
                 path = material / name
                 if path.is_file():
                     (run / name).parent.mkdir(exist_ok=True)

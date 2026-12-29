@@ -166,19 +166,23 @@ class ReportShape(HTMLParser):
         self.content_tags = []
 
     def handle_starttag(self, tag, attrs):
-        classes = (dict(attrs).get("class") or "").split()
+        if tag in {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+                   "meta", "param", "source", "track", "wbr"}:
+            return
+        attributes = dict(attrs)
+        classes = (attributes.get("class") or "").split()
         metadata = tag in ("p", "div", "header", "span") and "meta" in classes
         if self.skip:
             if tag == self.skip[-1]:
                 self.skip.append(tag)
-        elif metadata or tag in {
-            "head", "title", "style", "script", "template", "svg", "nav", "footer",
+        elif "hidden" in attributes or metadata or tag in {
+            "head", "title", "style", "script", "template", "svg", "nav", "footer", "button",
             "details", "dialog", "iframe", "noscript",
         }:
             self.skip.append(tag)
         else:
             if tag in {"p", "li", "td", "dd", "div", "article", "main", "section", "blockquote",
-                       "h1", "h2", "h3", "h4", "h5", "h6"}:
+                       "header", "h1", "h2", "h3", "h4", "h5", "h6"}:
                 self.content_tags.append(tag)
             self.headings += tag in ("h1", "h2", "h3")
             self.paragraphs += tag in ("p", "li", "td")
@@ -191,7 +195,9 @@ class ReportShape(HTMLParser):
 
     def handle_data(self, text):
         if not self.skip:
-            if text.strip() and self.content_tags and not self.content_tags[-1].startswith("h"):
+            if text.strip() and self.content_tags and not any(
+                tag.startswith("h") for tag in self.content_tags
+            ):
                 self.body_text = True
             self.parts.append("".join(text.split()))
 

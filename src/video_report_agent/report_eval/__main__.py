@@ -89,6 +89,9 @@ def normalize(spec, root, generate=False, adapter=None):
                     run = root / g["material"]
                     if not (run / "transcript.md").is_file():
                         raise ValueError("缺少冻结转写")
+                    from .generate import frozen_visual
+
+                    frozen_visual(run)
                     if not all(
                         v.get("settings", {}).get(k) for k in ("provider", "model", "thinking")
                     ):
@@ -123,6 +126,13 @@ def normalize(spec, root, generate=False, adapter=None):
     return spec
 
 
+def planned_samples(spec):
+    return [
+        (c["id"], v["name"], v.get("repeat", 1))
+        for c in spec["cases"] for v in c["variants"]
+    ]
+
+
 def export(out, expected=None):
     rows = load(out / "results.json")
     path = out / "expected.json"
@@ -152,10 +162,7 @@ def export(out, expected=None):
     samples = {(r["case"], r["variant"], r["repeat"]) for r in rows}
     manifest = out / "manifest.json"
     if manifest.is_file():
-        planned = [
-            (c["id"], v["name"], v.get("repeat", 1))
-            for c in load(manifest)["cases"] for v in c["variants"]
-        ]
+        planned = planned_samples(load(manifest))
         if len(planned) != len(rows) or samples != set(planned):
             print("评审结果与计划案例、方案或轮次不一致", file=sys.stderr)
             return 1
@@ -220,12 +227,13 @@ def execute(argv=None):
         spec = load(a.manifest)
     if a.case:
         spec["cases"] = [c for c in spec["cases"] if c["id"] in a.case]
-        if labels:
-            labels = [x for x in labels if x["case"] in a.case]
-            if not labels:
-                raise ValueError("筛选后没有预期项")
     adapter = a.adapter.resolve() if a.adapter else None
     normalize(spec, root, a.generate, adapter)
+    if labels and a.case:
+        labels = [x for x in labels if x["case"] in a.case]
+        planned = set(planned_samples(spec))
+        if not any((x["case"], x["variant"], x.get("repeat", 1)) in planned for x in labels):
+            raise ValueError("筛选后没有对应案例、方案或轮次的预期项")
     profile = {}
     if a.judge:
         provider, model = a.judge.split("/", 1)

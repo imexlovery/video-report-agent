@@ -468,3 +468,19 @@ def test_guide_does_not_overlap_export_and_requires_valid_sections(tmp_path):
     for invalid in (dict(focus=None), dict(history=[])):
         save(guide, invalid)
         assert main([*args, "--guide", str(guide), "--refresh"]) == 2
+
+
+@pytest.mark.parametrize("template", ["brief-report-template.html", "report-template.html"])
+@pytest.mark.parametrize("body,ok", [("", False), ("<p hidden>隐藏</p>", False),
+                                      ("<p>有效正文</p>", True)])
+def test_header_and_hidden_prose_are_not_an_article(tmp_path, template, body, ok):
+    import re
+
+    from video_report_agent.pi import SKILL
+
+    root = tmp_path.resolve()
+    html = (SKILL / "assets" / template).read_text()
+    html = html.replace("{{BODY}}", body).replace("{{VIDEO_DESCRIPTION}}", "")
+    (run(root) / "report.html").write_text(re.sub(r"\{\{\w+\}\}", "标题", html))
+    row, = analyze(root, {}, [])["rows"]
+    assert row["eligible"] is ok

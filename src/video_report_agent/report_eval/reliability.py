@@ -7,6 +7,20 @@ from statistics import mean, median
 from .quality import AXES
 
 
+def receipt_error(review, *, legacy=False):
+    default_stop = "stop" if legacy else None
+    receipt = review.get("receipt") or {}
+    if receipt.get("status") != "validated" or receipt.get("stop_reason", default_stop) != "stop":
+        return "无有效回执"
+    if (reader := receipt.get("reader")) and (
+        reader.get("status") != "validated" or reader.get("stop_reason", default_stop) != "stop"
+    ):
+        return "初读未完成"
+    if not legacy and not receipt.get("model"):
+        return "缺少评委模型"
+    return None
+
+
 def exclusion(row, review):
     """An invalid receipt must not be rescued by a finite partial score."""
     if row.get("errors") or row.get("generation", {}).get("status", "complete") != "complete":
@@ -16,15 +30,8 @@ def exclusion(row, review):
     quality = review.get("quality") or {}
     if review.get("errors") or quality.get("errors"):
         return "评审或证据校验错误"
-    receipt = review.get("receipt") or {}
-    if receipt.get("status") != "validated" or receipt.get("stop_reason") != "stop":
-        return "无有效回执"
-    if (reader := receipt.get("reader")) and (
-        reader.get("status") != "validated" or reader.get("stop_reason") != "stop"
-    ):
-        return "初读未完成"
-    if not receipt.get("model"):
-        return "缺少评委模型"
+    if reason := receipt_error(review):
+        return reason
     number = review.get("round")
     if (
         type(number) is not int

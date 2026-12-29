@@ -3,6 +3,7 @@
 from collections import Counter
 
 from .judge import check_quote, compact
+from .reliability import receipt_error
 
 
 def targets(key, pattern):
@@ -61,13 +62,7 @@ def complete_review(row, review, *, stability_only=False):
         return False
     if row.get("scope") != "full":
         return stability_only or "scope" in row
-    receipt = review.get("receipt") or {}
-    if receipt.get("status") != "validated" or receipt.get("stop_reason", "stop") != "stop":
-        return False
-    reader = receipt.get("reader")
-    if reader and (
-        reader.get("status") != "validated" or reader.get("stop_reason", "stop") != "stop"
-    ):
+    if receipt_error(review, legacy=(review.get("quality") or {}).get("version") != 2):
         return False
     if stability_only and "titles" not in row:
         # Historical comparisons without an inventory can compare observed checks only.
