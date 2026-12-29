@@ -602,6 +602,14 @@ def test_abort_crosses_isolation_boundary(tmp_path, monkeypatch, missing):
       {"type": "response.failed", "response": {
           "model": "gpt-6.2-sol", "status": "failed", "error": {"code": "server_error"}}}],
      "output_content_rejected"),
+    ([{"type": "error", "code": "server_error"},
+      {"type": "response.incomplete", "response": {
+          "status": "incomplete", "incomplete_details": {"reason": "content_filter"}}}],
+     "output_content_rejected"),
+    ([{"type": "error", "code": "server_error"},
+      {"type": "response.failed", "response": {
+          "status": "failed", "error": {"code": "invalid_api_key"}}}],
+     "auth_or_quota_failure"),
     ({"type": "response.refusal.done"}, "output_content_rejected"),
     ({"type": "response.content_part.added", "part": {"type": "refusal"}},
      "output_content_rejected"),

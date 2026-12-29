@@ -141,16 +141,36 @@ async def _lines(response):
         yield "".join(pending), False
 
 
+def _has_refusal(item):
+    content = item.get("content") if isinstance(item, dict) else None
+    return isinstance(content, list) and any(
+        isinstance(p, dict) and p.get("type") == "refusal" for p in content
+    )
+
+
 def _refusal(event):
     if event["type"] in ("response.refusal.delta", "response.refusal.done"):
         return True
     part, item = event.get("part"), event.get("item")
     if isinstance(part, dict) and part.get("type") == "refusal":
         return True
-    content = item.get("content") if isinstance(item, dict) else None
-    return isinstance(content, list) and any(
-        isinstance(p, dict) and p.get("type") == "refusal" for p in content
-    )
+    return _has_refusal(item)
+
+
+def response_failure(data):
+    """Classify only allowlisted fields, even if the final receipt lacks a model."""
+    details, error = data.get("incomplete_details"), data.get("error")
+    reason = details.get("reason") if isinstance(details, dict) else None
+    if reason == "content_filter" or any(
+        _has_refusal(item) for item in data.get("output") or []
+    ):
+        return "output_content_rejected"
+    if data.get("status") == "incomplete" and reason == "max_output_tokens":
+        return reason
+    code = error.get("code") if isinstance(error, dict) else None
+    if error or data.get("status") == "failed":
+        return code if code in PROVIDER_CODES else "unclassified"
+    return None
 
 
 def _video_event(info, event, size):
@@ -185,14 +205,16 @@ def _video_event(info, event, size):
 def record_event(info, event, size, original):
     kind = event["type"]
     info["events_received"] += 1
-    # An explicit refusal must survive EOF or a later transport failure.
+    # A refusal or permanent failure takes precedence over any transient event.
+    failure = None
     if _refusal(event):
-        info["stream_failure"] = "output_content_rejected"
+        failure = "output_content_rejected"
     elif kind == "error":
-        error = event.get("error")
-        code = (error if isinstance(error, dict) else event).get("code")
-        if info.get("stream_failure") in (None, "server_error", "rate_limit_exceeded"):
-            info["stream_failure"] = code if code in PROVIDER_CODES else "unclassified"
+        failure = response_failure({"error": event.get("error") or event})
+    elif kind in ("response.completed", "response.incomplete", "response.failed"):
+        failure = response_failure(event["response"])
+    if failure and info.get("stream_failure") in (None, "server_error", "rate_limit_exceeded"):
+        info["stream_failure"] = failure
     if "stream_failure" in info:
         info["provider_error"] = True
     info.update(

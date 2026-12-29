@@ -10,7 +10,7 @@ import httpx
 from ..api_auth import auth_headers
 from ..video_formats import FILE_LIMIT
 from . import transport
-from .attempts import PROVIDER_CODES, request_timeout, time_left
+from .attempts import request_timeout, time_left
 from .config import RESPONSES, base_url, credential, original_capable
 from .original import hosted_reads
 
@@ -188,23 +188,14 @@ def responses(key, *, shared=""):
             data = client.socket.request(headers, payload, timeout)
         else:
             data = transport.run(transport.read_response(headers, payload, timeout, bool(original)))
-        text = _answer(data.get("output") or [])
+        if not data.get("model") or not data.get("status"):
+            raise ValueError("响应回执缺少模型标识或终态")
         response = dict(
-            model=data["model"], usage=data.get("usage"), text=text, status=data["status"]
+            model=data["model"], usage=data.get("usage"),
+            text=_answer(data.get("output") or []), status=data["status"],
         )
-        incomplete = (data.get("incomplete_details") or {}).get("reason")
-        code = (data.get("error") or {}).get("code")
-        if incomplete == "content_filter" or any(
-            part.get("type") == "refusal"
-            for msg in data.get("output") or []
-            if msg.get("type") == "message"
-            for part in msg.get("content") or []
-        ):
-            response["failure"] = "output_content_rejected"
-        elif data["status"] == "incomplete" and incomplete == "max_output_tokens":
-            response["failure"] = "max_output_tokens"
-        elif code in PROVIDER_CODES:
-            response["failure"] = code
+        if failure := transport.response_failure(data):
+            response["failure"] = failure
         if client:
             response["client_output"] = data.get("output") or []
         elif original:
