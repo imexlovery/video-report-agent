@@ -170,11 +170,7 @@ def _video_event(info, event, size):
         name = "other"
     row = dict(type=name, at=info["last_event_at"], json_bytes=size)
     if name == "video_read_call":
-        row.update(request_summary(item))
-        for key in ("start_seconds", "end_seconds"):
-            value = item.get(key)
-            if type(value) in (int, float) and 0 <= value <= 100000:
-                row[key] = value
+        row.update(request_summary(item, time_limit=100000))
     elif name == "video_read_call_output" and isinstance(item.get("output"), dict):
         output = item["output"]
         row["has_audio"] = output.get("audio") is not None

@@ -157,9 +157,7 @@ def generate_report(run: Path, metadata: dict, video=None):
         if options["verify"] and options.get("native_media", True) != session.supports_native:
             raise ValueError("音画授权范围已变化")
         session.hosted = options["public"]
-        session.term_search = (
-            options.get("term_search") is True and not original and options["terms"]
-        )
+        session.term_search = options.get("term_search") is True
         session.standby = options.get("standby")
         stills = (
             original
@@ -216,14 +214,15 @@ def generate_report(run: Path, metadata: dict, video=None):
 
 def calls(run):
     path = run / "next/receipt.json"
-    if not path.is_file() or not read_object(run / "input.json").get("next_runtime"):
+    if not path.is_file():
+        return []
+    metadata = read_object(run / "input.json")
+    if not metadata.get("next_runtime"):
         return []
     data = read_object(path)
     results = []
-    provider = (
-        read_object(run / "input.json").get("model_selection", {}).get("provider", "openai-codex")
-    )
-    frozen = read_object(run / "input.json").get("model_selection", {})
+    frozen = metadata.get("model_selection", {})
+    provider = frozen.get("provider", "openai-codex")
     if not isinstance(data.get("calls"), list):
         return []
     for item in data["calls"]:

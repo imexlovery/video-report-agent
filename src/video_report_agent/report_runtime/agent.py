@@ -282,13 +282,7 @@ class Writer:
                 t = args.at if args.at is not None else (unit["start_ms"] + unit["end_ms"]) / 2000
                 if not unit["start_ms"] <= t * 1000 < unit["end_ms"] or not lo <= t < hi:
                     raise ValueError("取证时间须在所选单元与可用原片内")
-                w = dict(
-                    id=uid,
-                    center=t,
-                    start=max(lo, t - 5),
-                    end=min(hi, t + 8),
-                    frames=[max(lo, min(hi - 0.2, t + dt)) for dt in (-1, 2, 5)],
-                )
+                w = dict(id=uid, center=t, **media.inspection_window(t, lo, hi))
             if any(
                 old["id"] == uid and old["mode"] == mode and old.get("center") == w.get("center")
                 for old in s.windows

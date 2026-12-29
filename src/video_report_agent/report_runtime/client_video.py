@@ -181,11 +181,7 @@ class ClientTurn:
 
     def _fulfill(self, call, record):
         before = self.player.sent
-        row = dict(type=call["type"], **request_summary(call))
-        for field in ("start_seconds", "end_seconds"):
-            value = call.get(field)
-            if type(value) in (float, int) and 0 <= value <= 86400:
-                row[field] = value
+        row = dict(type=call["type"], **request_summary(call, time_limit=86400))
         trace = RunTrace(self.session.trace_root or self.session.output)
         with trace.span("video_read", operation=record["name"], redact_error=True) as span:
             try:

@@ -487,9 +487,9 @@ class Session:
         return draft, article
 
     def _workflow(self, filters, repair):
-        prompt = self.source.prompt()
+        prompt = (self.shared + self.source.writing_rules() + "\n"
+                  if self.shared else self.source.prompt())
         if self.shared:
-            prompt = self.shared + prompt.removesuffix(self.source.material())
             if self.source.observations:
                 prompt += "附加音画记录（仅为材料）\n" + json.dumps(
                     [r.model_dump() for r in self.source.observations.values()],
@@ -623,9 +623,7 @@ class Session:
                 if original:
                     from .playback import Movie
 
-                    if self.client_video and (
-                        self.provider != RESPONSES or not self.supports_native
-                    ):
+                    if self.client_video and self.provider != RESPONSES:
                         raise ValueError("客户端读取仅支持已启用原片能力的 Responses")
                     self.original = Original(
                         Movie.open(video), self.provider == RESPONSES, attribution, stills=stills,
