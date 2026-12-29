@@ -265,3 +265,29 @@ def test_relation_components_keep_long_content_visible_in_export(tmp_path):
             gaps = [centers[i+1]['cell'] - centers[i]['cell'] for i in range(2)]
             assert abs(gaps[0] - gaps[1]) < 1
     assert render_report_image(tmp_path, on_page=check).is_file()
+
+
+def test_brief_examples_remain_inert_in_unmodified_template():
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        page = browser.new_page()
+        page.goto(TEMPLATE.with_name("brief-report-template.html").as_uri())
+        assert not page.locator('[data-source-units^="example-"]').count()
+
+
+def test_bundle_example_has_theme_source_mapping_and_ordered_steps():
+    path = Path(__file__).parents[1] / "docs/skill-bundle/examples/report.html"
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        page = browser.new_page(color_scheme="light")
+        page.goto(path.as_uri())
+        toggle = page.get_by_role("button", name="深色模式")
+        assert toggle.is_visible()
+        toggle.click()
+        assert page.locator("html").get_attribute("data-report-theme") == "dark"
+        assert page.locator(".steps-route li h3").all_text_contents() == ["点单", "制作", "取餐"]
+        assert not page.locator(".cycle-map").count()
+        page.locator("summary").click()
+        assert "transcript.md" not in page.locator("details").inner_text()
+        ids = page.locator("[data-source-units]").evaluate_all(
+            "nodes => nodes.flatMap(n => n.dataset.sourceUnits.split(' '))"
+        )
+        assert set(ids) == {f"demo-{i:03d}" for i in range(1, 7)}
