@@ -1,6 +1,7 @@
 """Per-run token and cost estimates shared by benchmarks and callers."""
 
 import json
+import logging
 import math
 import os
 import tempfile
@@ -206,6 +207,14 @@ def _asr_costs(run, status, asr_rate, asr=None):
 def call_costs(run, status, asr_rate):
     """Calculate current estimates without reading or writing a cache."""
     return {**_llm_costs(run), **_asr_costs(run, status, asr_rate)}
+
+
+def record_statistics(store, run, status):
+    """Statistics are supplementary, never a change to an already computed outcome."""
+    try:
+        store.statistics(run.name, execution_statistics(run, status))
+    except Exception as exc:
+        logging.warning("Could not record statistics for %s (%s)", run.name, type(exc).__name__)
 
 
 def execution_statistics(run, status):

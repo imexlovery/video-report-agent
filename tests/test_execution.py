@@ -214,3 +214,25 @@ def test_cancel_during_final_wait_skips_next_draft_capture(tmp_path, monkeypatch
     assert execution.generate(run, timeout=5)["state"] == "CANCELLED"
     assert "next/draft.txt" not in store.documents(run.name)
     assert not (run / "next/draft.txt").exists()
+
+
+def test_stats_error_after_worker_exit_cannot_erase_saved_report(tmp_path, monkeypatch, caplog):
+    run = create_run(tmp_path, "BV1aTtb6uE7d")
+    store = Store(tmp_path / "state.sqlite3", initialize=False)
+    execution_id = store.claim_run(run.name)
+    popen = subprocess.Popen
+
+    def launch(command, **kwargs):
+        store.save_report(run, execution_id, "<p>合成报告</p>")
+        store.result(run.name, execution_id, {"state": "RENDERED"})
+        return popen([sys.executable, "-c", "pass"], **kwargs)
+
+    def unavailable(*args, **kw):
+        raise OSError("synthetic statistics failure")
+
+    monkeypatch.setattr(execution.subprocess, "Popen", launch)
+    monkeypatch.setattr(Store, "statistics", unavailable)
+    assert execution.generate(run, execution_id=execution_id)["state"] == "RENDERED"
+    assert store.run(run.name)["finalized"]
+    assert store.html(run.name) == "<p>合成报告</p>"
+    assert run.name in caplog.text and "statistics" in caplog.text

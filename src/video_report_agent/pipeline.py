@@ -993,9 +993,9 @@ def generate(
                 message = "视频下载失败，可能是视频不可访问或下载服务异常，请稍后重试。"
         update("FAILED", error_category=category, error_code=code, error=message, **diagnostics)
     store.capture(run, execution_id)
-    from .usage import execution_statistics
+    from .usage import record_statistics
 
-    store.statistics(run.name, execution_statistics(run, status))
+    record_statistics(store, run, status)
     store.result(run.name, execution_id, status, exited=standalone)
     if standalone:
         store.release_caches(run.name, execution_id, status.get("error") or status["state"])

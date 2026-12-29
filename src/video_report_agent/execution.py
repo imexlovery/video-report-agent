@@ -16,7 +16,7 @@ from .storage import RUN_TIMEOUT_SECONDS, Store
 from .style_edit import STYLE_DOCUMENTS, recover_interrupted_style
 from .task_container import wait_for_cleanup
 from .trace import RunTrace
-from .usage import execution_statistics
+from .usage import record_statistics
 
 
 def generate(
@@ -127,7 +127,7 @@ def generate(
         )
         write_json(path, status)
     store.capture(run, execution_id)
-    store.statistics(run.name, execution_statistics(run, status))
+    record_statistics(store, run, status)
     store.result(run.name, execution_id, status, exited=True)
     store.release_caches(run.name, execution_id, status.get("error") or status["state"])
     if not record["managed"]:
