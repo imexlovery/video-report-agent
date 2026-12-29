@@ -1,20 +1,12 @@
 """Explicit offline import of legacy run materials; never used by online queries."""
 
-import json
 import time
 from pathlib import Path
 
 from .retention import MEDIA_SUFFIXES
 from .reuse import cache_key, transcript_documents, valid_asr_payload, validated_transcript
+from .run_files import read_object as read_json
 from .storage import ASR_CHECKPOINTS, TERMINAL, TEXT_FILES, Store, encode
-
-
-def read_json(path):
-    try:
-        payload = json.loads(path.read_text())
-        return payload if isinstance(payload, dict) else {}
-    except (OSError, ValueError):
-        return {}
 
 
 def inventory(root):

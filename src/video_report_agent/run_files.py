@@ -27,3 +27,27 @@ def write_text_atomic(path: Path, body: str) -> None:
 
 def write_json(path: Path, data: dict) -> None:
     write_text_atomic(path, json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def read_object(path: Path) -> dict:
+    try:
+        value = json.loads(path.read_text())
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def jsonl_objects(path: Path, *, complete_lines=False):
+    """Skip damaged rows without losing later records, even after a partial UTF-8 write."""
+    if not path.is_file():
+        return
+    with path.open("rb") as stream:
+        for line in stream:
+            if complete_lines and not line.endswith(b"\n"):
+                break
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(record, dict):
+                yield record
