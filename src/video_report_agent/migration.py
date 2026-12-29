@@ -4,6 +4,7 @@ import json
 import time
 from pathlib import Path
 
+from .retention import MEDIA_SUFFIXES
 from .reuse import cache_key, transcript_documents, valid_asr_payload, validated_transcript
 from .storage import ASR_CHECKPOINTS, TERMINAL, TEXT_FILES, Store, encode
 
@@ -120,19 +121,7 @@ def import_run(store: Store, source: Path, *, workspace=None):
         media = [
             path
             for path in (source / "download").glob("source.*")
-            if path.suffix
-            in {
-                ".mp4",
-                ".m4a",
-                ".webm",
-                ".opus",
-                ".mp3",
-                ".ogg",
-                ".aac",
-                ".flac",
-                ".wav",
-                ".mkv",
-            }
+            if path.suffix in MEDIA_SUFFIXES
             and path.is_file()
             and path.stat().st_size
         ]

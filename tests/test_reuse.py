@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import sys
@@ -683,3 +684,18 @@ def test_legacy_transcript_cache_never_exports_run_specific_documents(completed)
                  "asr-task.json", "visual/observations.jsonl"):
         assert name not in documents and not (run / name).exists()
     assert "hello" in (run / "transcript.md").read_text()
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError(), OSError(errno.EXDEV, "cross-device link")])
+def test_unlinkable_media_allows_fresh_download(completed, monkeypatch, error):
+    previous, _ = completed
+    run = pipeline.create_run(previous.parent, URL)
+    source = validate_bilibili_url(URL)
+
+    def fail_link(src, dst):
+        raise error
+
+    monkeypatch.setattr(os, "link", fail_link)
+    assert reuse_download(source, run, request_subtitles=False) == (None, None)
+    assert not (run / "download/source.mp4").exists()
+    assert not (run / "download/source.info.json").exists()

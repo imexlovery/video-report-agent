@@ -12,7 +12,7 @@ from .ingest import UrlIngestError, _metadata, validate_bilibili_url
 from .reuse import validated_asr, validated_transcript
 from .storage import TERMINAL, Store
 
-_MEDIA_SUFFIXES = {
+MEDIA_SUFFIXES = {
     ".mp4",
     ".m4a",
     ".webm",
@@ -24,6 +24,10 @@ _MEDIA_SUFFIXES = {
     ".wav",
     ".mkv",
 }
+
+
+def _download_fragment(path: Path) -> bool:
+    return path.suffix == ".ytdl" or ".part" in path.suffixes or ".part-Frag" in path.name
 
 
 def cleanup_upload_scratch(run: Path) -> None:
@@ -64,7 +68,7 @@ def cleanup_original_media(store: Store, run_id: str | None = None) -> None:
                 for path in download.glob("source.*"):
                     if (
                         path.suffix[1:].lower() in extensions
-                        or ".part" in path.suffixes or ".part-Frag" in path.name
+                        or _download_fragment(path)
                     ):
                         paths.append(path)
                 for path in paths:
@@ -126,7 +130,9 @@ def cleanup_media(root: Path, *, database_path=None, original_run_id=None) -> No
             if not download.is_symlink():
                 paths.append(download / "visual.mp4")
                 paths.extend(
-                    path for path in download.glob("source*") if path.suffix in _MEDIA_SUFFIXES
+                    path for path in download.glob("source*")
+                    if path.suffix in MEDIA_SUFFIXES
+                    or (path.name.startswith("source.") and _download_fragment(path))
                 )
             for path in paths:
                 try:
@@ -137,7 +143,7 @@ def cleanup_media(root: Path, *, database_path=None, original_run_id=None) -> No
                         )
                 except OSError:
                     logging.exception("Could not remove expired media: %s", path)
-    except (OSError, ValueError):
+    except (OSError, ValueError, sqlite3.Error):
         # A housekeeping failure must not change a report's successful status.
         logging.exception("Media cleanup failed")
 
@@ -171,7 +177,7 @@ def cleanup_cancelled_run(run: Path, *, database_path=None) -> None:
                 for path in sorted(download.glob("source.*"))
                 if path.is_file()
                 and path.stat().st_size
-                and path.suffix in _MEDIA_SUFFIXES
+                and path.suffix in MEDIA_SUFFIXES
                 and (audio_only or path.suffix in {".mp4", ".mkv", ".webm"})
             ),
             None,

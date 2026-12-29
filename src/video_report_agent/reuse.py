@@ -1,5 +1,6 @@
 """Reuse completed local input artifacts across independent report runs."""
 
+import errno
 import json
 import os
 import time
@@ -8,6 +9,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from .ingest import DownloadResult, UrlIngestError, _metadata, subtitle_snapshot_name
+from .run_files import write_text_atomic
 from .schemas import AsrSegment
 from .storage import TRANSCRIPT_FILES, CacheProductionFailed, Store, encode
 from .transcript_foundation import FUSION_VERSION, NORMALIZER_VERSION
@@ -151,7 +153,7 @@ def reuse_asr(run: Path, metadata: dict, *, database_path=None):
         store.invalidate_corrupt_cache(row)
         return None
     body = encode(payload["asr"])
-    (run / "asr.json").write_text(body)
+    write_text_atomic(run / "asr.json", body)
     store.document(run.name, "asr.json", body)
     store.use_cache(run.name, "asr", key, row["producer_run"])
     return row["producer_run"]
@@ -225,20 +227,34 @@ def reuse_download(
             continue
         for row in media_rows:
             media = Path(row["path"])
-            if not media.is_file() or not media.stat().st_size:
+            try:
+                available = media.is_file() and media.stat().st_size
+            except FileNotFoundError:
+                available = False
+            if not available:
                 store.artifact(candidate.name, row["name"], media, "media")
                 continue
             if not audio_only and media.suffix not in {".mp4", ".mkv", ".webm"}:
                 continue
             target = run / "download"
             target.mkdir(exist_ok=True)
+            linked = target / media.name
+            try:
+                os.link(media, linked)
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                if exc.errno != errno.EXDEV:
+                    raise
+                continue
             info = target / "source.info.json"
-            info.write_text(info_body)
+            write_text_atomic(info, info_body)
             try:
                 title, uploader, attribution = _metadata(info, source)
             except UrlIngestError:
+                linked.unlink(missing_ok=True)
+                info.unlink(missing_ok=True)
                 continue
-            os.link(media, target / media.name)
             for name, body in documents.items():
                 if name.startswith("download/"):
                     (run / name).write_text(body)
@@ -274,7 +290,7 @@ def reuse_transcript(run: Path, metadata: dict, *, database_path=None, key=None)
         store.document(run.name, name, body)
         target = run / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(body)
+        write_text_atomic(target, body)
     metadata.update(
         {
             key: payload["metadata"][key]

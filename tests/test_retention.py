@@ -333,3 +333,35 @@ def test_original_cleanup_retries_failed_unlink_without_losing_report(tmp_path, 
     sql_cleanup_media(tmp_path)
     assert not media.exists() and available() == 0
     assert store.html(run.name) == "keep or remove"
+
+
+@pytest.mark.parametrize("state,age,remove", [
+    ("FAILED", 8, True), ("DOWNLOADING", 8, False), ("FAILED", 1, False),
+])
+def test_partial_downloads_follow_retention(tmp_path, monkeypatch, state, age, remove):
+    monkeypatch.setenv("MEDIA_MAX_AGE_DAYS", "7")
+    run = make_run(tmp_path, "example", state, age)
+    names = ("source.mp4.part", "source.m4a.part-Frag15", "source.mp4.ytdl")
+    for name in names:
+        (run / "download" / name).touch()
+    cleanup_media(tmp_path)
+    for name in names:
+        assert (run / "download" / name).exists() != remove
+    assert (run / "download/source.zh.srt").exists()
+
+
+def test_cleanup_database_failure_is_logged_and_retryable(tmp_path, monkeypatch, caplog):
+    monkeypatch.setenv("MEDIA_MAX_AGE_DAYS", "7")
+    run = make_run(tmp_path, "example", age=8)
+    store = import_fixtures(tmp_path)
+    with store.transaction() as db:
+        db.execute("CREATE TRIGGER reject_update BEFORE UPDATE ON artifacts "
+                   "BEGIN SELECT RAISE(ABORT, 'write failed'); END")
+    sql_cleanup_media(tmp_path)
+    assert "write failed" in caplog.text
+    with store.transaction() as db:
+        db.execute("DROP TRIGGER reject_update")
+    sql_cleanup_media(tmp_path)
+    with store.read() as db:
+        assert not db.execute("SELECT 1 FROM artifacts WHERE kind='media' AND available").fetchone()
+    assert (run / "report.html").exists()
