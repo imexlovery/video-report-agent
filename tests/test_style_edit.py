@@ -135,6 +135,8 @@ def test_component_text_can_change_without_modifying_markup():
 
 @pytest.mark.parametrize("before,after", [
     ("y=a-b", "y=a-c"),
+    ("a-b=c", "d-b=c"),
+    ("a - b - d = c", "e - b - d = c"),
     ("y = a - b - c", "y = a - b - d"),
     ("E=mc²", "E=mc³"),
     ("λ = v/f", "ν = v/f"),
@@ -367,3 +369,28 @@ time.sleep(15)
     assert not (tmp_path / ".style-config").exists()
     assert (stage / "report.html").read_text() == "private candidate"
     assert (tmp_path / "report.html").read_text() == REPORT
+
+
+@pytest.mark.parametrize("template", ["report-template.html", "brief-report-template.html"])
+def test_edit_that_removes_final_body_falls_back(tmp_path, monkeypatch, template):
+    import re
+
+    from video_report_agent.report_content import validate_report
+
+    runner = prepare(tmp_path)
+    source = (runner.skill_dir / "assets" / template).read_text()
+    source = source.replace("{{BODY}}", "<p>唯一正文。</p>").replace("{{VIDEO_DESCRIPTION}}", "")
+    source = re.sub(r"\{\{\w+\}\}", "标题", source)
+    validate_report(source, packaged=True)
+    (tmp_path / "report.html").write_text(source)
+    empty = source.replace("唯一正文。", "")
+
+    async def remove(*args):
+        (args[1] / "report.html").write_text(empty)
+
+    monkeypatch.setattr(style_edit, "_execute", remove)
+    result = style_edit.edit_report(tmp_path, runner)
+    assert result["status"] == "fallback"
+    assert (tmp_path / "report.html").read_text() == source
+    assert (tmp_path / "style/delivered.html").read_text() == source
+    assert (tmp_path / "style/candidate.html").read_text() == empty

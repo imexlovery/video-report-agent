@@ -337,6 +337,11 @@ class PiRunner:
             if generation is not None:
                 shutil.rmtree(config, ignore_errors=True)
 
+    @property
+    def separate_templates(self):
+        return (self.skill_dir == SKILL.resolve()
+                or (self.skill_dir / "assets/brief-report-template.html").is_file())
+
     async def _run(self, workspace: Path, *, generation: Path | None, config: Path) -> Path:
         if not (workspace / "transcript.md").is_file():
             raise PiError("IMPLEMENTATION_FAILURE", "transcript.md is missing")
@@ -374,10 +379,7 @@ class PiRunner:
         templates = {"standard": "report-template.html", "brief": "brief-report-template.html"}
         # Legacy custom Skills own their template; packaged/copyable dual-mode
         # Skills select and stage exactly one template along with one mode guide.
-        separate_templates = (
-            self.skill_dir == SKILL.resolve()
-            or (self.skill_dir / "assets" / templates["brief"]).is_file()
-        )
+        separate_templates = self.separate_templates
         template_name = templates[report_mode] if separate_templates else templates["standard"]
         if separate_templates and not (self.skill_dir / "assets" / template_name).is_file():
             raise PiError(

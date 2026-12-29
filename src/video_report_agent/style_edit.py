@@ -15,6 +15,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from .pi import PI_AGENT_DIR, PiError, PiRunner, initialize_pi_config, pi_process
+from .report_content import validate_report
 from .task_container import TASK_PATH, launch_command, snapshot_models
 
 PROMPT = (
@@ -60,7 +61,8 @@ _OPERATOR = r"(?:=|≈|≠|≤|≥|×|÷|\+|−|\*|/|\^)"
 _FORMULA = re.compile(
     r"\\\(.*?\\\)|\\\[.*?\\\]|\$\$.*?\$\$|\$[^$\n]+\$"
     r"|(?<![A-Za-z0-9_\u0370-\u03ff])" + _MATH_ATOM
-    # A hyphen alone can join words. Accept it once a formula has started.
+    # Hyphens can occur on either side of an operator, but alone may just join words.
+    + rf"(?:\s*-\s*{_MATH_ATOM})*"
     + rf"\s*{_OPERATOR}\s*{_MATH_ATOM}(?:\s*(?:{_OPERATOR}|-)\s*{_MATH_ATOM})*",
     re.S,
 )
@@ -543,6 +545,7 @@ def edit_report(run: Path, runner: PiRunner) -> dict:
         candidate = path.read_text()
         _atomic_text(directory / "candidate.html", candidate)
         delivered, checks = merge_style_change(before, candidate)
+        validate_report(delivered, packaged=runner.separate_templates)
         result.update(checks)
         _atomic_text(report, delivered)
         result["status"] = "applied" if delivered != before else "unchanged"
