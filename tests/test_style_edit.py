@@ -315,3 +315,55 @@ def test_real_pi_edit_session_with_source_lookup_and_usage(
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_style_supervisor_cleanup_retains_original_on_cancellation(tmp_path, monkeypatch, cancel):
+    import asyncio
+    import sys
+
+    runner = prepare(tmp_path)
+    runner.isolation = "docker"
+    stage = tmp_path / ".style-work"
+    stage.mkdir()
+    monkeypatch.setattr(style_edit, "PI_AGENT_DIR", tmp_path / "config")
+    monkeypatch.setattr(style_edit, "snapshot_models", lambda path, *_: path.mkdir())
+    supervisor = """
+import json, pathlib, signal, sys, time
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+json.loads(sys.stdin.readline())
+pathlib.Path("report.html").write_text("private candidate")
+print(json.dumps({"type":"message_end","message":{"role":"assistant","stopReason":"stop"}}))
+if not int(sys.argv[1]):
+    print(json.dumps({"type":"agent_settled"}), flush=True)
+time.sleep(15)
+"""
+
+    def launch(work, config, command, deadline):
+        assert work == stage
+        assert json.loads((config / "settings.json").read_text())["retry"]["enabled"] is False
+        return [sys.executable, "-c", supervisor, str(int(cancel))]
+
+    monkeypatch.setattr(style_edit, "launch_command", launch)
+    marker = tmp_path / "task-supervisor.pid"
+
+    async def run():
+        async with asyncio.timeout(5):
+            task = asyncio.create_task(style_edit._execute(tmp_path, stage, runner, {
+                "provider": "fixture", "model": "fixture", "thinking": "low",
+            }))
+            if cancel:
+                while not (stage / "report.html").exists() and not task.done():
+                    await asyncio.sleep(0.01)
+                assert marker.read_text().isdigit()
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            else:
+                await task
+
+    asyncio.run(run())
+    assert not marker.exists()
+    assert not (tmp_path / ".style-config").exists()
+    assert (stage / "report.html").read_text() == "private candidate"
+    assert (tmp_path / "report.html").read_text() == REPORT

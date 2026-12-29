@@ -14,7 +14,7 @@ from collections import Counter
 from html.parser import HTMLParser
 from pathlib import Path
 
-from .pi import PI_AGENT_DIR, PiError, PiRunner, initialize_pi_config
+from .pi import PI_AGENT_DIR, PiError, PiRunner, initialize_pi_config, pi_process
 from .task_container import TASK_PATH, launch_command, snapshot_models
 
 PROMPT = (
@@ -453,21 +453,9 @@ async def _execute(run: Path, stage: Path, runner: PiRunner, selection: dict) ->
     try:
         if docker:
             command = launch_command(stage, config, command, deadline)
-            (run / "task-supervisor.pid").write_text("pending")
-            (run / "task-cleanup.json").unlink(missing_ok=True)
-        try:
-            process = await asyncio.create_subprocess_exec(
-                *command, cwd=stage, env=env, stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-                limit=32 * 1024 * 1024, start_new_session=docker,
-            )
-        except OSError:
-            if docker:
-                (run / "task-supervisor.pid").unlink(missing_ok=True)
-            raise
-        if docker:
-            (run / "task-supervisor.pid").write_text(str(process.pid))
-        try:
+        async with pi_process(
+            run, command, env, cwd=stage, stderr=asyncio.subprocess.DEVNULL, docker=docker,
+        ) as process:
             async with asyncio.timeout(max(0, deadline - time.monotonic())):
                 try:
                     await runner._consume(process, run, PROMPT, model_recovery=recovery,
@@ -476,19 +464,6 @@ async def _execute(run: Path, stage: Path, runner: PiRunner, selection: dict) ->
                                           attempt_offset=_attempt_offset(run))
                 except PiError as exc:
                     raise PiError(exc.category, "文风校订模型请求未完成") from exc
-        finally:
-            if process.returncode is None:
-                process.terminate()
-                if docker:
-                    await process.wait()
-                else:
-                    try:
-                        await asyncio.wait_for(process.wait(), 5)
-                    except TimeoutError:
-                        process.kill()
-                        await process.wait()
-            if docker and process.returncode == 0:
-                (run / "task-supervisor.pid").unlink(missing_ok=True)
         if docker and process.returncode:
             raise PiError("ENVIRONMENT_FAILURE", "校订容器未正常退出")
     finally:

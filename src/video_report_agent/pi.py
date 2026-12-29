@@ -9,7 +9,7 @@ import re
 import shutil
 import sys
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, asynccontextmanager
 from pathlib import Path
 
 from .diagram import diagrams_enabled, embed_diagram
@@ -57,6 +57,47 @@ class PiError(RuntimeError):
         self.category = category
         self.failure_category = failure_category
         super().__init__(message)
+
+
+@asynccontextmanager
+async def pi_process(run: Path, command, env, *, cwd: Path, stderr, docker: bool,
+                     generation: Path | None = None):
+    """Run one RPC process. Only the main Docker pass exports staged files."""
+    marker = run / "task-supervisor.pid"
+    try:
+        if docker:
+            # The worker may die before create_subprocess_exec returns its PID.
+            marker.write_text("pending")
+            (run / "task-cleanup.json").unlink(missing_ok=True)
+        process = await asyncio.create_subprocess_exec(
+            *command, cwd=cwd, env=env, stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE, stderr=stderr,
+            limit=32 * 1024 * 1024, start_new_session=docker,
+        )
+    except OSError as exc:
+        if docker:
+            marker.unlink(missing_ok=True)
+        raise PiError("ENVIRONMENT_FAILURE", str(exc)) from exc
+    try:
+        if docker:
+            marker.write_text(str(process.pid))
+        yield process
+    finally:
+        if process.returncode is None:
+            process.terminate()
+            if docker:
+                # The supervisor must finish Docker removal, even on cancellation.
+                await process.wait()
+            else:
+                try:
+                    await asyncio.wait_for(process.wait(), 5)
+                except TimeoutError:
+                    process.kill()
+                    await process.wait()
+        if docker and process.returncode == 0:
+            marker.unlink(missing_ok=True)
+            if generation is not None:
+                export_outputs(generation, run)
 
 
 def _provider_failure(message: dict) -> tuple[str, str | None, int | None]:
@@ -570,72 +611,40 @@ class PiRunner:
                 "started_at": time.time(),
             }
         with (workspace / "pi.stderr.log").open("wb") as stderr:
-            try:
-                if generation is not None:
-                    command = launch_command(generation, config, command, deadline)
-                    # Reserve the marker before spawning: cancellation can kill
-                    # this worker before create_subprocess_exec returns its PID.
-                    (workspace / "task-supervisor.pid").write_text("pending")
-                    (workspace / "task-cleanup.json").unlink(missing_ok=True)
-                process = await asyncio.create_subprocess_exec(
-                    *command,
-                    cwd=workspace,
-                    env=env,
-                    stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=stderr,
-                    limit=32 * 1024 * 1024,
-                    start_new_session=generation is not None,
-                )
-                if generation is not None:
-                    (workspace / "task-supervisor.pid").write_text(str(process.pid))
-            except OSError as exc:
-                if generation is not None:
-                    (workspace / "task-supervisor.pid").unlink(missing_ok=True)
-                raise PiError("ENVIRONMENT_FAILURE", str(exc)) from exc
-            try:
-                async with asyncio.timeout(remaining):
-                    final_model = await self._consume(
-                        process, workspace, prompt,
-                        model_recovery=self.model_recovery,
-                        model_state=model_state,
-                        deadline=deadline,
-                        return_message=return_message,
+            if generation is not None:
+                command = launch_command(generation, config, command, deadline)
+            async with pi_process(
+                workspace, command, env, cwd=workspace, stderr=stderr,
+                docker=generation is not None, generation=generation,
+            ) as process:
+                try:
+                    async with asyncio.timeout(remaining):
+                        final_model = await self._consume(
+                            process, workspace, prompt,
+                            model_recovery=self.model_recovery,
+                            model_state=model_state,
+                            deadline=deadline,
+                            return_message=return_message,
+                        )
+                        if model_state:
+                            model_state["current"] = final_model
+                            model_state["completed"] = final_model.copy()
+                except TimeoutError as exc:
+                    error = PiError(
+                        "EXTERNAL_MODEL_FAILURE", "模型请求或任务执行超时，本任务未完成。",
+                        failure_category="request_timeout",
                     )
                     if model_state:
-                        model_state["current"] = final_model
-                        model_state["completed"] = final_model.copy()
-            except TimeoutError as exc:
-                error = PiError("EXTERNAL_MODEL_FAILURE", "模型请求或任务执行超时，本任务未完成。",
-                                failure_category="request_timeout")
-                if model_state:
-                    self._record_result(workspace, model_state, success=False,
-                                        failure_category=error.failure_category)
-                raise error from exc
-            except PiError as exc:
-                if model_state:
-                    self._record_result(
-                        workspace, model_state, success=False,
-                        failure_category=exc.failure_category or exc.category,
-                    )
-                raise
-            finally:
-                if process.returncode is None:
-                    process.terminate()
-                    if generation is not None:
-                        # The trusted supervisor must finish Docker removal, even if
-                        # Pi/its attached CLI ignores termination.
-                        await process.wait()
-                    else:
-                        try:
-                            await asyncio.wait_for(process.wait(), 5)
-                        except TimeoutError:
-                            process.kill()
-                            await process.wait()
-                if generation is not None:
-                    if process.returncode == 0:
-                        (workspace / "task-supervisor.pid").unlink(missing_ok=True)
-                        export_outputs(generation, workspace)
+                        self._record_result(workspace, model_state, success=False,
+                                            failure_category=error.failure_category)
+                    raise error from exc
+                except PiError as exc:
+                    if model_state:
+                        self._record_result(
+                            workspace, model_state, success=False,
+                            failure_category=exc.failure_category or exc.category,
+                        )
+                    raise
             if generation is not None and process.returncode:
                 raise PiError("ENVIRONMENT_FAILURE", "Task container did not exit cleanly")
         return final_model if return_message else model_state
