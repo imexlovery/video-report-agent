@@ -313,6 +313,7 @@ def test_pi_generation_uses_declared_settings_without_touching_source(tmp_path, 
     (material_dir / "visual-observations.jsonl").write_text(observation)
     (material_dir / "transcript.md").write_text("原始")
     (material_dir / "transcript.corrected.md").write_text("冻结校正")
+    frozen = {p.name: p.read_bytes() for p in material_dir.iterdir()}
     v = dict(generate=dict(type="pi", material="frozen", skill_dir="skill"))
     row = dict(
         settings=dict(provider="local", model="mock", thinking="high"), generation={}, case="n"
@@ -320,6 +321,8 @@ def test_pi_generation_uses_declared_settings_without_touching_source(tmp_path, 
     run = generate.produce(v, tmp_path, tmp_path, row, None, None)
     assert (run / "report.html").is_file()
     assert row["generation"]["status"] == "complete"
+    assert {p.name: p.read_bytes() for p in material_dir.iterdir()} == frozen
+    assert not (run / "transcript.md").samefile(material_dir / "transcript.corrected.md")
 
 
 def test_anchor_must_match_the_actual_issue_not_another_sentence():
