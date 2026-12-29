@@ -7,6 +7,14 @@ from ..next_report.evidence import Evidence
 from .config import CODEX
 
 
+def inspection_window(center, lo, hi):
+    return dict(
+        start=max(lo, center - 5),
+        end=min(hi, center + 8),
+        frames=[max(lo, min(hi - 0.2, center + dt)) for dt in (-1, 2, 5)],
+    )
+
+
 def duration(video: Path):
     return float(
         subprocess.check_output(

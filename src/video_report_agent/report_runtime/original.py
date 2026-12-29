@@ -65,9 +65,14 @@ def local_read(args, meta, content, movie, receipts=None):
     )
 
 
-def request_summary(call):
+def request_summary(call, *, time_limit=None):
     # Never persist provider IDs, URLs, binary content or diagnostic strings.
     summary = {}
+    if time_limit is not None:
+        for field in ("start_seconds", "end_seconds"):
+            value = call.get(field)
+            if type(value) in (int, float) and 0 <= value <= time_limit:
+                summary[field] = value
     modalities = call.get("modalities")
     if isinstance(modalities, list):
         summary["requested"] = [m for m in ("audio", "frames") if m in modalities]
@@ -110,16 +115,12 @@ def hosted_reads(output, file_id, movie):
     for key, call in calls.items():
         response = results.get(key, {})
         media = response.get("output")
-        summary = request_summary(call)
         if (
             call.get("status") != "completed"
             or response.get("status") != "completed"
             or not isinstance(media, dict)
         ):
-            for name in ("start_seconds", "end_seconds"):
-                value = call.get(name)
-                if type(value) in (int, float) and 0 <= value <= movie.duration:
-                    summary[name] = value
+            summary = request_summary(call, time_limit=movie.duration)
             reads.append(dict(status="unverified", **summary))
             continue
         a = _time(call.get("start_seconds", 0), movie.duration)
@@ -130,7 +131,7 @@ def hosted_reads(output, file_id, movie):
         frames = [_time(f["timestamp_seconds"], movie.duration) for f in items or []]
         if not a < b or any(not a <= t < b for t in frames):
             raise ValueError("返回画面超出请求")
-        row = dict(start=a, end=b, frames=frames, audio=[], status="ok", **summary)
+        row = dict(start=a, end=b, frames=frames, audio=[], status="ok", **request_summary(call))
         if media.get("audio") is not None:
             start = _time(media["audio"]["start_seconds"], movie.duration)
             if not a <= start < b:

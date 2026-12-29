@@ -6,6 +6,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from ..failures import RequestDeadline
 from ..video_formats import TARGET_BYTES, allow_480
 from .playback import DEMUX, InvalidMovie, Movie
 
@@ -16,7 +17,7 @@ def _timeout(limit):
         return limit
     remaining = float(deadline) - time.monotonic() - 120
     if remaining <= 0:
-        raise InvalidMovie("剩余时间不足以处理原片")
+        raise RequestDeadline()
     return min(remaining, limit)
 
 
@@ -133,6 +134,8 @@ def prepare_upload(movie, folder: Path, slots, title):
             parts = _split(movie, folder, slots, count)
             if parts:
                 return parts
+        except RequestDeadline:
+            raise
         except (ValueError, OSError, subprocess.SubprocessError):
             pass
         for file in folder.glob("part-*.mp4"):
@@ -151,8 +154,9 @@ def prepare_upload(movie, folder: Path, slots, title):
 def _transcode(movie, path, simple, start, duration):
     # Reserve ~20 kbps for muxing and 80 kbps for speech. Do not upscale.
     rate = min(8000, int(TARGET_BYTES * 8 / 1000 / duration) - 100)
-    height = min(480 if simple else 720, movie.height, movie.width) // 2 * 2
-    scale = f"{height}:-2" if movie.width < movie.height else f"-2:{height}"
+    width, height = movie.display_size
+    edge = min(480 if simple else 720, height, width) // 2 * 2
+    scale = f"{edge}:-2" if width < height else f"-2:{edge}"
     try:
         part = _ffmpeg(
             movie,
@@ -192,5 +196,7 @@ def _transcode(movie, path, simple, start, duration):
         if abs(part.duration - duration) > 0.25:
             raise InvalidMovie("压缩后原声时长不符")
         return part
+    except subprocess.TimeoutExpired as exc:
+        raise RequestDeadline() from exc
     except (OSError, subprocess.SubprocessError) as exc:
         raise InvalidMovie("无法在预算内处理原片") from exc

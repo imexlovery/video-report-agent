@@ -22,7 +22,7 @@ from ..trace import RunTrace
 from . import attempts, media, shared_material
 from .config import RESPONSES
 from .drawing import usable_observation
-from .normalize import normalize
+from .normalize import normalize, unit_index
 from .playback import READ_SECONDS
 
 FRAME_NOTE = "候选配图另记全片整数秒、该帧可见的主体和细节，与字幕和解说分开。"
@@ -220,7 +220,7 @@ class Writer:
         source = session.source.units
         uid = args.unit
         if uid.isdecimal():
-            uid = next((key for key in source if key[5:].lstrip("0") == uid.lstrip("0")), uid)
+            uid = unit_index(source).get(uid.lstrip("0") or "0")
         if (
             session.provider != RESPONSES
             or len(session.calls) + 1 >= session.max_calls
@@ -247,9 +247,6 @@ class Writer:
 
     def ocr(self, args, body):
         s = self.s
-        if s.indexed:
-            identifiers = {str(int(uid[5:])): uid for uid in s.source.units}
-            args.units = [identifiers.get(uid, uid) for uid in args.units]
         if args.at is not None or any(w["id"] in args.units for w in s.windows):
             raise ValueError("屏幕文字核对只接受未核对过的原句编号")
         self.inspect("ocr", args)
@@ -285,13 +282,7 @@ class Writer:
                 t = args.at if args.at is not None else (unit["start_ms"] + unit["end_ms"]) / 2000
                 if not unit["start_ms"] <= t * 1000 < unit["end_ms"] or not lo <= t < hi:
                     raise ValueError("取证时间须在所选单元与可用原片内")
-                w = dict(
-                    id=uid,
-                    center=t,
-                    start=max(lo, t - 5),
-                    end=min(hi, t + 8),
-                    frames=[max(lo, min(hi - 0.2, t + dt)) for dt in (-1, 2, 5)],
-                )
+                w = dict(id=uid, center=t, **media.inspection_window(t, lo, hi))
             if any(
                 old["id"] == uid and old["mode"] == mode and old.get("center") == w.get("center")
                 for old in s.windows
@@ -905,6 +896,9 @@ class Writer:
         if isinstance(args, Submission) and args.check:
             row["check"] = args.check
         if isinstance(args, Inspect):
+            if name == "ocr" and self.s.indexed:
+                ids = unit_index(self.s.source.units)
+                args.units = [ids.get(uid) or uid for uid in args.units]
             row["units"] = [u for u in args.units if u in self.s.source.units]
         if isinstance(args, Revision):
             row["submit"] = args.submit
@@ -923,7 +917,8 @@ class Writer:
             return False
         row["dense_passages"] = len(issues)
         # Leave a call for a drawing that the author has already requested.
-        reserve = int(article.body.find("p[@class='diagram']") is not None) + int(self.s.style_edit)
+        drawing = self.s.diagrams and article.body.find("p[@class='diagram']") is not None
+        reserve = int(drawing) + int(self.s.style_edit)
         reviewed = any(t["name"] == "review" and t["status"] == "ok" for t in self.s.stages)
         if remaining <= 1 + reserve or reviewed or attempts.time_left() < 120:
             return False
@@ -1124,8 +1119,7 @@ class Writer:
                 )
                 return submitted
             # A single author turn can have exhausted several transport attempts.
-            if s.original:
-                turn = len(s.calls)
+            turn = len(s.calls)
             remaining = 1 if submitted else s.max_calls - s.turns_used + 1
             self.attachments = []
             row = dict(turn=turn, name="invalid", status="failed")

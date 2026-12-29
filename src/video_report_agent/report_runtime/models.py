@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 CODEX = "openai-codex"
 RESPONSES = "openai-responses"
@@ -284,7 +284,7 @@ def parse(raw):
         ):
             raise ValueError
         return {k: Profile.model_validate(row) for k, row in data.items()}
-    except (ValidationError, ValueError, TypeError):
+    except (ValueError, TypeError):
         raise ValueError("models.json 格式错误，请检查别名和模型参数") from None
 
 

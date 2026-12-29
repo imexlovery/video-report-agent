@@ -6,13 +6,19 @@ from decimal import Decimal
 from .models import valid_rate
 
 
+def cache_write_count(usage, details):
+    count = usage.get("cache_write_input_tokens", details.get("cache_write_tokens", 0))
+    other = details.get("cache_write_tokens", count)
+    return count if type(other) is int and count == other else None
+
+
 def price(entry, usage, at):
     rates = entry["usd_per_million"]
     details = usage.get("input_tokens_details") or {}
     n, out = usage.get("input_tokens"), usage.get("output_tokens")
     c = usage.get("cached_input_tokens", details.get("cached_tokens"))
     flat_gateway = entry["rate_source"] in ("gateway", "operator")
-    write = details.get("cache_write_tokens", usage.get("cache_write_input_tokens", 0))
+    write = cache_write_count(usage, details)
     if (
         not rates
         or usage.get("inconsistent")
@@ -32,11 +38,31 @@ def price(entry, usage, at):
             or short_write + long_write != write
         ):
             return None
+    tier = 0
+    for row in rates.get("tiers", []):
+        rule = row["tier"]
+        if rule.get("type") != "context":
+            return None
+        if n > rule["size"] > tier:
+            rates = row
+            tier = rule["size"]
+    if rates.get("context_over_200k") and n > 200000 and not rates.get("tiers"):
+        rates = rates["context_over_200k"]
+        tier = 200000
+    thought = usage.get("reasoning_output_tokens", 0)
+    if type(thought) is not int or not 0 <= thought <= out:
+        return None
+    if (
+        rates.get("reasoning", rates["output"]) != rates["output"]
+        and "reasoning_output_tokens" not in usage
+    ):
+        return None
     # Missing cache hits cannot change an explicit zero quote. Do not invent a split.
     if (
         c is None
         and flat_gateway
         and not usage.get("audio_tokens")
+        and (not thought or not rates.get("reasoning"))
         and (not long_write or rates.get("cache_write_12h") == 0)
         and all(rates.get(k) == 0 for k in ("input", "output", "cache_read", "cache_write"))
     ):
@@ -49,24 +75,6 @@ def price(entry, usage, at):
         return None
     audio = usage.get("audio_tokens", 0)
     if type(audio) is not int or audio < 0 or audio > n or (audio and (c or write)):
-        return None
-    tier = 0
-    for row in rates.get("tiers", []):
-        rule = row["tier"]
-        if rule.get("type") != "context":
-            return None
-        if n > rule["size"] > tier:
-            rates = row
-            tier = rule["size"]
-    if rates.get("context_over_200k") and n > 200000 and not rates.get("tiers"):
-        rates = rates["context_over_200k"]
-    thought = usage.get("reasoning_output_tokens", 0)
-    if type(thought) is not int or not 0 <= thought <= out:
-        return None
-    if (
-        rates.get("reasoning", rates["output"]) != rates["output"]
-        and "reasoning_output_tokens" not in usage
-    ):
         return None
     factor = 1
     period = "standard"

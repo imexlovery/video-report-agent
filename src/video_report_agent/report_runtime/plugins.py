@@ -3,7 +3,7 @@
 import json
 
 from ..next_report.evidence import Evidence
-from .media import clips, duration, frames
+from .media import clips, duration, frames, inspection_window
 
 
 def select(session):
@@ -58,8 +58,7 @@ def verify(session):
         t = w["center"]
         if t >= n - 0.1:
             continue
-        a, b = max(0, t - 5), min(n, t + 8)
-        w.update(start=a, end=b, frames=[max(0, min(n - 0.2, t + dt)) for dt in (-1, 2, 5)])
+        w.update(inspection_window(t, 0, n))
         selected[w["id"]] = w
     if not selected:
         return "skip:empty"

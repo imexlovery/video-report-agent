@@ -483,3 +483,29 @@ def test_segment_cleanup_and_reopened_sampling(tmp_path):
     upload["parts"][-1]["upload"]["cleanup"] = "deleted"
     assert _upload_cleanup(upload) == "deleted"
     assert _upload_cleanup(dict(cleanup="absent")) == "absent"
+
+
+def test_expired_split_budget_is_not_invalid_video(tmp_path, monkeypatch):
+    from video_report_agent.failures import RequestDeadline
+
+    path = tmp_path / "movie.mp4"
+    path.touch()
+    monkeypatch.setenv("VIDEO_REPORT_RUN_DEADLINE", "0")
+    with pytest.raises(RequestDeadline):
+        upload_media.prepare_upload(Movie(path, 2365, 1920, 1080), tmp_path, 6, "demo")
+
+
+def test_transcode_respects_display_rotation_and_timeout(tmp_path, monkeypatch):
+    from video_report_agent.failures import RequestDeadline
+
+    movie = Movie(tmp_path / "movie.mp4", 90, 1920, 1080, rotated=True)
+    filters = []
+
+    def timed_out(_, dest, args, start):
+        filters.append(args[args.index("-vf") + 1])
+        raise subprocess.TimeoutExpired("ffmpeg", 1200)
+
+    monkeypatch.setattr(upload_media, "_ffmpeg", timed_out)
+    with pytest.raises(RequestDeadline):
+        upload_media._transcode(movie, tmp_path / "output.mp4", False, 0, 90)
+    assert "scale=720:-2:" in filters[0]

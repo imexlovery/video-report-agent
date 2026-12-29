@@ -113,7 +113,7 @@ def parse(lines, model, media, *, original=None, receipts=None, interrupted=None
     for line in lines.splitlines() if isinstance(lines, str) else lines:
         try:
             ev = json.loads(line)
-        except (ValueError, UnicodeError):
+        except ValueError:
             problem = problem or "malformed_event"
             continue
         if usage is not None:

@@ -18,11 +18,17 @@ SHORT = re.compile(
 )
 
 
-def normalize(draft, source):
+def unit_index(units):
     ids = {}
-    for uid in source.units:
+    for uid in units:
         n = uid[5:].lstrip("0") or "0"
         ids[n] = uid if n not in ids else None
+
+    return ids
+
+
+def normalize(draft, source):
+    ids = unit_index(source.units)
 
     def bind(match):
         def mapped(uid):

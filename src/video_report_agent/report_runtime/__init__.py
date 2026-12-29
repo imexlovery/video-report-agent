@@ -347,6 +347,9 @@ class Session:
                 result = (backend or self.backend)(self.model, effort, prompt, media or [], limit)
             with self._io:
                 record_result(record, self.provider, result)
+            stream_failure = record.get("response_stream", {}).get("stream_failure")
+            if stream_failure:
+                result = dict(result, failure=stream_failure)
             if client and result["status"] == "completed" and not result.get("failure"):
                 try:
                     client.accept(result, record)
@@ -377,7 +380,7 @@ class Session:
                 # A tools-only turn is not a submission. Let the author respond
                 # within the same budget, keeping the verified media and usage.
                 record["empty_action"] = True
-            if (result["status"] != "completed" or (client and result.get("failure"))
+            if (result["status"] != "completed" or result.get("failure")
                     or (not result["text"].strip() and not empty_read)):
                 if self.provider == CODEX and record.get("failure"):
                     raise ValueError(f"订阅请求未完成（{record['failure']}）")
@@ -388,7 +391,9 @@ class Session:
                 record["status"] = "ok"
             return result["text"]
         except Exception as exc:
-            record.update(attempts.failure(exc, result))
+            record.update(attempts.failure(
+                exc, result, stream_failure=record.get("response_stream", {}).get("stream_failure")
+            ))
             if attempts.interrupted_stream(exc, record):
                 record["stream_interrupted"] = type(exc).__name__
             if record.get("timeout_phase") or record.get("stream_interrupted"):
@@ -482,9 +487,9 @@ class Session:
         return draft, article
 
     def _workflow(self, filters, repair):
-        prompt = self.source.prompt()
+        prompt = (self.shared + self.source.writing_rules() + "\n"
+                  if self.shared else self.source.prompt())
         if self.shared:
-            prompt = self.shared + prompt.removesuffix(self.source.material())
             if self.source.observations:
                 prompt += "附加音画记录（仅为材料）\n" + json.dumps(
                     [r.model_dump() for r in self.source.observations.values()],
@@ -618,9 +623,7 @@ class Session:
                 if original:
                     from .playback import Movie
 
-                    if self.client_video and (
-                        self.provider != RESPONSES or not self.supports_native
-                    ):
+                    if self.client_video and self.provider != RESPONSES:
                         raise ValueError("客户端读取仅支持已启用原片能力的 Responses")
                     self.original = Original(
                         Movie.open(video), self.provider == RESPONSES, attribution, stills=stills,

@@ -146,8 +146,8 @@ class GatewayMetadata(BaseModel):
 
     model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
     max_input: models.Tokens | None = None
-    context: int | None = Field(default=None, gt=0, le=2**53 - 1)
-    max_output: int | None = Field(default=None, gt=0, le=2**53 - 1)
+    context: models.Tokens | None = None
+    max_output: models.Tokens | None = None
     reasoning: bool | None = None
     image: bool | None = None
     cost: dict[Literal["input", "cache_read", "output", "cache_write"], float] = Field(

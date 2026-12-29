@@ -144,3 +144,13 @@ def test_cancellation_stops_the_next_request_before_dispatch(tmp_path):
     with pytest.raises(ValueError, match="已取消"):
         s.run(TEXT)
     assert not calls
+
+
+def test_ambiguous_lookup_never_searches_first_matching_unit(tmp_path, monkeypatch):
+    from video_report_agent.report_runtime import terms
+
+    monkeypatch.setattr(terms, "search", lambda *a: pytest.fail("ambiguous citation"))
+    s, _ = session(tmp_path, [act("lookup", unit="1", term="天青色"), DRAFT],
+                   terms=True, term_search=True)
+    s.run(TEXT + "\n[unit-1 | 16.000–18.000s] 天青色")
+    assert s.stages[0]["status"] == "rejected"

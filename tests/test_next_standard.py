@@ -848,3 +848,11 @@ def test_rounded_hour_does_not_wrap_to_zero():
     source = SimpleNamespace(header=[], units={"unit-1": dict(start_ms=3590000, end_ms=3599500)})
     label = _stamp([Element("p", {"data-source-units": "unit-1"})], source)
     assert "00:59:50–01:00:00" in label
+
+
+def test_disabled_illustration_does_not_reserve_layout_budget(tmp_path):
+    draft = START + "\n" + long_blocks() + f'<p class="diagram" data-source-units="{U}">图解</p>'
+    s, calls = session(tmp_path, [draft, act("submit")], budget=2, diagrams=False)
+    s.run(T, check_layout=True)
+    assert len(calls) == 2
+    assert s.calls[-1]["name"] == "turn-2"

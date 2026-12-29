@@ -207,7 +207,7 @@ def execute(a, p, row):
         p.error("局部核查需要图像或音视频能力和 --video")
     if strategy == "workflow" and a.verify and not a.terms:
         p.error("workflow 局部核查需要 --terms")
-    if not a.native and (a.sample_seconds or a.seconds_per_frame != 40):
+    if not a.native and (a.sample_seconds is not None or a.seconds_per_frame != 40):
         p.error("采样参数仅供直读使用")
     if a.description_file and strategy != "agent":
         p.error("--description-file 仅用于 Next agent")

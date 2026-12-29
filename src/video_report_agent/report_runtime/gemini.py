@@ -81,7 +81,7 @@ def video_parts(video, windows):
     return parts
 
 
-def usage(raw):
+def usage(raw, *, audio_requested=False):
     if not isinstance(raw, dict):
         return None
     n, c, out, t = (
@@ -102,6 +102,8 @@ def usage(raw):
         not isinstance(row, dict) or type(row.get("tokenCount")) is not int or row["tokenCount"] < 0
         for row in rows
     ):
+        result["inconsistent"] = True
+    elif audio_requested and not any(row.get("modality") == "AUDIO" for row in rows):
         result["inconsistent"] = True
     else:
         result["audio_tokens"] = sum(
@@ -144,7 +146,10 @@ def gemini(key):
         valid = row.get("finishReason") == "STOP" and all("text" in p for p in answer)
         return dict(
             model=data.get("modelVersion") or model,
-            usage=usage(data.get("usageMetadata")),
+            usage=usage(data.get("usageMetadata"), audio_requested=any(
+                part.get("inlineData", {}).get("mimeType", "").startswith(("video/", "audio/"))
+                for part in parts
+            )),
             text="".join(p["text"] for p in answer if not p.get("thought")) if valid else "",
             status="completed" if valid else "failed",
             **(

@@ -70,9 +70,9 @@ class SocketRejection(ValueError):
         self.code = code if code in PROVIDER_CODES else None
 
 
-def failure(exc, result):
+def failure(exc, result, *, stream_failure=None):
     status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
-    reason = (result or {}).get("failure")
+    reason = stream_failure or (result or {}).get("failure")
     if isinstance(exc, SocketRejection):
         status, reason = exc.status, exc.code
     code = reason if reason in PROVIDER_CODES else None
@@ -95,6 +95,11 @@ def failure(exc, result):
         category = "auth_or_quota_failure"
     elif reason in ("input_content_rejected", "output_content_rejected"):
         category = reason
+    elif stream_failure and reason not in TRANSIENT:
+        category = (
+            "invalid_provider_request" if reason == "context_length_exceeded"
+            else "unknown_provider_failure"
+        )
     elif (
         isinstance(exc, (httpx.TransportError, InterruptedCall))
         or status in (408, 409, 429)

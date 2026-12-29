@@ -455,3 +455,14 @@ def test_crowded_slide_keeps_large_type_and_units_without_cutting_them():
     assert media._screen_excerpt(hits, seen, limit=12) == "每次 · 42"
     assert media._screen_excerpt(hits, seen, limit=12) == "小字背景" * 3
     assert media._screen_excerpt(hits, seen) == ""
+
+
+def test_ocr_index_records_canonical_ids(tmp_path, movie, monkeypatch):
+    from video_report_agent.report_runtime import indexed_material
+
+    monkeypatch.setattr(media, "screen_text", lambda *args: [(V, 12, "示例")])
+    s, _ = session(tmp_path, [act("ocr", units=["2"]), D], screen_ocr=True,
+                   indexed=indexed_material(TEXT), shared=shared_material(TEXT))
+    s.run(TEXT, video=movie)
+    assert s.stages[0]["units"] == [V]
+    assert s.windows[0]["id"] == V
