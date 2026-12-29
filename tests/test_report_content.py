@@ -8,6 +8,7 @@ from video_report_agent.report_content import (
     VIDEO_DESCRIPTION_PLACEHOLDER,
     VIDEO_DESCRIPTION_START,
     fill_video_description,
+    validate_report,
 )
 
 
@@ -104,3 +105,13 @@ def test_no_description_without_placeholder_leaves_report_untouched(tmp_path):
     fill_video_description(report, tmp_path)
 
     assert report.read_text() == original
+
+
+def test_custom_template_can_use_its_own_header_and_literals():
+    validate_report("<HTML><BODY><header>解释 {{BODY}}</header></BODY></HTML>", packaged=False)
+
+
+def test_user_description_is_not_a_template_field(tmp_path):
+    report = make_run(tmp_path, "{{BODY}}")
+    fill_video_description(report, tmp_path)
+    validate_report(report.read_text(), packaged=True)

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .diagram import diagrams_enabled, embed_diagram
 from .pi_trace import compact_event
-from .report_content import fill_video_description
+from .report_content import ReportTemplateError, fill_video_description, validate_report
 from .task_container import (
     TASK_PATH,
     export_outputs,
@@ -490,12 +490,12 @@ class PiRunner:
                     embed_diagram(report, workspace)
             except (ValueError, OSError) as exc:
                 raise PiError("EXTERNAL_MODEL_FAILURE", "独立图示未正确生成或嵌入。") from exc
-            fill_video_description(report, workspace)
-            html = report.read_text().lower()
-            if "<html" not in html or "</html>" not in html or "<body" not in html:
-                raise PiError(
-                    "EXTERNAL_MODEL_FAILURE", "report.html is not a complete HTML document"
-                )
+            try:
+                fill_video_description(report, workspace)
+                validate_report(report.read_text(), packaged=separate_templates)
+            except ReportTemplateError as exc:
+                raise PiError("EXTERNAL_MODEL_FAILURE", str(exc),
+                              failure_category="report_validation_failure") from exc
         except PiError:
             if model_state:
                 self._record_result(workspace, model_state, success=False,

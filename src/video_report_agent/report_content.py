@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import html
 import json
+import re
+from html.parser import HTMLParser
 from pathlib import Path
 
 VIDEO_DESCRIPTION_PLACEHOLDER = "{{VIDEO_DESCRIPTION}}"
@@ -25,20 +27,77 @@ def _read_video_description(run_dir: Path) -> str | None:
     return None
 
 
+class ReportTemplateError(ValueError):
+    """The generated document cannot be delivered with the selected template."""
+
+
+class _ReportBody(HTMLParser):
+    """Check the document envelope and prose without rendering or running scripts."""
+
+    def __init__(self, packaged: bool):
+        super().__init__()
+        self.packaged = packaged
+        self.envelope = []
+        self.ignored = []
+        self.has_text = False
+
+    def handle_starttag(self, tag, attrs):
+        if not self.ignored and tag in {"html", "body"}:
+            self.envelope.append(tag)
+        if tag in {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+                   "meta", "param", "source", "track", "wbr"}:
+            return
+        if (self.ignored
+                or tag in {"script", "style", "template", "noscript", "textarea", "title"}
+                or "hidden" in dict(attrs)
+                or self.packaged and tag in {"header", "nav", "footer", "details", "button",
+                                             "h1", "h2", "h3", "h4", "h5", "h6"}):
+            self.ignored.append(tag)
+
+    def handle_endtag(self, tag):
+        if tag in self.ignored:
+            while self.ignored.pop() != tag:
+                pass
+        elif not self.ignored and tag in {"body", "html"}:
+            self.envelope.append("/" + tag)
+
+    def handle_data(self, data):
+        if (self.packaged and not any(tag in {"script", "style"} for tag in self.ignored)
+                and re.search(r"\{\{(?:TITLE|SUBTITLE|LEAD|ATTRIBUTION|BODY|SOURCES)\}\}", data)):
+            raise ReportTemplateError("report.html contains an unfilled template field")
+        if not self.ignored and self.envelope == ["html", "body"] and data.strip():
+            self.has_text = True
+
+
+def validate_report(content: str, *, packaged: bool) -> None:
+    boundary = _boundary_span(content)
+    if boundary:
+        content = content[:boundary[0]] + content[boundary[1]:]
+    parser = _ReportBody(packaged)
+    parser.feed(content)
+    parser.close()
+    if parser.envelope != ["html", "body", "/body", "/html"] or not parser.has_text:
+        raise ReportTemplateError("report.html is not a complete HTML document with body text")
+
+
 def _boundary_span(report_html: str) -> tuple[int, int] | None:
     start_count = report_html.count(VIDEO_DESCRIPTION_START)
     end_count = report_html.count(VIDEO_DESCRIPTION_END)
     if start_count != end_count:
-        raise ValueError("Malformed video description boundaries: start/end markers do not match")
+        raise ReportTemplateError(
+            "Malformed video description boundaries: start/end markers do not match"
+        )
     if start_count > 1:
-        raise ValueError("Duplicate video description boundaries")
+        raise ReportTemplateError("Duplicate video description boundaries")
     if start_count == 0:
         return None
 
     start = report_html.index(VIDEO_DESCRIPTION_START)
     end = report_html.index(VIDEO_DESCRIPTION_END)
     if end < start:
-        raise ValueError("Malformed video description boundaries: end marker precedes start marker")
+        raise ReportTemplateError(
+            "Malformed video description boundaries: end marker precedes start marker"
+        )
     return start, end + len(VIDEO_DESCRIPTION_END)
 
 
@@ -80,9 +139,9 @@ def fill_video_description(report_path: Path, run_dir: Path) -> None:
         placeholder_html = report_html[: boundary[0]] + report_html[boundary[1] :]
     placeholder_count = placeholder_html.count(VIDEO_DESCRIPTION_PLACEHOLDER)
     if placeholder_count > 1:
-        raise ValueError("Duplicate {{VIDEO_DESCRIPTION}} placeholders")
+        raise ReportTemplateError("Duplicate {{VIDEO_DESCRIPTION}} placeholders")
     if boundary is not None and placeholder_count:
-        raise ValueError("Video description has both a boundary and a placeholder")
+        raise ReportTemplateError("Video description has both a boundary and a placeholder")
 
     description = _read_video_description(run_dir)
     if description is None:
@@ -105,7 +164,7 @@ def fill_video_description(report_path: Path, run_dir: Path) -> None:
             VIDEO_DESCRIPTION_PLACEHOLDER, _render_video_description(description)
         )
     else:
-        raise ValueError(
+        raise ReportTemplateError(
             "Non-empty video description requires one {{VIDEO_DESCRIPTION}} placeholder "
             "or a complete boundary"
         )

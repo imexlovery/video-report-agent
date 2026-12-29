@@ -789,3 +789,45 @@ print(json.dumps({"type":"agent_settled"}), flush=True)
     runner = PiRunner(skill_dir=custom if explicit else None, isolation="local")
     assert asyncio.run(runner.run(workspace)) == workspace / "report.html"
     assert (tmp_path / "config/models.json").is_file()
+
+
+@pytest.mark.parametrize("html,description", [
+    ("<html><body></body></html>", ""),
+    ("<!--<html><body>注释</body></html>-->", ""),
+    ("<html><body><script>document.title='标题'</script>&nbsp;</body></html>", ""),
+    ("<html><body><header>只有题头</header><footer>署名</footer></body></html>", ""),
+    ("<html><body><p hidden>文字</p><template>占位</template></body></html>", ""),
+    ("<html><body>{{VIDEO_DESCRIPTION}}</body></html>", "仅有简介"),
+    ("<html><body>{{BODY}}<p>引导</p></body></html>", ""),
+    ("<html><body><p>正文</p></html>", ""),
+    ("<html><body><p>正文</p></body></html>", "未给简介占位"),
+    ("<html><body>{{VIDEO_DESCRIPTION}}{{VIDEO_DESCRIPTION}}正文</body></html>", ""),
+    ("<html><body><!-- VIDEO_DESCRIPTION_END -->正文</body></html>", ""),
+])
+def test_invalid_report_after_normal_stop_records_validation_failure(
+    tmp_path, monkeypatch, html, description,
+):
+    executable = tmp_path / "fake-pi"
+    executable.write_text("""#!/usr/bin/env python3
+import json, os, sys
+json.loads(sys.stdin.readline())
+open("report.html", "w").write(os.environ["TEST_REPORT_HTML"])
+print(json.dumps({"type":"message_end","message":{"role":"assistant","stopReason":"stop"}}))
+print(json.dumps({"type":"agent_settled"}), flush=True)
+""")
+    executable.chmod(0o755)
+    monkeypatch.setattr("video_report_agent.pi.shutil.which", lambda _: str(executable))
+    monkeypatch.setenv("TEST_REPORT_HTML", html)
+    (tmp_path / "transcript.md").write_text("sample")
+    (tmp_path / "input.json").write_text(json.dumps({"description": description}))
+    runner = PiRunner(provider="fixture", model="synthetic", isolation="local",
+                      model_recovery={"max_additional_attempts": 0})
+    with pytest.raises(PiError) as caught:
+        asyncio.run(runner.run(tmp_path))
+    assert caught.value.category == "EXTERNAL_MODEL_FAILURE"
+    events = [json.loads(line) for line in (tmp_path / "model-attempts.jsonl").read_text()
+              .splitlines() if line]
+    result, = [item for item in events if item["kind"] == "task_result"]
+    assert result["success"] is False
+    assert result["failure_category"] == "report_validation_failure"
+    assert result["completed_model"] == "synthetic"

@@ -111,7 +111,7 @@ Standard 的任务输入 `diagrams` 默认 `true`，`false` 时不提供绘图�
 
 子会话的请求与完成用量通过 RPC notification 写入同一 `pi.events.jsonl`，标记 `_agent_role: diagram`，参与现有费用汇总；这些事件不参与主会话的完成或模型恢复判断。针对实测出现的主 Agent 回读，扩展拦截常规 Read/Bash 对图示材料和检查 HTML 的直接访问，检查器返回 `diagram_count` 与 PNG 供确认；该路径约束不等于文件系统沙箱。取消和执行时限仍由原 Worker／任务容器负责，工具的取消信号同时停止绘图进程。独立会话仅隔离上下文，其输出的语义和布局仍需核对。
 
-Pi consumer 等待 `agent_settled`，并要求最终 assistant 的 `stopReason == "stop"`；`agent_end` 可能出现在重试或压缩之前。受控续跑只处理调用方明确配置且可识别的模型请求错误，沿用当前 Pi session 和任务工作区；报告仍须通过完整 HTML 检查才返回成功。整个 Worker 仍受调用方传入的总 deadline 限制。截图失败记录 `image_error`，HTML 仍可进入 `RENDERED`。
+Pi consumer 等待 `agent_settled`，并要求最终 assistant 的 `stopReason == "stop"`；`agent_end` 可能出现在重试或压缩之前。受控续跑只处理调用方明确配置且可识别的模型请求错误，沿用当前 Pi session 和任务工作区；交付前解析 HTML，核对 html 和 body 的开闭及正文文字。内置双模式模板还排除题头、导航、来源折叠区和页脚，并检查未替换的模板字段。简介占位或边界错误计为报告校验失败。静态校验不执行脚本，也不判断 CSS 可见性或内容质量。整个 Worker 仍受调用方传入的总 deadline 限制。截图失败记录 `image_error`，HTML 仍可进入 `RENDERED`。
 
 任务参数 `report_inspection` 默认关闭，开启后向同一 Agent 提供检查工具；`REPORT_REVIEW` 仅影响未显式指定 review 的独立 PiRunner，不覆盖任务开关。检查工具检查来源 ID 与布局，并返回转述、元叙述、正文作者姓名和明显重复句段的候选位置（章节、DOM 路径、来源 ID、重复的前一位置）。内容检测只覆盖表层模式与至少 24 字的相同句段，跳过题头来源、导航、简介与来源说明；作者姓名按输入的 uploader 精确匹配，别称、同义重复及图文语义重复由当前 Agent 在原有集中修订中判断。必要归属可能命中，检查器不删词、不作语义通过判定；仍返回 `semantic_review: not_performed`、`visual_quality: not_scored`，不保证模型调用、修复或质量提升。
 
