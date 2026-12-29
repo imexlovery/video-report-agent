@@ -837,3 +837,11 @@ def test_deadline_skips_optional_layout_and_polish(tmp_path, monkeypatch):
     s.run(T, check_layout=True)
     assert len(calls) == 1
     assert (s.output / "final.txt").read_text() == draft
+
+
+def test_disabled_illustration_does_not_reserve_layout_budget(tmp_path):
+    draft = START + "\n" + long_blocks() + f'<p class="diagram" data-source-units="{U}">图解</p>'
+    s, calls = session(tmp_path, [draft, act("submit")], budget=2, diagrams=False)
+    s.run(T, check_layout=True)
+    assert len(calls) == 2
+    assert s.calls[-1]["name"] == "turn-2"

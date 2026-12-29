@@ -226,6 +226,8 @@ def test_hosted_backup_and_compact_trace(tmp_path, monkeypatch, status, switch):
             events[2]["recovery_action"] == "switch_model" and events[-1]["final_model"] == "backup"
         )
         assert usage.execution_statistics(run, result)["llm_calls"] == 2
+        receipt = json.loads((run / "next/receipt.json").read_text())
+        assert receipt["stages"][0]["turn"] == 2
 
 
 def test_nonzero_codex_and_stream_failure(monkeypatch):

@@ -2022,3 +2022,10 @@ def test_light_comparison_metrics_and_steps_keep_the_reading_order(tmp_path, mov
                 )
                 assert rows == ([1, 1, 4] if width >= 680 else [2, 3, 4])
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_transcript_rejects_zero_sample_before_opening_path(tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        main(["--transcript", str(tmp_path / "unused"), "--sample-seconds", "0",
+              "--output", str(tmp_path / "out")])
+    assert "采样参数仅供直读使用" in capsys.readouterr().err
