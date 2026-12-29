@@ -16,9 +16,8 @@ from pathlib import Path
 
 RUN_TIMEOUT_SECONDS = 20 * 60
 TERMINAL = {"RENDERED", "TRANSCRIPT_READY", "FAILED", "CANCELLED"}
-TEXT_FILES = (
+TRANSCRIPT_FILES = (
     "asr.json",
-    "asr-task.json",
     "bilibili-subtitles.json",
     "youtube-subtitles.json",
     "douyin-subtitles.json",
@@ -31,6 +30,10 @@ TEXT_FILES = (
     "subtitle-ocr-events.jsonl",
     "subtitle-ocr-frame-candidates.jsonl",
     "download/source.info.json",
+)
+TEXT_FILES = (
+    *TRANSCRIPT_FILES,
+    "asr-task.json",
     "source-context.json",
     "term-review.json",
     "transcript.corrected.md",
@@ -449,6 +452,17 @@ class Store:
                 "SELECT * FROM cache_entries WHERE kind=? AND cache_key=?", (kind, key)
             ).fetchone()
             return dict(row) if row else None
+
+    def invalidate_corrupt_cache(self, row):
+        """Only discard the exact READY record that failed validation."""
+        with self.transaction() as db:
+            db.execute(
+                "UPDATE cache_entries SET state='FAILED',error='Invalid payload',updated_at=? "
+                "WHERE kind=? AND cache_key=? AND state='READY' AND producer_run IS ? "
+                "AND execution_id IS ? AND payload_json IS ?",
+                (time.time(), row["kind"], row["cache_key"], row["producer_run"],
+                 row["execution_id"], row["payload_json"]),
+            )
 
     def invalidate_media(self, kind, key, producer, execution):
         with self.transaction() as db:

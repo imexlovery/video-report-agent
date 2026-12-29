@@ -41,6 +41,7 @@ from .reuse import (
     reuse_asr,
     reuse_download,
     reuse_transcript,
+    transcript_documents,
     valid_asr_payload,
     validated_transcript,
 )
@@ -54,7 +55,7 @@ from .source_access import (
 )
 from .storage import CacheProductionFailed, Store
 from .style_edit import STYLE_DOCUMENTS, edit_report, recover_interrupted_style
-from .term_correction import TERM_DOCUMENTS, search_config
+from .term_correction import search_config
 from .trace import RunTrace
 from .transcript import build_transcript
 from .transcript_foundation import parse_roi
@@ -659,12 +660,12 @@ def generate(
                         input={"audio": audio.path.name},
                     ) as detail:
                         asr_key = cache_key("asr", metadata)
-                        asr_claim, _ = acquire_cache(store, "asr", asr_key, run, execution_id)
-                        asr_source = (
-                            reuse_asr(run, metadata, database_path=store.path)
-                            if asr_claim == "READY"
-                            else None
-                        )
+                        asr_source = None
+                        while asr_source is None:
+                            claim, _ = acquire_cache(store, "asr", asr_key, run, execution_id)
+                            if claim == "PRODUCE":
+                                break
+                            asr_source = reuse_asr(run, metadata, database_path=store.path)
                         status["asr_reused_from"] = asr_source
                         if asr_source is None:
                             status["asr_performed"] = True
@@ -748,9 +749,7 @@ def generate(
                         transcript_key,
                         run.name,
                         execution_id,
-                        {"documents": {
-                            k: v for k, v in documents.items() if k not in TERM_DOCUMENTS},
-                         "metadata": metadata},
+                        {"documents": transcript_documents(documents), "metadata": metadata},
                     )
                 detail.update(
                     output={

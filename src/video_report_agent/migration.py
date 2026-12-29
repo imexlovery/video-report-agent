@@ -4,7 +4,7 @@ import json
 import time
 from pathlib import Path
 
-from .reuse import cache_key, valid_asr_payload, validated_transcript
+from .reuse import cache_key, transcript_documents, valid_asr_payload, validated_transcript
 from .storage import TERMINAL, TEXT_FILES, Store, encode
 
 
@@ -155,7 +155,11 @@ def import_run(store: Store, source: Path, *, workspace=None):
             asr = read_json(source / "asr.json")
             for kind, valid, payload in (
                 ("asr", valid_asr_payload(asr), {"asr": asr}),
-                ("transcript", bool(validated), {"documents": documents, "metadata": metadata}),
+                (
+                    "transcript",
+                    bool(validated),
+                    {"documents": transcript_documents(documents), "metadata": metadata},
+                ),
                 (
                     "download",
                     bool(media) and bool(documents.get("download/source.info.json")),

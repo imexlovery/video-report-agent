@@ -9,7 +9,7 @@ from storage_fixtures import import_fixtures
 
 from video_report_agent import pi as pi_module
 from video_report_agent import pipeline
-from video_report_agent.asr import DEFAULT_ASR_MODEL, normalize_asr_segments
+from video_report_agent.asr import DEFAULT_ASR_MODEL, AsrRun, normalize_asr_segments
 from video_report_agent.ingest import validate_bilibili_url
 from video_report_agent.retention import cleanup_media
 from video_report_agent.reuse import reuse_download, reuse_transcript, validated_asr
@@ -587,3 +587,99 @@ def test_visual_preparation_runs_after_transcript_reuse(
                 validate_bilibili_url(URL), following, request_subtitles=False, audio_only=True
             )
             assert media is None, "Video-only visual input must never become an ASR media cache"
+
+
+@pytest.mark.parametrize("bad", ['{"asr":{"segments":[]}}', '{}', 'broken', 'null'])
+def test_invalid_ready_asr_is_reclaimed_before_transcription(completed, monkeypatch, bad):
+    previous, metadata = completed
+    (previous / "canonical-transcript.jsonl").unlink()
+    run = pipeline.create_run(previous.parent, URL, transcript_only=True)
+    store = import_fixtures(run.parent)
+    key = pipeline.cache_key("asr", metadata)
+    with store.transaction() as db:
+        assert db.execute(
+            "UPDATE cache_entries SET payload_json=? WHERE kind='asr' AND cache_key=?",
+            (bad, key),
+        ).rowcount == 1
+    calls = []
+
+    def transcribe(*args, **kwargs):
+        row = store.cache("asr", key)
+        calls.append((row["state"], row["producer_run"], row["execution_id"]))
+        raw = [{"start": 0, "end": 1, "text": "fresh text"}]
+        return AsrRun("test", DEFAULT_ASR_MODEL, "zh", 10,
+                      normalize_asr_segments(raw).segments, {"segments": raw})
+
+    monkeypatch.setattr(pipeline, "transcribe_audio", transcribe)
+    monkeypatch.setattr(
+        pipeline, "extract_audio",
+        lambda media, output: SimpleNamespace(
+            path=output, probe=SimpleNamespace(duration_ms=1000)
+        ),
+    )
+    status = pipeline.generate(run)
+    assert calls == [("PROCESSING", run.name, store.run(run.name)["execution_id"])]
+    assert status["state"] == "TRANSCRIPT_READY"
+    row = store.cache("asr", key)
+    assert row["state"] == "READY"
+    assert json.loads(row["payload_json"])["asr"]["segments"][0]["text"] == "fresh text"
+    assert "fresh text" in store.documents(run.name)["transcript.md"]
+
+
+@pytest.mark.parametrize("field", ["manifest", "artifacts"])
+def test_import_skips_malformed_transcript_manifest(completed, field):
+    previous, _ = completed
+    manifest = previous / "transcript-manifest.json"
+    data = json.loads(manifest.read_text())
+    pipeline.write_json(manifest, [] if field == "manifest" else {**data, "artifacts": []})
+    store = import_fixtures(previous.parent)
+    with store.read() as db:
+        assert db.execute("SELECT 1 FROM cache_entries WHERE kind='transcript'").fetchone() is None
+        assert db.execute("SELECT 1 FROM cache_entries WHERE kind='asr'").fetchone()
+
+
+def test_transcript_cache_excludes_per_run_documents_on_import_and_reuse(completed):
+    previous, metadata = completed
+    private = {
+        "term-review.json": "{}",
+        "source-context.json": "{}",
+        "transcript.corrected.md": "old corrections",
+    }
+    for name, value in private.items():
+        (previous / name).write_text(value)
+    store = import_fixtures(previous.parent)
+    key = pipeline.cache_key("transcript", metadata)
+    payload = json.loads(store.cache("transcript", key)["payload_json"])
+    assert private.items() <= store.documents(previous.name).items()
+    assert private.keys().isdisjoint(payload["documents"])
+
+
+def test_legacy_transcript_cache_never_exports_run_specific_documents(completed):
+    previous, metadata = completed
+    run = pipeline.create_run(previous.parent, URL)
+    store = import_fixtures(run.parent)
+    key = pipeline.cache_key("transcript", metadata)
+    payload = json.loads(store.cache("transcript", key)["payload_json"])
+    preparation = "source-preparation.json"
+    store.document(run.name, preparation, "current")
+    payload["documents"].update({
+        preparation: "old",
+        "term-review.json": "{}",
+        "source-context.json": "{}",
+        "transcript.corrected.md": "old corrections",
+        "asr-task.json": "{}",
+        "visual/observations.jsonl": "{}",
+    })
+    with store.transaction() as db:
+        db.execute(
+            "UPDATE cache_entries SET payload_json=? WHERE kind='transcript' AND cache_key=?",
+            (json.dumps(payload), key),
+        )
+    assert sql_reuse_transcript(run, metadata) == previous.name
+    documents = store.documents(run.name)
+    assert documents[preparation] == "current"
+    assert not (run / preparation).exists()
+    for name in ("term-review.json", "source-context.json", "transcript.corrected.md",
+                 "asr-task.json", "visual/observations.jsonl"):
+        assert name not in documents and not (run / name).exists()
+    assert "hello" in (run / "transcript.md").read_text()
