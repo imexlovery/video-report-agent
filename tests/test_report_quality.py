@@ -119,6 +119,7 @@ def test_blind_sample_includes_endpoints_and_excludes_headings():
 def test_full_judge_and_radar_offline(tmp_path, monkeypatch):
     def fake(command, **kwargs):
         payload = json.loads(kwargs["input"])
+        judge.save(tmp_path / "receipt.json", dict(model="fake", stop_reason="stop"))
         assert set(payload["schema"]["required"]) == {"findings", "ratings", "passages"}
         judge.save(
             tmp_path / "answer.json",
@@ -163,6 +164,9 @@ def test_full_judge_and_radar_offline(tmp_path, monkeypatch):
         page.goto((tmp_path / "index.html").as_uri())
         assert page.locator(".radar table tr.selected b").all_inner_texts() == ["4.00", "—"]
         assert page.locator(".radar svg polygon").count() == 6
+        page.evaluate("rows[0].reviews[0].quality.version=1; draw()")
+        assert page.locator(".radar table tr.selected b").all_inner_texts()[0] == "—"
+        page.evaluate("rows[0].reviews[0].quality.version=2; draw()")
         assert page.locator(".scale-control strong").inner_text() == "2.5–5.5 分"
         page.get_by_text("完整刻度", exact=True).click()
         assert page.locator(".scale-control strong").inner_text() == "0–6 分"

@@ -382,9 +382,13 @@ def test_browser_offline_filter_pair_and_untrusted_html(tmp_path):
     run(root, "c", route="second", inputs=dict(video="only"), status="failed", case="missing")
     guide = tmp_path / "guide.json"
     danger = "</script><script>window.attack=1</script>"
+    (root / "audit/test").mkdir(parents=True)
+    (root / "audit/test/notes.txt").write_text("合成")
+    control = dict(title="空对照", axis="对照", expected="x", rounds=[])
     save(
         guide,
-        dict(title=danger, routes={"text": "转写", "second": "直看"}, cases={"sample": danger}),
+        dict(title=danger, audit=dict(test=dict(controls=[control])),
+             routes={"text": "转写", "second": "直看"}, cases={"sample": danger}),
     )
     assert main(["summarize", str(root), "--guide", str(guide), "--output", str(out)]) == 0
     assert danger not in (out / "index.html").read_text()
@@ -401,6 +405,8 @@ def test_browser_offline_filter_pair_and_untrusted_html(tmp_path):
             page.goto((out / "index.html").as_uri())
             assert page.locator("h1").inner_text() == danger
             assert not page.evaluate("window.attack")
+            assert "未复判" in page.locator("#controls").text_content()
+            assert "符合" not in page.locator("#controls").text_content()
             assert "+100" in page.locator("#paired").inner_text()
             page.select_option("#left", "S02")
             page.select_option("#right", "S01")
@@ -418,3 +424,47 @@ def test_browser_offline_filter_pair_and_untrusted_html(tmp_path):
             assert not errors
             page.close()
         browser.close()
+
+
+@pytest.mark.parametrize("field", ["model", "stop_reason"])
+def test_unidentified_or_unfinished_judge_is_not_a_comparable_pair(field):
+    row = sample("a", [1, 3])
+    for r in row["reviews"]:
+        del r["receipt"][field]
+    assert reliability([row])["axes"]["style"]["pairs"] == 0
+
+
+def test_broken_prior_attempt_cannot_report_partial_usage(tmp_path):
+    root = tmp_path.resolve()
+    run(root, attempt=2)
+    path = log(root, "a-0.jsonl", [turn()])
+    with path.open("a") as stream:
+        stream.write("{")
+    log(root, "a-1.jsonl", [turn()])
+    row, = analyze(root, {}, [])["rows"]
+    assert row["metrics"]["total"] is None
+    assert row["attempts"][-1]["tokens"]["total"] == 115
+
+
+@pytest.mark.parametrize("html", ["<title>失败</title>", "error", "<h1>空壳</h1><p></p>"])
+def test_non_article_is_not_eligible(tmp_path, html):
+    root = tmp_path.resolve()
+    (run(root) / "report.html").write_text(html)
+    row, = analyze(root, {}, [])["rows"]
+    assert not row["eligible"]
+
+
+def test_guide_does_not_overlap_export_and_requires_valid_sections(tmp_path):
+    root = tmp_path / "source"
+    run(root)
+    dest = tmp_path / "snapshot"
+    args = ["summarize", str(root), "--output", str(dest)]
+    assert main(args) == 0
+    nested = dest / "index.html"
+    save(nested, {"title": "保留"})
+    assert main([*args, "--guide", str(nested), "--refresh"]) == 2
+    assert json.loads(nested.read_text()) == {"title": "保留"}
+    guide = tmp_path / "guide.json"
+    for invalid in (dict(focus=None), dict(history=[])):
+        save(guide, invalid)
+        assert main([*args, "--guide", str(guide), "--refresh"]) == 2

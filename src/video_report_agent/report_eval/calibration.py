@@ -52,15 +52,15 @@ def outcome(row, review, test):
     return status
 
 
-def complete_review(row, review):
+def complete_review(row, review, *, stability_only=False):
     """Reject partial or ambiguously numbered saved reviews on re-export."""
     rounds = [item.get("round") for item in row["reviews"]]
     if row.get("expected_rounds", len(rounds)) != len(rounds):
         return False
     if any(type(n) is not int for n in rounds) or sorted(rounds) != list(range(1, len(rounds) + 1)):
         return False
-    if row["scope"] != "full":
-        return True
+    if row.get("scope") != "full":
+        return stability_only or "scope" in row
     receipt = review.get("receipt") or {}
     if receipt.get("status") != "validated" or receipt.get("stop_reason", "stop") != "stop":
         return False
@@ -69,6 +69,9 @@ def complete_review(row, review):
         reader.get("status") != "validated" or reader.get("stop_reason", "stop") != "stop"
     ):
         return False
+    if stability_only and "titles" not in row:
+        # Historical comparisons without an inventory can compare observed checks only.
+        return True
     keys = {item["check"] for item in review["checks"]}
     return bool(keys) and keys == set(row.get("titles", {}))
 
@@ -152,7 +155,10 @@ def stability(rows):
             continue
         first = signatures(r["reviews"][0])
         for review in r["reviews"][1:]:
-            if r.get("errors") or _finding_errors(review) or _finding_errors(r["reviews"][0]):
+            if r.get("errors") or any(
+                _finding_errors(a) or not complete_review(r, a, stability_only=True)
+                for a in (r["reviews"][0], review)
+            ):
                 excluded += 1
                 continue
             other = signatures(review)

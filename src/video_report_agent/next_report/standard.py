@@ -334,7 +334,7 @@ def _stamp(nodes, source):
         return ""
     first = min(source.units[u]["start_ms"] for u in unit_ids) // 1000
     last = (max(source.units[u]["end_ms"] for u in unit_ids) + 999) // 1000
-    hours = any(unit["end_ms"] >= 3600000 for unit in source.units.values())
+    hours = any(unit["end_ms"] > 3599000 for unit in source.units.values())
 
     def clock(seconds):
         prefix = f"{seconds // 3600:02}:" if hours else ""

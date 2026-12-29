@@ -837,3 +837,14 @@ def test_deadline_skips_optional_layout_and_polish(tmp_path, monkeypatch):
     s.run(T, check_layout=True)
     assert len(calls) == 1
     assert (s.output / "final.txt").read_text() == draft
+
+
+def test_rounded_hour_does_not_wrap_to_zero():
+    from types import SimpleNamespace
+    from xml.etree.ElementTree import Element
+
+    from video_report_agent.next_report.standard import _stamp
+
+    source = SimpleNamespace(header=[], units={"unit-1": dict(start_ms=3590000, end_ms=3599500)})
+    label = _stamp([Element("p", {"data-source-units": "unit-1"})], source)
+    assert "00:59:50–01:00:00" in label

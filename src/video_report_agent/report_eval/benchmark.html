@@ -264,7 +264,7 @@ function calibration(){
       const match=c.rounds.every(r=>(r.pick.length===2?"平局":r.pick[0])===c.expected);
       return [esc(c.title)+muted(c.source+" · 行 "+c.rounds.map(r=>n(r.line)).join("、")),esc(c.axis),c.order,
         c.rounds.map(r=>esc(r.order.join(" / "))+" → "+(r.pick.length>1?"平局":esc(r.pick[0]))).join("<br>"),
-        esc(c.expected),c.result+(match?" · 符合":" · <span class='warn'>偏离预期</span>")]
+        esc(c.expected),c.result+(!c.rounds.length?"":match?" · 符合":" · <span class='warn'>偏离预期</span>")]
     }))}`;
   }
   $("histories").innerHTML=d.history.length?`<h3>历史六维复算</h3>

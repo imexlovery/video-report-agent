@@ -51,6 +51,10 @@ def history(path, guide, index):
 
 
 def analyze(root, guide, histories):
+    if not isinstance(guide.get("focus", []), list) or not isinstance(
+        guide.get("history", {}), dict
+    ) or any(not isinstance(item, dict) for item in guide.get("history", {}).values()):
+        raise ValueError("focus 应为列表，history 应按批次提供对象")
     rows = collect(root) if root else []
     if root and not rows:
         raise ValueError("没有找到 jobs 或 plus/runs 下的实验记录")
@@ -269,6 +273,8 @@ def summarize(argv):
     histories = [h.resolve() for h in args.history]
     out = args.output.resolve()
     sources = ([root] if root else []) + histories
+    if args.guide:
+        sources.append(args.guide.resolve())
     if any(out.is_relative_to(s) or s.is_relative_to(out) for s in sources):
         raise ValueError("输出目录与输入目录不能重叠")
     guide = record(args.guide.resolve()) if args.guide else {}

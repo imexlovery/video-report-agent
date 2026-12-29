@@ -271,6 +271,13 @@ def validate(f, req, groups):
             raise ValueError("来源逐字引文不匹配 " + c.id)
     if f.input_status != "unknown" and not k.startswith("video."):
         raise ValueError("仅视频检查可归因实际输入")
+    ids = {c.id for c in f.source}
+    actual = ids.intersection(req["actual"])
+    if k.startswith("video."):
+        if f.input_status == "present" and not actual:
+            raise ValueError("缺少实际输入依据")
+        if not req["actual"] and f.input_status != "unknown":
+            raise ValueError("无法核实原生输入")
     if f.status == "review":
         return
     visual = k.startswith("visual.")
@@ -283,16 +290,10 @@ def validate(f, req, groups):
     if not f.block and not visual and (f.status == "fail" or k.startswith(SOURCE)):
         if not (f.status == "fail" and k.startswith(("video.", "coverage."))):
             raise ValueError("缺少正文定位")
-    ids = {c.id for c in f.source}
-    actual = ids.intersection(req["actual"])
     if k.startswith("video."):
         refs = {i for i in ids if i.startswith("ref:")}
         if not refs or not refs.issubset(groups[k[6:]]):
             raise ValueError("缺少共同视频依据")
-        if f.input_status == "present" and not actual:
-            raise ValueError("缺少实际输入依据")
-        if not req["actual"] and f.input_status != "unknown":
-            raise ValueError("无法核实原生输入")
     elif k.startswith(SOURCE) and not actual:
         raise ValueError("缺少实际输入依据")
 
