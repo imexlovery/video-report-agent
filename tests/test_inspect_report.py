@@ -177,3 +177,16 @@ def test_browser_content_locations_exclude_sources_and_include_components(tmp_pa
     duplicate = next(f for f in candidates if f["kind"] == "possible_repeated_text")
     assert duplicate["section"] == "二、结果"
     assert duplicate["previous"]["section"] == "一、测量条件"
+
+
+def test_broken_collapsed_image_is_reported_unless_hidden(tmp_path):
+    (tmp_path / "transcript.md").write_text("[unit-1 | 0–1s] 内容")
+    (tmp_path / "report.html").write_text("""<html><body>
+      <p data-source-units="unit-1">内容</p>
+      <img src="bad.png" alt="" id="collapsed">
+      <div style="display:none"><img src="bad.png" alt="" id="hidden"></div>
+      <details><summary>更多</summary><img src="bad.png" id="closed"></details>
+    </body></html>""")
+    result = inspect_report(tmp_path)
+    assert result["status"] == "checked", result
+    assert {f["id"] for f in result["findings"] if f["kind"] == "broken_image"} == {"collapsed"}

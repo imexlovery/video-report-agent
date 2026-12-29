@@ -26,8 +26,13 @@ PAGE_CHECK = r"""() => {
     }
     const box = el.getBoundingClientRect();
     const css = getComputedStyle(el);
-    if (!box.width || !box.height || css.visibility === 'hidden' ||
+    if (css.visibility === 'hidden' ||
         el.closest('details:not([open])') && !el.closest('summary')) continue;
+    if (el.tagName === 'IMG' && el.getClientRects().length &&
+        (!el.complete || el.naturalWidth === 0)) {
+      findings.push({kind:'broken_image', ...label(el)});
+    }
+    if (!box.width || !box.height) continue;
     if (box.left < -2 || box.right > innerWidth + 2) {
       findings.push({kind:'horizontal_overflow', ...label(el),
         left:Math.round(box.left), right:Math.round(box.right)});
@@ -38,9 +43,6 @@ PAGE_CHECK = r"""() => {
         (el.textContent || '').trim()) {
       findings.push({kind:'possible_vertical_clipping', ...label(el),
         clientHeight:el.clientHeight, scrollHeight:el.scrollHeight});
-    }
-    if (el.tagName === 'IMG' && (!el.complete || el.naturalWidth === 0)) {
-      findings.push({kind:'broken_image', ...label(el)});
     }
   }
   // Collect text once per reading block, including SVG labels. Skip source metadata,
