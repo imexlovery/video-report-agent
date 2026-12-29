@@ -43,7 +43,7 @@ def fetch_evidence_video(source, run: Path) -> Path:
     """Get a muxed file without replacing the ASR download or its metadata."""
     directory = run / "download"
     directory.mkdir(exist_ok=True)
-    with TemporaryDirectory(dir=directory) as staging:
+    with TemporaryDirectory(dir=directory, prefix=".evidence-") as staging:
         media = download_bilibili_video(source, Path(staging))
         return media.media_path.replace(directory / ("visual" + media.media_path.suffix))
 

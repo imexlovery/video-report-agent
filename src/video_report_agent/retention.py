@@ -127,8 +127,11 @@ def cleanup_media(root: Path, *, database_path=None, original_run_id=None) -> No
             # Keep subtitles, metadata, report assets and all diagnostic text.
             paths = [run / "audio.wav"]
             download = run / "download"
-            if not download.is_symlink():
-                paths.append(download / "visual.mp4")
+            if not run.is_symlink() and not download.is_symlink():
+                for folder in download.glob(".evidence-????????"):
+                    if not folder.is_symlink() and (folder / "download").is_dir():
+                        shutil.rmtree(folder)
+                paths.extend(download / ("visual" + ext) for ext in MEDIA_SUFFIXES)
                 paths.extend(
                     path for path in download.glob("source*")
                     if path.suffix in MEDIA_SUFFIXES

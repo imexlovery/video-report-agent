@@ -341,10 +341,21 @@ def test_original_cleanup_retries_failed_unlink_without_losing_report(tmp_path, 
 def test_partial_downloads_follow_retention(tmp_path, monkeypatch, state, age, remove):
     monkeypatch.setenv("MEDIA_MAX_AGE_DAYS", "7")
     run = make_run(tmp_path, "example", state, age)
-    names = ("source.mp4.part", "source.m4a.part-Frag15", "source.mp4.ytdl")
+    staging = run / "download/.evidence-12345678/download"
+    staging.mkdir(parents=True)
+    (staging / "source.mp4.part").touch()
+    keep = run / "download/user-notes"
+    keep.mkdir()
+    (keep / "notes.txt").touch()
+    (run / "download/.evidence-link").symlink_to(keep, target_is_directory=True)
+    names = ("source.mp4.part", "source.m4a.part-Frag15", "source.mp4.ytdl",
+             "visual.webm", "visual.mkv")
     for name in names:
         (run / "download" / name).touch()
     cleanup_media(tmp_path)
+    assert staging.parent.exists() != remove
+    assert (keep / "notes.txt").exists()
+    assert (run / "download/visual.info.json").exists()
     for name in names:
         assert (run / "download" / name).exists() != remove
     assert (run / "download/source.zh.srt").exists()
