@@ -594,6 +594,14 @@ def test_abort_crosses_isolation_boundary(tmp_path, monkeypatch, missing):
 
 
 @pytest.mark.parametrize("event,category", [
+    ([{"type": "error", "code": "server_error"},
+      {"type": "response.incomplete", "response": {
+          "model": "gpt-6.2-sol", "status": "incomplete",
+          "incomplete_details": {"reason": "content_filter"}}}], "output_content_rejected"),
+    ([{"type": "response.refusal.done"},
+      {"type": "response.failed", "response": {
+          "model": "gpt-6.2-sol", "status": "failed", "error": {"code": "server_error"}}}],
+     "output_content_rejected"),
     ({"type": "response.refusal.done"}, "output_content_rejected"),
     ({"type": "response.content_part.added", "part": {"type": "refusal"}},
      "output_content_rejected"),
@@ -617,7 +625,8 @@ def test_refusal_cannot_become_a_draft_or_retry(tmp_path, monkeypatch, event, ca
 
     async def send(self, request, **kwargs):
         sent.append(json.loads(request.content)["model"])
-        stream = httpx.ByteStream(f"data: {json.dumps(event)}\n\n".encode())
+        events = event if isinstance(event, list) else [event]
+        stream = httpx.ByteStream("".join(f"data: {json.dumps(e)}\n\n" for e in events).encode())
         return httpx.Response(200, request=request, stream=stream)
 
     monkeypatch.setattr(httpx.AsyncClient, "send", send)

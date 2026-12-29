@@ -72,7 +72,7 @@ class SocketRejection(ValueError):
 
 def failure(exc, result, *, stream_failure=None):
     status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
-    reason = stream_failure or (result or {}).get("failure")
+    reason = (result or {}).get("failure") or stream_failure
     if isinstance(exc, SocketRejection):
         status, reason = exc.status, exc.code
     code = reason if reason in PROVIDER_CODES else None

@@ -348,7 +348,9 @@ class Session:
             with self._io:
                 record_result(record, self.provider, result)
             stream_failure = record.get("response_stream", {}).get("stream_failure")
-            if stream_failure:
+            if stream_failure and (
+                not result.get("failure") or result["failure"] in attempts.TRANSIENT
+            ):
                 result = dict(result, failure=stream_failure)
             if client and result["status"] == "completed" and not result.get("failure"):
                 try:
