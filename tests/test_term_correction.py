@@ -428,3 +428,16 @@ def test_extension_search_fetch_and_tools_with_fake_http(workspace, fixture):
     result = subprocess.run([node, str(harness)], env=env, capture_output=True, text=True,
                             timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("description,expected", [
+    ("本次简介", "本次简介"), ("  ", "薄肌、训练与健康"), (42, "薄肌、训练与健康"),
+])
+def test_staged_and_local_term_evidence_match(workspace, description, expected):
+    from video_report_agent.task_container import stage_inputs
+
+    metadata = {"description": description, "term_correction": True}
+    (workspace / "input.json").write_text(json.dumps(metadata))
+    for location in [workspace, stage_inputs(workspace)]:
+        prepare_term_correction(location, json.loads((location / "input.json").read_text()))
+        assert json.loads((location / SOURCE_CONTEXT).read_text())["description"] == expected

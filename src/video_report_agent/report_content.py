@@ -13,6 +13,11 @@ VIDEO_DESCRIPTION_START = "<!-- VIDEO_DESCRIPTION_START -->"
 VIDEO_DESCRIPTION_END = "<!-- VIDEO_DESCRIPTION_END -->"
 
 
+def video_description(metadata: object) -> str | None:
+    description = metadata.get("description") if isinstance(metadata, dict) else None
+    return description if isinstance(description, str) and description.strip() else None
+
+
 def _read_video_description(run_dir: Path) -> str | None:
     for metadata_path in (run_dir / "input.json", run_dir / "download" / "source.info.json"):
         if not metadata_path.is_file():
@@ -21,8 +26,7 @@ def _read_video_description(run_dir: Path) -> str | None:
             metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
             raise ValueError(f"Invalid JSON in {metadata_path}") from exc
-        description = metadata.get("description") if isinstance(metadata, dict) else None
-        if isinstance(description, str) and description.strip():
+        if description := video_description(metadata):
             return description
     return None
 

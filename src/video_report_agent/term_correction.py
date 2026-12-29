@@ -9,6 +9,9 @@ import re
 import time
 from pathlib import Path
 
+from .report_content import video_description
+from .run_files import write_json
+
 SOURCE_CONTEXT = "source-context.json"
 TERM_REVIEW = "term-review.json"
 CORRECTED_TRANSCRIPT = "transcript.corrected.md"
@@ -33,12 +36,6 @@ def search_config(provider=None, model=None):
 
 def _read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-def _write_json(path, value):
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
-    temporary.replace(path)
 
 
 def _units(workspace):
@@ -85,13 +82,13 @@ def prepare_term_correction(workspace: Path, metadata: dict):
     context = {
         "title": metadata.get("title") or info.get("title") or "",
         "uploader": metadata.get("uploader") or info.get("uploader") or "",
-        "description": info.get("description") or metadata.get("description") or "",
+        "description": video_description(metadata) or video_description(info) or "",
         "url": metadata.get("url") or info.get("webpage_url") or "",
     }
-    _write_json(workspace / SOURCE_CONTEXT, context)
+    write_json(workspace / SOURCE_CONTEXT, context)
     review_path = workspace / TERM_REVIEW
     if not review_path.exists():
-        _write_json(review_path, {"version": 1, "lookups": [], "entries": []})
+        write_json(review_path, {"version": 1, "lookups": [], "entries": []})
     review = _read_json(review_path)
     (workspace / CORRECTED_TRANSCRIPT).write_text(
         _render_corrected(workspace, review["entries"]), encoding="utf-8"
@@ -127,7 +124,7 @@ def start_lookup(workspace: Path, query: str, unit_ids: list[str]):
         "sources": [],
     }
     review["lookups"].append(lookup)
-    _write_json(workspace / TERM_REVIEW, review)
+    write_json(workspace / TERM_REVIEW, review)
     return lookup
 
 
@@ -142,7 +139,7 @@ def start_fetch(workspace: Path, source_id: str):
                 result.update(operation="fetch", url=source["url"], parent_source_id=source_id)
                 review = _read_json(workspace / TERM_REVIEW)
                 review["lookups"][-1] = result
-                _write_json(workspace / TERM_REVIEW, review)
+                write_json(workspace / TERM_REVIEW, review)
                 return result
     raise ValueError("Fetch requires a source ID already returned in this run")
 
@@ -167,7 +164,7 @@ def finish_lookup(workspace: Path, lookup_id: str, result: dict):
         for index, source in enumerate(result.get("sources", []), 1)
         if source.get("url")
     ]
-    _write_json(workspace / TERM_REVIEW, review)
+    write_json(workspace / TERM_REVIEW, review)
     return lookup
 
 
@@ -220,7 +217,7 @@ def record_term_review(workspace: Path, entries: list[dict]):
     combined = review["entries"] + checked
     corrected = _render_corrected(workspace, combined)
     review["entries"] = combined
-    _write_json(workspace / TERM_REVIEW, review)
+    write_json(workspace / TERM_REVIEW, review)
     (workspace / CORRECTED_TRANSCRIPT).write_text(corrected, encoding="utf-8")
     latest = list(_latest_entries(combined))
     return {

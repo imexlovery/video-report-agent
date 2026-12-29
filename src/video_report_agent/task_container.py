@@ -36,7 +36,7 @@ def stage_inputs(run: Path) -> Path:
                 "url", "video_id", "report_mode", "diagrams", "term_correction",
                 "diagram_model_selection", "report_inspection", "style_edit",
                 "search_provider", "search_model",
-                "title", "uploader", "visual_enhancement",
+                "title", "uploader", "attribution", "visual_enhancement",
             )
              if key in metadata},
             ensure_ascii=False,

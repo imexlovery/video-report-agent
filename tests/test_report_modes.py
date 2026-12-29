@@ -124,3 +124,29 @@ def test_packaged_brief_never_falls_back_to_standard(tmp_path, monkeypatch):
     with pytest.raises(PiError, match="Selected template is missing"):
         asyncio.run(PiRunner(isolation="local").run(run))
     assert not (run / "assets/report-template.html").exists()
+
+
+def test_transcribe_does_not_require_drawing_configuration(tmp_path, monkeypatch):
+    monkeypatch.setenv("DIAGRAM_PROVIDER", "fixture")
+    monkeypatch.delenv("DIAGRAM_MODEL", raising=False)
+    run = create_run(tmp_path, "BV1aTtb6uE7d", transcript_only=True)
+    data = json.loads((run / "input.json").read_text())
+    assert data["diagrams"] is False and "diagram_model_selection" not in data
+    with pytest.raises(ValueError, match="绘图模型"):
+        create_run(tmp_path, "BV1aTtb6uE7d")
+
+
+@pytest.mark.parametrize("kind", ["none", "empty", "file"])
+def test_subtitle_input_name_matches_export(tmp_path, kind):
+    options = {}
+    if kind == "file":
+        path = tmp_path / "source.srt"
+        path.write_text("合成字幕")
+        options = {"subtitle_file": path}
+    elif kind == "empty":
+        options = {"subtitle_content": "", "subtitle_name": "imported.vtt"}
+    run = create_run(tmp_path, "BV1aTtb6uE7d", transcript_only=True, **options)
+    name = json.loads((run / "input.json").read_text())["subtitle_file"]
+    assert name == {"file": "subtitle.srt", "empty": "subtitle.vtt", "none": None}[kind]
+    if name:
+        assert (run / name).read_text() == ("合成字幕" if kind == "file" else "")

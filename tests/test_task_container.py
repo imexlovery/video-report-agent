@@ -1052,3 +1052,13 @@ sys.exit(container.main())
     assert receipt["video_budget"]["turns_used"] == 1
     assert "video_read" in (run / "run.trace.jsonl").read_text()
     assert not list(run.glob(".next-job*"))
+
+
+def test_staged_attribution_does_not_expose_private_metadata(tmp_path):
+    (tmp_path / "transcript.md").write_text("synthetic")
+    attribution = "示例平台；作者；《合成标题》；https://example.org/source"
+    (tmp_path / "input.json").write_text(json.dumps({
+        "attribution": attribution, "private": "local-only",
+    }))
+    stage = task_container.stage_inputs(tmp_path)
+    assert json.loads((stage / "input.json").read_text()) == {"attribution": attribution}

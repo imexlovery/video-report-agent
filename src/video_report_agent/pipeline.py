@@ -44,6 +44,7 @@ from .reuse import (
     valid_asr_payload,
     validated_transcript,
 )
+from .run_files import write_json
 from .source_access import (
     download_preview,
     download_source_audio,
@@ -68,12 +69,6 @@ from .visual import (
 from .youtube_subtitles import fetch_youtube_subtitles
 
 SOURCE_FIELDS = ("title", "description", "uploader", "attribution", "duration_ms", "preview")
-
-
-def write_json(path: Path, data: dict) -> None:
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2))
-    temporary.replace(path)
 
 
 def create_run(
@@ -268,9 +263,10 @@ def create_run(
                 raise ValueError("Next 独立文风校订仅适用于 agent 精读")
             native["next_runtime"]["style_edit"] = True
         diagrams = style_edit = False
-    diagrams = diagrams and report_mode != "brief"
+    diagrams = diagrams and not transcript_only and report_mode != "brief"
     drawing = diagram_model_config(diagram_model_selection) if diagrams else None
     run = root.resolve() / uuid.uuid4().hex
+    content = Path(subtitle_file).read_text() if subtitle_file else subtitle_content
     metadata = {
         **native,
         **(search_config(search_provider, search_model) if term_correction and not native else {}),
@@ -293,7 +289,10 @@ def create_run(
         **({"transcript_only": True} if transcript_only else {}),
         "ocr_mode": ocr_mode,
         "ocr_roi": ocr_roi,
-        "subtitle_file": "subtitle" + Path(subtitle_file).suffix if subtitle_file else None,
+        "subtitle_file": (
+            "subtitle" + Path(subtitle_file or subtitle_name).suffix
+            if content is not None else None
+        ),
     }
     status = {
         "run_id": run.name,
@@ -308,9 +307,6 @@ def create_run(
         snapshot = prepared_source["snapshot"]
         metadata.update({key: snapshot[key] for key in SOURCE_FIELDS if key in snapshot})
     store = Store(database_path or root / "state.sqlite3", initialize=db is None)
-    content = Path(subtitle_file).read_text() if subtitle_file else subtitle_content
-    if content is not None:
-        metadata["subtitle_file"] = "subtitle" + Path(subtitle_file or subtitle_name).suffix
     with store.transaction(db) as connection:
         if db is None:
             store.mark_writes_open(db=connection)
