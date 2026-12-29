@@ -68,3 +68,5 @@ uv run python evals/sparse-visual/compare_reports.py \
 复用现有 RPC 消费端，等待 `agent_settled` 和最终正常结束后填入原始简介、渲染 PNG，
 在 `run-status.json` 保存完整报告生成与渲染耗时、所有已返回请求的 token 和请求数。
 增强任务总量还须累加媒体获取、抽帧和描述阶段的耗时与用量。
+
+重放从基线目录复制已声明的 Pi 扩展及绘图说明，凭据只使用独立 Pi 配置。带命令行凭据的基线无法从脱敏回执重放。请使用独立配置重新准备基线。启动、回填、渲染或解析失败均在 run-status.json 留下失败状态。
