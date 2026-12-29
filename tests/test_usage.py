@@ -206,8 +206,8 @@ def test_qwen_tiers_include_cached_prompt(prompt, rate):
 def test_qwen38_and_unknown_pricing():
     assert usage.cny_cost(priced_message("qwen3.8-flash"))["total"] == pytest.approx(.00207)
     m = priced_message("deepseek-v4.1-flash")
-    del m["timestamp"]
-    assert usage.cny_cost(m) is None
+    assert usage.cny_cost(m)["total"] > 0
+    assert usage.cny_cost({k: v for k, v in m.items() if k != "timestamp"}) is None
     m["provider"] = "another-gateway"
     assert usage.cny_cost(m) is None
 

@@ -292,6 +292,8 @@ def test_signed_metadata_part_binding_and_credential_scope(monkeypatch, bad_wire
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as http:
         result = BilibiliSubtitles(client=http).fetch(validate_bilibili_url(URL + "?p=2"))
+    api = [r for r in requests if r.url.host == "api.bilibili.com"]
+    assert api and all("SESSDATA=test-secret" in r.headers.get("cookie", "") for r in api)
     assert ("WEB_SUBTITLE_FAILED" in result["warnings"]) == bad_wire
     assert result["cid"] == 12
     assert result["description"] == "示例简介原文"

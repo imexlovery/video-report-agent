@@ -82,9 +82,7 @@ def test_visual_change_filter_keeps_only_perceptually_changed_frames(tmp_path: P
     assert [frame.timestamp_ms for frame in retained] == [0, 1_000]
 
 
-def test_explicit_ocr_merges_repeated_samples_and_retains_provenance(
-    tmp_path: Path, monkeypatch
-) -> None:
+def sampled_video(tmp_path, monkeypatch, shape, shades):
     cv2 = pytest.importorskip("cv2")
     np = pytest.importorskip("numpy")
     video_path = tmp_path / "sample.mp4"
@@ -94,12 +92,24 @@ def test_explicit_ocr_merges_repeated_samples_and_retains_provenance(
         output_dir = kwargs["output_dir"]
         output_dir.mkdir(parents=True, exist_ok=True)
         frames = []
-        for index, value in enumerate((0, 80, 160, 240)):
+        for index, value in enumerate(shades):
             path = output_dir / f"frame-{index:06d}.jpg"
-            image = np.full((48, 96), value, dtype=np.uint8)
+            image = np.full(shape, value, dtype=np.uint8)
             assert cv2.imwrite(str(path), image)
             frames.append(SampledFrame(index * 500, path))
         return frames
+
+    monkeypatch.setattr(
+        "video_report_agent.transcript_foundation.sample_video_frames",
+        fake_sample_video_frames,
+    )
+    return video_path
+
+
+def test_explicit_ocr_merges_repeated_samples_and_retains_provenance(
+    tmp_path: Path, monkeypatch
+) -> None:
+    video_path = sampled_video(tmp_path, monkeypatch, (48, 96), (0, 80, 160, 240))
 
     class FakeOcr:
         provider = "rapidocr"
@@ -112,10 +122,6 @@ def test_explicit_ocr_merges_repeated_samples_and_retains_provenance(
                 ),
             ), self.provider, self.model)
 
-    monkeypatch.setattr(
-        "video_report_agent.transcript_foundation.sample_video_frames",
-        fake_sample_video_frames,
-    )
     events = extract_subtitle_ocr_events(
         video_path,
         "0.05,0.72,0.95,0.98",
@@ -165,19 +171,17 @@ def test_explicit_ocr_merges_repeated_samples_and_retains_provenance(
 def test_rapidocr_row_shape_is_coerced_without_combining_scores() -> None:
     from video_report_agent.transcript_foundation import normalize_ocr_result
 
-    class FakeRapidOcr:
-        def recognize(self, image_path: Path):
-            return (
-                [
-                    [
-                        [[12, 4], [80, 4], [80, 24], [12, 24]],
-                        ("RLinf", 0.91),
-                    ]
-                ],
-                [0.004],
-            )
+    output = (
+        [
+            [
+                [[12, 4], [80, 4], [80, 24], [12, 24]],
+                ("RLinf", 0.91),
+            ]
+        ],
+        [0.004],
+    )
 
-    detections = normalize_ocr_result(FakeRapidOcr().recognize(Path("frame.jpg")))
+    detections = normalize_ocr_result(output)
 
     assert detections == [
         OcrDetection(
@@ -192,15 +196,13 @@ def test_unified_rapidocr_output_maps_to_existing_detection_boundary() -> None:
     from video_report_agent.transcript_foundation import normalize_ocr_result
 
     np = pytest.importorskip("numpy")
-    class FakeRapidOcr:
-        def recognize(self, image_path: Path):
-            return SimpleNamespace(
-                boxes=np.asarray([[[12, 4], [80, 4], [80, 24], [12, 24]]]),
-                txts=("星象房",),
-                scores=(0.94,),
-            )
+    output = SimpleNamespace(
+        boxes=np.asarray([[[12, 4], [80, 4], [80, 24], [12, 24]]]),
+        txts=("星象房",),
+        scores=(0.94,),
+    )
 
-    detections = normalize_ocr_result(FakeRapidOcr().recognize(Path("frame.jpg")))
+    detections = normalize_ocr_result(output)
 
     assert detections == [
         OcrDetection(
@@ -214,11 +216,9 @@ def test_unified_rapidocr_output_maps_to_existing_detection_boundary() -> None:
 def test_unified_rapidocr_empty_output_maps_to_no_detections() -> None:
     from video_report_agent.transcript_foundation import normalize_ocr_result
 
-    class FakeRapidOcr:
-        def recognize(self, image_path: Path):
-            return SimpleNamespace(boxes=None, txts=None, scores=None)
+    output = SimpleNamespace(boxes=None, txts=None, scores=None)
 
-    assert normalize_ocr_result(FakeRapidOcr().recognize(Path("frame.jpg"))) == []
+    assert normalize_ocr_result(output) == []
 
 
 def test_rapidocr_adapter_requests_ppocrv6_small_onnxruntime(
@@ -253,21 +253,7 @@ def test_rapidocr_adapter_requests_ppocrv6_small_onnxruntime(
 
 
 def test_auto_roi_selects_a_recurring_lower_sentence_band(tmp_path: Path, monkeypatch) -> None:
-    cv2 = pytest.importorskip("cv2")
-    np = pytest.importorskip("numpy")
-    video_path = tmp_path / "sample.mp4"
-    video_path.write_bytes(b"local placeholder")
-
-    def fake_sample_video_frames(*args, **kwargs):
-        output_dir = kwargs["output_dir"]
-        output_dir.mkdir(parents=True, exist_ok=True)
-        frames = []
-        for index, value in enumerate((0, 80, 160)):
-            path = output_dir / f"frame-{index:06d}.jpg"
-            image = np.full((100, 200), value, dtype=np.uint8)
-            assert cv2.imwrite(str(path), image)
-            frames.append(SampledFrame(index * 500, path))
-        return frames
+    video_path = sampled_video(tmp_path, monkeypatch, (100, 200), (0, 80, 160))
 
     class FakeOcr:
         provider = "rapidocr"
@@ -282,10 +268,6 @@ def test_auto_roi_selects_a_recurring_lower_sentence_band(tmp_path: Path, monkey
                 ),
             ), self.provider, self.model)
 
-    monkeypatch.setattr(
-        "video_report_agent.transcript_foundation.sample_video_frames",
-        fake_sample_video_frames,
-    )
     result = detect_auto_roi(video_path, adapter=FakeOcr())
 
     assert result.status == "READY"
@@ -397,52 +379,19 @@ def test_adjacent_mixed_ocr_conflict_stays_unresolved() -> None:
     assert "UNRESOLVED" in unit.flags
 
 
-def test_single_frame_explicit_roi_high_confidence_cannot_correct_short_span() -> None:
+@pytest.mark.parametrize("roi, confidence", [
+    pytest.param("explicit", 0.95, id="explicit-high"),
+    pytest.param("explicit", 0.89, id="explicit-below-threshold"),
+    pytest.param("auto", 0.99, id="auto-high"),
+])
+def test_single_frame_cannot_correct_short_span(roi, confidence) -> None:
     asr = _event("asr", "asr-000000", "我们今天跑办程训练任务")
     ocr = _event(
         "ocr",
         "ocr-000001",
         "我们今天跑半程训练任务",
-        confidence=0.95,
-        provenance={"roi_mode": "explicit"},
-    )
-
-    unit = build_canonical_transcript(
-        video_id="demo", duration_ms=10_000, asr_events=[asr], ocr_events=[ocr]
-    ).canonical_units[0]
-
-    assert unit.canonical_text == normalize_text(asr.text)
-    assert unit.resolution == "unresolved"
-    assert "UNRESOLVED" in unit.flags
-
-
-def test_single_frame_explicit_roi_below_threshold_is_rejected() -> None:
-    asr = _event("asr", "asr-000000", "我们今天跑办程训练任务")
-    ocr = _event(
-        "ocr",
-        "ocr-000001",
-        "我们今天跑半程训练任务",
-        confidence=0.89,
-        provenance={"roi_mode": "explicit"},
-    )
-
-    unit = build_canonical_transcript(
-        video_id="demo", duration_ms=10_000, asr_events=[asr], ocr_events=[ocr]
-    ).canonical_units[0]
-
-    assert unit.canonical_text == normalize_text(asr.text)
-    assert unit.resolution == "unresolved"
-    assert "UNRESOLVED" in unit.flags
-
-
-def test_single_frame_auto_roi_remains_rejected_at_high_confidence() -> None:
-    asr = _event("asr", "asr-000000", "我们今天跑办程训练任务")
-    ocr = _event(
-        "ocr",
-        "ocr-000001",
-        "我们今天跑半程训练任务",
-        confidence=0.99,
-        provenance={"roi_mode": "auto"},
+        confidence=confidence,
+        provenance={"roi_mode": roi},
     )
 
     unit = build_canonical_transcript(
@@ -497,7 +446,6 @@ def test_cross_frame_consensus_accepts_short_multicharacter_replacements() -> No
         "consensus_support": 3,
         "consensus_unique": True,
         "consensus_eligible": True,
-        "observed_variants": ["这里是星象房月亮"],
     }
     cases = (
         ("这里是新相房月亮", "这里是星象房月亮"),
@@ -512,7 +460,7 @@ def test_cross_frame_consensus_accepts_short_multicharacter_replacements() -> No
             f"ocr-{index:06d}",
             ocr_text,
             stability=Stability(sample_count=3, distinct_frame_count=3),
-            provenance=consensus_provenance,
+            provenance={**consensus_provenance, "observed_variants": [ocr_text]},
         )
         unit = build_canonical_transcript(
             video_id=f"demo-{index}",
@@ -523,11 +471,27 @@ def test_cross_frame_consensus_accepts_short_multicharacter_replacements() -> No
 
         assert unit.canonical_text == normalize_text(ocr_text)
         assert unit.resolution == "ocr_corrected_asr"
+        assert unit.provenance["accepted_spans"]
         assert all(
             1 <= len(normalize_text(span["asr_span"])) <= 8
             and 1 <= len(normalize_text(span["candidate_span"])) <= 8
             for span in unit.provenance["accepted_spans"]
         )
+
+
+def frame_consensus(texts, start=1):
+    ids = [f"ocr-frame-{i:06d}" for i in range(start, start + len(texts))]
+    return {
+        "candidate_ids": ids,
+        "consensus_candidate_ids": ids.copy(),
+        "consensus_support": len(texts),
+        "consensus_unique": True,
+        "consensus_eligible": True,
+        "frame_candidates": [
+            {"candidate_id": candidate_id, "observed_text": text}
+            for candidate_id, text in zip(ids, texts, strict=True)
+        ],
+    }
 
 
 def test_frame_consensus_rejects_adjacent_unsafe_changes() -> None:
@@ -537,27 +501,13 @@ def test_frame_consensus_rejects_adjacent_unsafe_changes() -> None:
         "并且由干里店的商店是非常非常好的",
         "并且由干里一店的商店是非常非常好的",
     )
-    candidate_ids = [f"ocr-frame-{index:06d}" for index in range(1, 4)]
     ocr = _event(
         "ocr",
         "ocr-000001",
         frame_texts[0],
         confidence=0.95,
         stability=Stability(sample_count=3, distinct_frame_count=3),
-        provenance={
-            "candidate_ids": candidate_ids,
-            "consensus_candidate_ids": candidate_ids,
-            "consensus_support": 3,
-            "consensus_unique": True,
-            "consensus_eligible": True,
-            "frame_candidates": [
-                {
-                    "candidate_id": candidate_id,
-                    "observed_text": text,
-                }
-                for candidate_id, text in zip(candidate_ids, frame_texts, strict=True)
-            ],
-        },
+        provenance=frame_consensus(frame_texts),
     )
 
     unit = build_canonical_transcript(
@@ -577,21 +527,7 @@ def test_frame_consensus_allows_distant_unsafe_span_but_not_target_pollution() -
         "之前留的一地钱就是打算踩踩献祭的",
         "之前留的一地钱就是打算踩踩献祭的",
     )
-    candidate_ids = [f"ocr-frame-{index:06d}" for index in range(1, 4)]
-    provenance = {
-        "candidate_ids": candidate_ids,
-        "consensus_candidate_ids": candidate_ids,
-        "consensus_support": 3,
-        "consensus_unique": True,
-        "consensus_eligible": True,
-        "frame_candidates": [
-            {
-                "candidate_id": candidate_id,
-                "observed_text": text,
-            }
-            for candidate_id, text in zip(candidate_ids, frame_texts, strict=True)
-        ],
-    }
+    provenance = frame_consensus(frame_texts)
     ocr = _event(
         "ocr",
         "ocr-000001",
@@ -606,18 +542,7 @@ def test_frame_consensus_allows_distant_unsafe_span_but_not_target_pollution() -
         frame_texts[1],
         confidence=0.95,
         stability=Stability(sample_count=3, distinct_frame_count=3),
-        provenance={
-            **provenance,
-            "candidate_ids": [f"ocr-frame-{index:06d}" for index in range(4, 7)],
-            "consensus_candidate_ids": [f"ocr-frame-{index:06d}" for index in range(4, 7)],
-            "frame_candidates": [
-                {
-                    "candidate_id": f"ocr-frame-{index:06d}",
-                    "observed_text": frame_texts[1],
-                }
-                for index in range(4, 7)
-            ],
-        },
+        provenance=frame_consensus([frame_texts[1]] * 3, start=4),
     )
 
     unit = build_canonical_transcript(
@@ -634,36 +559,14 @@ def test_frame_consensus_allows_distant_unsafe_span_but_not_target_pollution() -
 
 def test_unrepeated_cjk_multicharacter_ocr_stays_unresolved() -> None:
     asr = _event("asr", "asr-000000", "并且由于礼店的商店是非常非常好的")
-    candidate_ids = [f"ocr-frame-{index:06d}" for index in range(1, 5)]
+    text = "并且由干里店的商店是非常非常好的"
     ocr = _event(
         "ocr",
         "ocr-000001",
-        "并且由干里店的商店是非常非常好的",
+        text,
         confidence=0.95,
         stability=Stability(sample_count=4, distinct_frame_count=4),
-        provenance={
-            "candidate_ids": candidate_ids,
-            "consensus_candidate_ids": candidate_ids,
-            "consensus_support": 4,
-            "consensus_unique": True,
-            "consensus_eligible": True,
-            "frame_candidates": [
-                {
-                    "candidate_id": candidate_id,
-                    "observed_text": ocr_text,
-                }
-                for candidate_id, ocr_text in zip(
-                    candidate_ids,
-                    [
-                        "并且由干里店的商店是非常非常好的",
-                        "并且由干里店的商店是非常非常好的",
-                        "并且由干里店的商店是非常非常好的",
-                        "并且由干里店的商店是非常非常好的",
-                    ],
-                    strict=True,
-                )
-            ],
-        },
+        provenance=frame_consensus([text] * 4),
     )
 
     unit = build_canonical_transcript(
@@ -756,32 +659,21 @@ def test_neighboring_unit_alignment_is_bounded_to_one_side_each() -> None:
     assert assigned["asr-000003"] == []
 
 
-def test_ocr_insertions_and_deletions_are_rejected() -> None:
+@pytest.mark.parametrize("direction, asr_text, ocr_text", [
+    pytest.param("insert", "我们使用 Rinf 进行训练", "我们使用 RLinf 进行训练", id="insert"),
+    pytest.param("delete", "所以钱得花在刀刃上", "所以钱得花在刀上", id="delete"),
+])
+def test_ocr_insertions_and_deletions_are_rejected(direction, asr_text, ocr_text) -> None:
     stable = Stability(sample_count=3, distinct_frame_count=3)
-    inserted = build_canonical_transcript(
-        video_id="insert",
+    unit = build_canonical_transcript(
+        video_id=direction,
         duration_ms=10_000,
-        asr_events=[_event("asr", "asr-000000", "我们使用 Rinf 进行训练")],
+        asr_events=[_event("asr", "asr-000000", asr_text)],
         ocr_events=[
             _event(
                 "ocr",
                 "ocr-000001",
-                "我们使用 RLinf 进行训练",
-                confidence=0.96,
-                stability=stable,
-                provenance={"roi_mode": "explicit"},
-            )
-        ],
-    ).canonical_units[0]
-    deleted = build_canonical_transcript(
-        video_id="delete",
-        duration_ms=10_000,
-        asr_events=[_event("asr", "asr-000000", "所以钱得花在刀刃上")],
-        ocr_events=[
-            _event(
-                "ocr",
-                "ocr-000001",
-                "所以钱得花在刀上",
+                ocr_text,
                 confidence=0.96,
                 stability=stable,
                 provenance={"roi_mode": "explicit"},
@@ -789,12 +681,9 @@ def test_ocr_insertions_and_deletions_are_rejected() -> None:
         ],
     ).canonical_units[0]
 
-    assert inserted.canonical_text == "我们使用 Rinf 进行训练"
-    assert inserted.resolution == "unresolved"
-    assert "UNRESOLVED" in inserted.flags
-    assert deleted.canonical_text == "所以钱得花在刀刃上"
-    assert deleted.resolution == "unresolved"
-    assert "UNRESOLVED" in deleted.flags
+    assert unit.canonical_text == asr_text
+    assert unit.resolution == "unresolved"
+    assert "UNRESOLVED" in unit.flags
 
 
 def test_agreeing_subtitle_and_ocr_are_reported_without_rewriting_asr() -> None:
@@ -889,6 +778,7 @@ def test_alignment_uses_small_jitter_but_keeps_distant_candidate_unaligned() -> 
 
     assert ALIGNMENT_JITTER_MS == 1_500
     assert result.canonical_units[0].subtitle_text == "本地字幕内容"
+    assert result.canonical_units[0].provenance["candidate_event_ids"] == ["subtitle-000001"]
     assert result.manifest.warnings == ("UNALIGNED_OPTIONAL_EVENTS:1",)
 
 
