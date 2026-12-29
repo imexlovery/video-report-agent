@@ -472,3 +472,53 @@ def test_reject_conflicting_cache_writes(short,zero):
     if not zero:
         usage["cached_input_tokens"]=0
     assert price.price(entry,usage,0) is None
+
+
+def test_free_base_rates_cannot_hide_reasoning_or_large_context_price():
+    base = dict(input=0, output=0, cache_read=0, cache_write=0)
+    rates = dict(base, reasoning=10, context_over_200k=dict(input=1, output=2))
+    entry = dict(rate_source="operator", model="mock", catalog=None,
+                 updated=None, usd_per_million=rates)
+    usage = dict(input_tokens=100, output_tokens=100, reasoning_output_tokens=100)
+    quote = price.price(entry, usage, 0)
+    assert quote is None or quote["total_usd"] == Decimal("0.001")
+    usage.update(input_tokens=200001)
+    assert price.price(entry, usage, 0) is None
+    quote = price.price(entry, dict(usage, cached_input_tokens=0), 0)
+    assert quote["context_threshold"] == 200000
+    assert quote["total_usd"] == Decimal("0.200201")
+
+
+def test_conflicting_cache_usage_does_not_invent_split():
+    from video_report_agent.report_runtime.accounting import counts
+
+    rates = dict(input=1, output=2, cache_write=3)
+    entry = dict(rate_source="operator", model="mock", catalog=None,
+                 updated=None, usd_per_million=rates)
+    usage = dict(input_tokens=100, output_tokens=10, cached_input_tokens=0,
+                 cache_write_input_tokens=5, input_tokens_details=dict(cache_write_tokens=20))
+    assert price.price(entry, usage, 0) is None
+    assert counts(usage) == dict(inputTotal=100, output=10, totalTokens=110)
+    usage["cache_write_input_tokens"] = 20
+    assert price.price(entry, usage, 0)["cache_write"] == counts(usage)["cacheWrite"] == 20
+
+
+def test_gemini_movie_without_audio_breakdown_is_unpriced(monkeypatch):
+    from video_report_agent.report_runtime.gemini import gemini
+
+    def reply(url, **kw):
+        return httpx.Response(200, request=httpx.Request("POST", url), json=dict(
+            usageMetadata=dict(promptTokenCount=12, candidatesTokenCount=5),
+            candidates=[dict(finishReason="STOP", content=dict(parts=[dict(text="ok")]))],
+        ))
+
+    monkeypatch.setattr(httpx, "post", reply)
+    monkeypatch.setenv("VREPORT_MODEL", "gemini-3.8-flash")
+    backend = gemini("mock")
+    media = [dict(inlineData=dict(mimeType="video/mp4", data="fixture"))]
+    for parts in [media, []]:
+        usage = backend("gemini-3.8-flash", "default", "request", parts, 200)["usage"]
+        assert usage["input_tokens"] == 12
+        entry = dict(rate_source="operator", model="mock", catalog=None, updated=None,
+                     usd_per_million=dict(input=1, output=2, input_audio=4))
+        assert (price.price(entry, usage, 0) is None) == bool(parts)

@@ -4,7 +4,7 @@ import time
 from decimal import Decimal
 
 from .config import CODEX, profile, quote
-from .price import price
+from .price import cache_write_count, price
 
 
 def record_result(record, provider, result):
@@ -71,7 +71,7 @@ def counts(raw):
     if not isinstance(details, dict):
         details = {}
     read = raw.get("cached_input_tokens", details.get("cached_tokens"))
-    write = raw.get("cache_write_input_tokens", details.get("cache_write_tokens", 0))
+    write = cache_write_count(raw, details)
     result = dict(totalTokens=inputs + outputs, output=outputs)
     if all(type(n) is int and n >= 0 for n in (read, write)) and read + write <= inputs:
         result.update(input=inputs - read - write, cacheRead=read, cacheWrite=write)
