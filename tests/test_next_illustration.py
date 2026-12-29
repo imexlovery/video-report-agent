@@ -1,7 +1,6 @@
 """Exercise optional Next illustration, local evidence and disclosure controls."""
 
 import json
-from xml.etree import ElementTree as ET
 
 import httpx
 import pytest
@@ -63,21 +62,23 @@ def test_brief_has_no_draw_action(tmp_path):
 @pytest.mark.parametrize(
     "svg",
     [
-        SVG.replace("<text", "<script"),
-        SVG.replace("text", "foreignObject"),
-        SVG.replace("text", "animate"),
         SVG.replace(" x=", ' style="background:url(https://bad.invalid)" x='),
         SVG.replace(" x=", ' href="https://bad.invalid" x='),
         SVG.replace(" x=", ' onload="x" x='),
         SVG.replace(" x=", ' fill="url(https://bad.invalid)" x='),
         SVG.replace("700", "NaN"),
         "<!DOCTYPE svg>" + SVG,
-        SVG.replace("text", "image"),
-        SVG.replace("text", "use"),
     ],
 )
 def test_diagram_refuses_active_markup(svg):
-    with pytest.raises((ValueError, ET.ParseError)):
+    with pytest.raises(ValueError):
+        static_svg(svg)
+
+
+@pytest.mark.parametrize("tag", ["script", "foreignObject", "animate", "image", "use"])
+def test_diagram_refuses_unsupported_nodes_alongside_visible_text(tag):
+    svg = SVG.replace("</svg>", f"<{tag}/></svg>")
+    with pytest.raises(ValueError, match="图示含不支持的元素"):
         static_svg(svg)
 
 

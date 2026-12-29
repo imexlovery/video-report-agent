@@ -50,10 +50,15 @@ def test_embedding_and_missing_position(tmp_path, reference):
     assert report.read_text() == "<html><body>forgot the diagram</body></html>"
 
 
-def test_failed_drawing_request_does_not_block_text_report(tmp_path):
+def diagram_request(tmp_path):
     diagram = tmp_path / "assets/diagram"
     diagram.mkdir(parents=True)
     (diagram / "request.json").write_text('{"source_units": ["u1"], "caption": "test"}')
+    return diagram
+
+
+def test_failed_drawing_request_does_not_block_text_report(tmp_path):
+    diagram_request(tmp_path)
     report = tmp_path / "report.html"
     report.write_text("<html><body>completed report without a diagram</body></html>")
     embed_diagram(report, tmp_path)
@@ -64,9 +69,7 @@ def test_failed_drawing_request_does_not_block_text_report(tmp_path):
     ("```", "svg"), ("```", "SVG"), ("```", ""), ("````", "svg"), ("~~~", "svg"),
 ])
 def test_fenced_svg_embeds_and_retains_validation(tmp_path, fence, language, caplog):
-    diagram = tmp_path / "assets/diagram"
-    diagram.mkdir(parents=True)
-    (diagram / "request.json").write_text('{"source_units": ["u1"], "caption": "test"}')
+    diagram = diagram_request(tmp_path)
     report = tmp_path / "report.html"
     report.write_text(f"<html><body>{PLACEHOLDER}</body></html>")
     (diagram / "diagram.svg").write_text(f"{fence}{language}\n{SVG}\n{fence}")
@@ -83,9 +86,7 @@ def test_fenced_svg_embeds_and_retains_validation(tmp_path, fence, language, cap
 
 
 def test_valid_drawing_embeds_in_packaged_report_template(tmp_path):
-    diagram = tmp_path / "assets/diagram"
-    diagram.mkdir(parents=True)
-    (diagram / "request.json").write_text('{"source_units": ["u1"], "caption": "test"}')
+    diagram = diagram_request(tmp_path)
     (diagram / "diagram.svg").write_text(SVG)
     template = (SKILL / "assets/report-template.html").read_text()
     assert template.count("{{BODY}}") == 1
@@ -131,9 +132,7 @@ def test_unusable_drawing_removes_placeholder_and_keeps_report(tmp_path, problem
     '<path fill="url(https://example.test/a.svg#x)"/>',
 ])
 def test_svg_cannot_load_resources_or_change_the_report(tmp_path, element):
-    diagram = tmp_path / "assets/diagram"
-    diagram.mkdir(parents=True)
-    (diagram / "request.json").write_text('{"source_units": ["u1"], "caption": "test"}')
+    diagram = diagram_request(tmp_path)
     (diagram / "diagram.svg").write_text(SVG.replace("</svg>", element + "</svg>"))
     report = tmp_path / "report.html"
     report.write_text(f"<html><body>before{PLACEHOLDER}after</body></html>")
@@ -143,9 +142,7 @@ def test_svg_cannot_load_resources_or_change_the_report(tmp_path, element):
 
 @pytest.mark.parametrize("mode", ["standard", "brief"])
 def test_inspection_previews_embedded_diagram_without_rewriting_parent(tmp_path, mode):
-    diagram = tmp_path / "assets/diagram"
-    diagram.mkdir(parents=True)
-    (diagram / "request.json").write_text('{"source_units": ["u1"], "caption": "test"}')
+    diagram = diagram_request(tmp_path)
     (diagram / "diagram.svg").write_text(SVG)
     (tmp_path / "transcript.md").write_text("[u1 | 0–1s] source")
     report = tmp_path / "report.html"
@@ -164,9 +161,7 @@ def test_inspection_previews_embedded_diagram_without_rewriting_parent(tmp_path,
 
 @pytest.mark.parametrize("problem", ["missing_svg", "script_position"])
 def test_inspection_previews_report_without_failed_drawing(tmp_path, problem):
-    diagram = tmp_path / "assets/diagram"
-    diagram.mkdir(parents=True)
-    (diagram / "request.json").write_text('{"source_units": ["u1"], "caption": "test"}')
+    diagram = diagram_request(tmp_path)
     (tmp_path / "transcript.md").write_text("[u1 | 0–1s] source")
     report = tmp_path / "report.html"
     marker = PLACEHOLDER

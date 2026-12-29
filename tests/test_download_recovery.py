@@ -147,7 +147,10 @@ def test_progress_template_is_json_when_estimate_or_eta_is_missing(tmp_path, mon
 
     monkeypatch.setattr(ingest.shutil, "which", lambda _: "/test/yt-dlp")
 
+    calls = []
+
     def runner(command, **kwargs):
+        calls.append(command)
         template = command[command.index("--progress-template") + 1].removeprefix("download:")
         with YoutubeDL() as ydl:
             output = ydl.evaluate_outtmpl(template, {"progress": {
@@ -158,9 +161,11 @@ def test_progress_template_is_json_when_estimate_or_eta_is_missing(tmp_path, mon
         assert progress["eta"] is None and progress["downloaded_bytes"] == 1024
         return SimpleNamespace(returncode=1, stdout="", stderr="test")
 
-    with pytest.raises(ingest.UrlIngestError):
+    with pytest.raises(ingest.UrlIngestError) as error:
         ingest.download_bilibili_video(ingest.validate_bilibili_url("BV1234567890"),
                                        tmp_path, runner=runner)
+    assert len(calls) == 1
+    assert error.value.category == "DOWNLOAD_ERROR"
 
 
 def test_no_backup_keeps_fresh_primary_url():

@@ -269,46 +269,36 @@ def test_auto_explicit_asr_model_selects_its_backend(
     assert config["asr_model"] == model
 
 
+def fetch_tracks(monkeypatch, info, tracks, *, usable):
+    fetched = []
+    rows = [
+        {"id": i, "lan": language, "subtitle_url": f"https://aisubtitle.hdslb.com/{name}"}
+        for i, (language, name) in enumerate(tracks, 1)
+    ]
+
+    def get(url):
+        name = url.rsplit("/", 1)[-1]
+        fetched.append(name)
+        return httpx.Response(200, json={"body": BODY if name in usable else []})
+
+    with httpx.Client() as http:
+        client = BilibiliSubtitles(client=http, authenticate=False)
+        monkeypatch.setattr(client, "video_info", lambda _: info)
+        monkeypatch.setattr(client, "tracks", lambda _: (rows, True, []))
+        monkeypatch.setattr(client, "_get", get)
+        return client.fetch(validate_bilibili_url(URL), first_available=True), fetched
+
+
 @pytest.mark.parametrize("author_valid", [True, False])
 def test_auto_provider_downloads_in_order_and_stops_at_first_usable_track(
     monkeypatch, author_valid
 ):
-    with httpx.Client() as http:
-        client = BilibiliSubtitles(client=http, authenticate=False)
-        monkeypatch.setattr(
-            client,
-            "video_info",
-            lambda _: {
-                "duration_ms": 3000,
-                "bvid": "BV1qxn16yEvP",
-                "cid": 12,
-            },
-        )
-        monkeypatch.setattr(
-            client,
-            "tracks",
-            lambda _: (
-                [
-                    {"id": 1, "lan": "zh", "subtitle_url": "https://aisubtitle.hdslb.com/author"},
-                    {"id": 2, "lan": "ai-zh", "subtitle_url": "https://aisubtitle.hdslb.com/ai"},
-                ],
-                True,
-                [],
-            ),
-        )
-        fetched = []
-
-        def get(url):
-            fetched.append(url.rsplit("/", 1)[-1])
-            return httpx.Response(
-                200,
-                json={
-                    "body": BODY if author_valid or url.endswith("/ai") else [],
-                },
-            )
-
-        monkeypatch.setattr(client, "_get", get)
-        result = client.fetch(validate_bilibili_url(URL), first_available=True)
+    result, fetched = fetch_tracks(
+        monkeypatch,
+        {"duration_ms": 3000, "bvid": "BV1qxn16yEvP", "cid": 12},
+        [("zh", "author"), ("ai-zh", "ai")],
+        usable={"author", "ai"} if author_valid else {"ai"},
+    )
     assert fetched == (["author"] if author_valid else ["author", "ai"])
     assert result["sources"]["bilibili_ai"]["status"] == ("SKIPPED" if author_valid else "READY")
 
@@ -325,34 +315,10 @@ def test_auto_and_manual_transcripts_have_separate_cache_identity():
 
 
 def test_second_usable_author_track_wins_before_ai(monkeypatch):
-    with httpx.Client() as http:
-        client = BilibiliSubtitles(client=http, authenticate=False)
-        monkeypatch.setattr(client, "video_info", lambda _: {"duration_ms": 3000})
-        monkeypatch.setattr(
-            client,
-            "tracks",
-            lambda _: (
-                [
-                    {"id": 1, "lan": "zh", "subtitle_url": "https://aisubtitle.hdslb.com/bad"},
-                    {
-                        "id": 2,
-                        "lan": "zh-Hans",
-                        "subtitle_url": "https://aisubtitle.hdslb.com/good",
-                    },
-                    {"id": 3, "lan": "ai-zh", "subtitle_url": "https://aisubtitle.hdslb.com/ai"},
-                ],
-                True,
-                [],
-            ),
-        )
-        fetched = []
-
-        def get(url):
-            fetched.append(url.rsplit("/", 1)[-1])
-            return httpx.Response(200, json={"body": BODY if url.endswith("/good") else []})
-
-        monkeypatch.setattr(client, "_get", get)
-        result = client.fetch(validate_bilibili_url(URL), first_available=True)
+    result, fetched = fetch_tracks(
+        monkeypatch, {"duration_ms": 3000},
+        [("zh", "bad"), ("zh-Hans", "good"), ("ai-zh", "ai")], usable={"good"},
+    )
     assert fetched == ["bad", "good"]
     assert result["sources"]["subtitle_track"]["status"] == "READY"
     assert result["sources"]["subtitle_track"]["track_id"] == "2"

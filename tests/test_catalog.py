@@ -141,6 +141,7 @@ def test_no_audio_for_images(tmp_path, monkeypatch):
 def test_gemini_mp4_inline_and_usage(tmp_path, monkeypatch):
     if not shutil.which("ffmpeg"):
         pytest.skip("ffmpeg unavailable")
+    (tmp_path / "transcript.md").write_text(T)
     v = tmp_path / "source.mp4"
     subprocess.run(
         [
@@ -168,7 +169,7 @@ def test_gemini_mp4_inline_and_usage(tmp_path, monkeypatch):
         assert "gemini-3.8-flash:generateContent" in url
         assert kw["headers"] == {"x-goog-api-key": "mock-GEMINI_API_KEY"}
         parts = kw["json"]["contents"][0]["parts"]
-        assert "天青色" not in parts[0]["text"]
+        assert "天青色" not in json.dumps(kw["json"], ensure_ascii=False)
         assert parts[-1]["inlineData"]["mimeType"] == "video/mp4"
         assert b"ftyp" in base64.b64decode(parts[-1]["inlineData"]["data"])[:20]
         assert parts[-1]["videoMetadata"]["fps"] > 0
@@ -216,7 +217,7 @@ def test_discovery_never_switches_provider(monkeypatch):
     assert not catalog.info("deepseek", "unknown")["matched"]
 
 
-def test_operator_rates_and_missing_counts(monkeypatch):
+def test_operator_rates_and_missing_counts():
     change(config.CHAT, "local/vendor", rates=[1, 0.5, 3])
     entry = config.quote(config.CHAT, "local/vendor")
     assert entry["rate_source"] == "operator"
@@ -391,7 +392,7 @@ def test_gateway_metadata_and_output_limit(monkeypatch):
         (dict(input=1, output=2, currency="CNY", unit="per_million_tokens"), None),
     ],
 )
-def test_gateway_units_and_unknown_usage(monkeypatch, cost, expected):
+def test_gateway_units_and_unknown_usage(cost, expected):
     from video_report_agent.report_runtime.accounting import record_result
 
     meta = catalog.GatewayMetadata.from_row(dict(cost=cost))
@@ -420,10 +421,13 @@ def test_gateway_precedence_and_partial_cache(monkeypatch):
         "database",
         lambda: dict(
             updated="fixture",
-            providers={"example": {"models": {"fixture": {"efforts": ["low", "high"]}}}},
+            providers={"openai": {"models": {"fixture": {"efforts": ["low", "high"]}}}},
         ),
     )
-    meta = catalog.GatewayMetadata(reasoning=False, cost=dict.fromkeys(catalog.RATE_KEYS, 0))
+    assert catalog.info(config.RESPONSES, "fixture")["efforts"] == ["low", "high"]
+    change(config.RESPONSES, "fixture", efforts=[])
+    assert config.levels(config.RESPONSES, "fixture") == ("default",)
+    meta = catalog.GatewayMetadata(cost=dict.fromkeys(catalog.RATE_KEYS, 0))
     change(config.CHAT, "fixture", efforts=[], pricing=meta.cost if meta.priced() else {})
     assert config.levels(config.CHAT, "fixture") == ("default",)
     entry = config.quote(config.CHAT, "fixture")
@@ -437,7 +441,7 @@ def test_gateway_precedence_and_partial_cache(monkeypatch):
 
 
 @pytest.mark.parametrize("custom", [True, False])
-def test_explicit_rates_do_not_borrow_missing_prices(monkeypatch, custom):
+def test_explicit_rates_do_not_borrow_missing_prices(custom):
     from video_report_agent.report_runtime.accounting import record_result
 
     model = ASTRA

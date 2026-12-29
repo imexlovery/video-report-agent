@@ -138,13 +138,26 @@ def test_download_selects_audio_only_when_requested(tmp_path, monkeypatch, audio
     "duration,allowed",
     [(10800, True), (10801, True), (18000, True), (18000.1, False), (None, False)],
 )
-def test_duration_limit(tmp_path, duration, allowed):
+def test_duration_limit(tmp_path, monkeypatch, duration, allowed):
+    from types import SimpleNamespace
+
     from yt_dlp.utils import match_filter_func
 
-    from video_report_agent.ingest import _metadata
+    from video_report_agent.ingest import _metadata, download_bilibili_video
 
+    filters = []
+
+    def reject(command, **kwargs):
+        filters.append(command[command.index("--match-filter") + 1])
+        return SimpleNamespace(returncode=101, stdout="", stderr="")
+
+    monkeypatch.setattr("video_report_agent.ingest.shutil.which", lambda _: "/test/yt-dlp")
+    with pytest.raises(UrlIngestError) as error:
+        download_bilibili_video(validate_bilibili_url(URL), tmp_path, runner=reject)
+    assert error.value.category == "VIDEO_DURATION_INVALID"
+    rule, = filters
     info = {"title": "Test", "uploader": "UP", "duration": duration}
-    assert (match_filter_func("duration <= 18000")(info) is None) == allowed
+    assert (match_filter_func(rule)(info) is None) == allowed
     path = tmp_path / "info.json"
     path.write_text(json.dumps(info))
     if allowed:

@@ -33,13 +33,14 @@ def test_provider_levels(provider):
     with pytest.raises(ValueError):
         config.selection("a", "medium", provider=provider)
     assert config.selection("a", "max", provider=provider)["thinking"] == "max"
-    with pytest.raises(ValueError):
-        models.Profile(
-            provider=provider,
-            model="bad",
-            base_url="https://test.invalid",
-            efforts=["a", "a", "bad value"],
-        )
+    for efforts, reason in [(["a", "a"], "档位列表无效"), (["bad value"], "efforts")]:
+        with pytest.raises(ValueError, match=reason):
+            models.Profile(
+                provider=provider,
+                model="bad",
+                base_url="https://test.invalid",
+                efforts=efforts,
+            )
 
 
 @pytest.mark.parametrize("model", ["gpt-6-luna", "gpt-6.1-terra"])

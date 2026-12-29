@@ -100,28 +100,36 @@ def test_hosted_check_records_only_confirmed_reasons(
 
 
 @pytest.mark.parametrize(
-    "level,low_supported,expected",
+    "level,override,expected",
     [
-        ("medium", True, "low"),
-        ("high", False, "high"),
-        ("none", True, "none"),
-        ("minimal", True, "minimal"),
-        ("default", True, "default"),
+        ("medium", "low", "low"),
+        ("high", None, "high"),
+        ("none", None, "none"),
+        ("minimal", None, "minimal"),
+        ("default", None, "default"),
     ],
 )
-def test_check_respects_provider_and_lower_settings(
-    tmp_path, monkeypatch, level, low_supported, expected
-):
+def test_check_honors_stage_override_or_keeps_selected_effort(tmp_path, level, override, expected):
     change(
         config.RESPONSES,
         ASTRA,
-        stage_efforts={"check": "low"} if low_supported and level == "medium" else {},
+        efforts=["low", "medium"] if override else ([] if level == "default" else [level]),
+        effort=level,
+        stage_efforts={"check": override} if override else {},
     )
     s, _ = writer(tmp_path, [act("submit", DRAFT, check=[1]), "[]"])
-    s.effort = level
+    s.effort = config.selection(ASTRA, level, provider=config.RESPONSES)["thinking"]
     s.run(T)
     assert [row["thinking"] for row in s.calls] == [level, expected]
     assert s.stages[-1]["status"] == "kept"
+
+
+def test_check_rejects_stage_effort_outside_configured_levels():
+    change(config.RESPONSES, ASTRA, efforts=["high"], effort="high", stage_efforts={})
+    assert config.selection(ASTRA, provider=config.RESPONSES)["thinking"] == "high"
+    change(config.RESPONSES, ASTRA, stage_efforts={"check": "low"})
+    with pytest.raises(ValueError, match="models.json 格式错误"):
+        config.selection(ASTRA, provider=config.RESPONSES)
 
 
 @pytest.mark.parametrize(

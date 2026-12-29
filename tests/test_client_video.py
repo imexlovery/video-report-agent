@@ -267,9 +267,7 @@ def test_client_route_freezes_consent(monkeypatch):
             require_original(model, opts | override)
 
 
-@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="requires FFmpeg")
-def test_real_client_crop_audio_and_exclusive_end(tmp_path, monkeypatch):
-    video = tmp_path / "movie.mp4"
+def make_video(video, seconds):
     subprocess.run(
         [
             "ffmpeg",
@@ -284,7 +282,7 @@ def test_real_client_crop_audio_and_exclusive_end(tmp_path, monkeypatch):
             "-i",
             "sine=sample_rate=44100",
             "-t",
-            "8",
+            str(seconds),
             "-c:v",
             "libx264",
             "-c:a",
@@ -293,6 +291,12 @@ def test_real_client_crop_audio_and_exclusive_end(tmp_path, monkeypatch):
         ],
         check=True,
     )
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="requires FFmpeg")
+def test_real_client_crop_audio_and_exclusive_end(tmp_path, monkeypatch):
+    video = tmp_path / "movie.mp4"
+    make_video(video, 8)
     s = session(tmp_path, monkeypatch)
     spec = call(
         frames=dict(
@@ -349,29 +353,7 @@ def test_last_bookmark_can_use_reserved_writing_turn(job, monkeypatch):
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="requires FFmpeg")
 def test_display_coordinates_follow_rotation(tmp_path):
     source, rotated = tmp_path / "src.mp4", tmp_path / "portrait.mp4"
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=s=640x360:r=25",
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=sample_rate=44100",
-            "-t",
-            "1",
-            "-c:v",
-            "libx264",
-            "-c:a",
-            "aac",
-            source,
-        ],
-        check=True,
-    )
+    make_video(source, 1)
     help_text = subprocess.check_output(["ffmpeg", "-hide_banner", "-h", "full"])
     options = (
         ["-display_rotation", "90", "-i", source]
