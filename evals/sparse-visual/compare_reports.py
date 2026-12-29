@@ -22,6 +22,25 @@ def save(path, data):
 
 
 async def generate(args):
+    run = args.output.resolve()
+    run.mkdir(parents=True, exist_ok=False)
+    state = {"status": "running", "started_at": datetime.now(timezone.utc).isoformat()}
+    started = time.monotonic()
+    save(run / "run-status.json", state)
+    print(json.dumps({"run": str(run), **state}), flush=True)
+    try:
+        await _replay(args, run, state, started)
+    except (Exception, asyncio.CancelledError) as exc:
+        state.update(status="failed", error_type=type(exc).__name__)
+        raise
+    finally:
+        state["elapsed_seconds"] = round(time.monotonic() - started, 3)
+        state["finished_at"] = datetime.now(timezone.utc).isoformat()
+        save(run / "run-status.json", state)
+        print(json.dumps({"run": str(run), **state}), flush=True)
+
+
+async def _replay(args, run, state, started):
     # Set the isolated Pi configuration before importing the existing RPC consumer.
     os.environ["PI_CODING_AGENT_DIR"] = str(args.config.resolve())
     os.environ["PI_TRACE_FULL"] = "0"
@@ -31,8 +50,6 @@ async def generate(args):
     from video_report_agent.report_image import render_report_image
 
     baseline = args.baseline.resolve()
-    run = args.output.resolve()
-    run.mkdir(parents=True, exist_ok=False)
     for name in ("transcript.md", "input.json", "SKILL.md", "request_trace.ts"):
         shutil.copyfile(baseline / name, run / name)
     for name in ("assets", "modes", "references", "download"):
@@ -44,6 +61,20 @@ async def generate(args):
         (run / "visual-observations.jsonl").write_text("")
     frozen = json.loads((baseline / "invocation.json").read_text())
     command = [part.replace(frozen["cwd"], str(run)) for part in frozen["command"]]
+    if any(arg == "--api-key" or arg.startswith("--api-key=") for arg in command):
+        raise ValueError("无法重放命令行凭据，请用独立 Pi 配置生成基线")
+    for i, arg in enumerate(command):
+        if arg != "--extension":
+            continue
+        extension = Path(command[i + 1])
+        if extension.parent != run or extension.name not in {
+            "request_trace.ts", "term_correction.ts", "report_inspect.ts", "report_diagram.ts",
+        }:
+            raise ValueError("不支持的基线扩展")
+        if extension.name != "request_trace.ts":
+            shutil.copyfile(baseline / extension.name, extension)
+        if extension.name == "report_diagram.ts":
+            shutil.copyfile(baseline / "diagram.md", run / "diagram.md")
     command[0] = shutil.which("pi") or command[0]
     prompt = frozen["prompt"] + "\n" + VISUAL_PROMPT
     metadata = json.loads((run / "input.json").read_text())
@@ -60,10 +91,6 @@ async def generate(args):
             "configuration_change": "same additional source-reading instructions in both arms",
         },
     )
-    state = {"status": "running", "started_at": datetime.now(timezone.utc).isoformat()}
-    save(run / "run-status.json", state)
-    print(json.dumps({"run": str(run), **state}), flush=True)
-    started = time.monotonic()
     runner = PiRunner(**selection, review=False, isolation="local")
     with (run / "pi.stderr.log").open("wb") as stderr:
         process = await asyncio.create_subprocess_exec(
@@ -79,9 +106,6 @@ async def generate(args):
             async with asyncio.timeout(1800):
                 await runner._consume(process, run, prompt)
             state["generation_seconds"] = round(time.monotonic() - started, 3)
-        except Exception as exc:
-            state.update(status="failed", error_type=type(exc).__name__, error=str(exc))
-            raise
         finally:
             if process.returncode is None:
                 process.terminate()
@@ -90,8 +114,6 @@ async def generate(args):
                 except TimeoutError:
                     process.kill()
                     await process.wait()
-            state["elapsed_seconds"] = round(time.monotonic() - started, 3)
-            save(run / "run-status.json", state)
     report = run / "report.html"
     fill_video_description(report, run)
     render_started = time.monotonic()
@@ -109,7 +131,6 @@ async def generate(args):
     }
     state.update(
         status="completed",
-        finished_at=datetime.now(timezone.utc).isoformat(),
         render_seconds=round(time.monotonic() - render_started, 3),
         total_seconds=round(time.monotonic() - started, 3),
         usage=usage,
@@ -118,8 +139,6 @@ async def generate(args):
         agent_settled=any(event.get("type") == "agent_settled" for event in events),
         final_stop_reason=messages[-1].get("stopReason"),
     )
-    save(run / "run-status.json", state)
-    print(json.dumps({"run": str(run), **state}), flush=True)
 
 
 def main():
