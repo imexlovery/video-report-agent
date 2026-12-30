@@ -130,7 +130,10 @@ def cleanup_media(root: Path, *, database_path=None, original_run_id=None) -> No
             if not run.is_symlink() and not download.is_symlink():
                 for folder in download.glob(".evidence-????????"):
                     if not folder.is_symlink() and (folder / "download").is_dir():
-                        shutil.rmtree(folder)
+                        try:
+                            shutil.rmtree(folder)
+                        except OSError:
+                            logging.exception("Could not remove expired media: %s", folder)
                 paths.extend(download / ("visual" + ext) for ext in MEDIA_SUFFIXES)
                 paths.extend(
                     path for path in download.glob("source*")

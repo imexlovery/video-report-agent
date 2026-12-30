@@ -335,3 +335,41 @@ def test_cleanup_database_failure_is_logged_and_retryable(tmp_path, monkeypatch,
     with store.read() as db:
         assert not db.execute("SELECT 1 FROM artifacts WHERE kind='media' AND available").fetchone()
     assert (run / "report.html").exists()
+
+
+def test_evidence_folder_rmtree_failure_does_not_abort_remaining_cleanup(
+    tmp_path, monkeypatch, caplog
+):
+    import shutil
+
+    monkeypatch.setenv("MEDIA_MAX_AGE_DAYS", "7")
+    monkeypatch.setenv("MEDIA_KEEP_LAST", "0")
+    first = make_run(tmp_path, "first", age=8)
+    second = make_run(tmp_path, "second", age=9)
+
+    blocked_dir = first / "download/.evidence-11111111"
+    sibling_dir = first / "download/.evidence-22222222"
+    other_dir = second / "download/.evidence-33333333"
+    for folder in (blocked_dir, sibling_dir, other_dir):
+        (folder / "download").mkdir(parents=True)
+        (folder / "download/part.mp4").write_bytes(b"temp")
+
+    real_rmtree = shutil.rmtree
+
+    def guarded_rmtree(path, *args, **kwargs):
+        if path == blocked_dir:
+            raise PermissionError("busy")
+        return real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr("video_report_agent.retention.shutil.rmtree", guarded_rmtree)
+    cleanup_media(tmp_path)
+
+    assert blocked_dir.exists()
+    assert "busy" in caplog.text
+    assert not sibling_dir.exists()
+    assert not (first / "download/source.mp4").exists()
+    assert not (first / "audio.wav").exists()
+    assert not other_dir.exists()
+    assert not (second / "download/source.mp4").exists()
+    assert (first / "report.html").exists()
+    assert (second / "report.html").exists()
