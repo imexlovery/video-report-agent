@@ -987,7 +987,9 @@ def generate(
             }
         elif isinstance(exc, UrlIngestError):
             code = exc.category
-            if code in {"VIDEO_DURATION_INVALID", "URL_INVALID", "ORIGINAL_VIDEO_INVALID"}:
+            if code in {
+                "VIDEO_DURATION_INVALID", "URL_INVALID", "ORIGINAL_VIDEO_INVALID", "NO_AUDIO_TRACK",
+            }:
                 category = "INPUT_REJECTED"
             elif code == "DOWNLOAD_ERROR" and str(exc) == "yt-dlp failed":
                 message = "视频下载失败，可能是视频不可访问或下载服务异常，请稍后重试。"

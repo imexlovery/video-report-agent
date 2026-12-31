@@ -108,12 +108,15 @@ def test_bilibili_412_explains_download_failure(tmp_path, monkeypatch, value):
 
 
 @pytest.mark.parametrize("audio_only", [True, False])
-def test_download_selects_audio_only_when_requested(tmp_path, monkeypatch, audio_only):
+def test_download_selects_audio_only_when_requested(
+    tmp_path, monkeypatch, media_samples, audio_only
+):
     from types import SimpleNamespace
 
+    from video_report_agent import ingest
     from video_report_agent.ingest import download_bilibili_video
 
-    monkeypatch.setattr("video_report_agent.ingest.shutil.which", lambda _: "/test/yt-dlp")
+    monkeypatch.setattr(ingest, "shutil", SimpleNamespace(which=lambda _: "/test/yt-dlp"))
 
     def runner(command, **kwargs):
         if audio_only:
@@ -122,7 +125,7 @@ def test_download_selects_audio_only_when_requested(tmp_path, monkeypatch, audio
         else:
             assert "--merge-output-format" in command
         media = tmp_path / "download" / ("source.m4a" if audio_only else "source.mp4")
-        media.write_bytes(b"media")
+        media.write_bytes(media_samples[media.suffix[1:]])
         (media.parent / "source.info.json").write_text(
             json.dumps({"title": "Title", "uploader": "UP", "duration": 60})
         )

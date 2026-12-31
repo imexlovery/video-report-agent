@@ -63,13 +63,13 @@ def built_fixture(run):
 
 
 @pytest.fixture
-def completed(tmp_path):
+def completed(tmp_path, media_samples):
     run = pipeline.create_run(tmp_path, URL)
     metadata = json.loads((run / "input.json").read_text())
     metadata.update(asr_model=DEFAULT_ASR_MODEL, title="Test", attribution="Bilibili")
     pipeline.write_json(run / "input.json", metadata)
     (run / "download").mkdir()
-    (run / "download/source.mp4").write_bytes(b"video")
+    (run / "download/source.mp4").write_bytes(media_samples["mp4"])
     pipeline.write_json(
         run / "download/source.info.json", {"title": "Test", "uploader": "UP", "duration": 60}
     )
@@ -439,9 +439,10 @@ def test_legacy_without_backend_not_reused(completed):
     assert reuse_transcript(run, metadata) is None
 
 
-def test_audio_download_reuse_does_not_supply_video_mode(completed):
+def test_audio_download_reuse_does_not_supply_video_mode(completed, media_samples):
     previous, metadata = completed
-    (previous / "download/source.mp4").rename(previous / "download/source.m4a")
+    (previous / "download/source.mp4").unlink()
+    (previous / "download/source.m4a").write_bytes(media_samples["m4a"])
     metadata["download_audio_only"] = True
     pipeline.write_json(previous / "input.json", metadata)
     run = pipeline.create_run(previous.parent, URL)
@@ -660,3 +661,25 @@ def test_unlinkable_media_allows_fresh_download(completed, monkeypatch, error):
     assert reuse_download(source, run, request_subtitles=False) == (None, None)
     assert not (run / "download/source.mp4").exists()
     assert not (run / "download/source.info.json").exists()
+
+
+def test_silent_failed_download_is_skipped_before_linking(tmp_path):
+    import subprocess
+
+    from video_report_agent.douyin import validate_douyin_url
+
+    url = "https://www.douyin.com/video/1234567890123456789"
+    previous = pipeline.create_run(tmp_path, url, transcript_mode="auto")
+    media = previous / "download/source.mp4"
+    media.parent.mkdir()
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                    "color=size=32x32:duration=1", str(media)], check=True)
+    pipeline.write_json(
+        media.parent / "source.info.json", {"title": "Test", "uploader": "UP", "duration": 1}
+    )
+    pipeline.write_json(previous / "status.json", {"state": "FAILED"})
+    run = pipeline.create_run(tmp_path, url, transcript_mode="auto")
+    assert reuse_download(validate_douyin_url(url), run, request_subtitles=False,
+                          audio_only=True) == (None, None)
+    assert not (run / "download/source.mp4").exists()
+    assert media.exists()

@@ -207,7 +207,7 @@ def test_recovery_terminates_and_confirms_real_orphan_before_reclaim(tmp_path):
 
 @pytest.mark.parametrize("expired_media", [False, True])
 def test_concurrent_pipeline_waits_and_calls_download_asr_once(
-    tmp_path, monkeypatch, expired_media
+    tmp_path, monkeypatch, expired_media, media_samples
 ):
     import threading
     import time
@@ -267,7 +267,7 @@ def test_concurrent_pipeline_waits_and_calls_download_asr_once(
             assert waiting.wait(3)
         (run / "download").mkdir()
         media, info = run / "download/source.m4a", run / "download/source.info.json"
-        media.write_bytes(b"fixture")
+        media.write_bytes(media_samples["m4a"])
         write_json(info, {"title": "Fixture", "uploader": "Fixture", "duration": 1})
         return SimpleNamespace(
             media_path=media, title="Fixture", uploader="Fixture", attribution="Bilibili"
@@ -437,3 +437,32 @@ def test_split_asr_checkpoints_survive_cancellation_cleanup(tmp_path, default):
         assert not (run / name).exists()
         assert json.loads(docs[name])["task_id"] == f"part-{i}"
     assert "asr-task.part-2.json" not in docs and "unrelated.json" not in docs
+
+
+@pytest.mark.parametrize("kind", ["download", "transcript"])
+def test_no_audio_track_reaches_cache_waiter(tmp_path, monkeypatch, kind):
+    from video_report_agent import pipeline
+
+    producer = create_run(tmp_path, URL)
+    waiter = create_run(tmp_path, URL)
+    store = Store(tmp_path / "state.sqlite3")
+    execution = store.claim_run(producer.name)
+    metadata = store.run(producer.name)["input"]
+    key = cache_key(kind, metadata, store.documents(producer.name))
+    store.claim_cache(kind, key, producer.name, execution)
+    original = Store.reconcile_producer
+
+    def finish(self, run_id, execution_id):
+        if self.run(run_id)["result"] is None:
+            result = dict(state="FAILED", error_code="NO_AUDIO_TRACK", error="未获取到音轨")
+            self.result(run_id, execution_id, result, exited=True)
+            self.release_caches(run_id, execution_id, result["error"])
+        return original(self, run_id, execution_id)
+
+    monkeypatch.setattr(Store, "reconcile_producer", finish)
+    monkeypatch.setattr(pipeline, "download_bilibili_video",
+                        lambda *args, **kwargs: pytest.fail("unexpected download"))
+    status = pipeline.generate(waiter)
+    assert status["error_code"] == "NO_AUDIO_TRACK"
+    assert status["error_category"] == "INPUT_REJECTED"
+    assert "未获取到音轨" in status["error"]

@@ -8,7 +8,14 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from .ingest import DownloadResult, UrlIngestError, _metadata, subtitle_snapshot_name
+from .audio import UnreadableMediaError, has_audio_track
+from .ingest import (
+    DownloadResult,
+    NoAudioTrackError,
+    UrlIngestError,
+    _metadata,
+    subtitle_snapshot_name,
+)
 from .run_files import write_text_atomic
 from .schemas import AsrSegment
 from .storage import TRANSCRIPT_FILES, CacheProductionFailed, Store, encode
@@ -103,6 +110,11 @@ def acquire_cache(store, kind, key, run, execution_id):
         store.reconcile_producer(producer, execution)
         row = store.cache(kind, key)
         if row["execution_id"] != execution or row["state"] == "FAILED":
+            # The cache stores a message. Use the exact producer's result for the code.
+            record = store.run(producer)
+            if (record["result_execution_id"] == execution
+                    and (record["result"] or {}).get("error_code") == "NO_AUDIO_TRACK"):
+                raise NoAudioTrackError()
             raise CacheProductionFailed(row.get("error") or "Input cache producer failed")
         if row["state"] == "READY":
             return "READY", row
@@ -236,6 +248,13 @@ def reuse_download(
                 continue
             if not audio_only and media.suffix not in {".mp4", ".mkv", ".webm"}:
                 continue
+            if audio_only or request_subtitles:
+                try:
+                    if not has_audio_track(media):
+                        continue
+                except UnreadableMediaError:
+                    # A damaged historical artifact cannot satisfy this request.
+                    continue
             target = run / "download"
             target.mkdir(exist_ok=True)
             linked = target / media.name

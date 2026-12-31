@@ -176,6 +176,8 @@ uv run video-report fetch-xiaohongshu '完整小红书分享链接' --output .lo
 
 两者默认匿名访问，优先取得平台返回的原语言字幕；多轨但无法确认原语言时改取音频，不默认选择中文译文。可用字幕保存为带时间戳的 `subtitles.json`，不再下载媒体。没有可用字幕时优先下载音轨；平台只提供音视频合流时下载合流，再提取 16 kHz 单声道 WAV。`media.json` 保存作者、实际平台、来源与匿名／登录模式。入口不运行 ASR、报告或网站任务。
 
+抖音转写优先使用下载流，缺少音轨时尝试其他格式。Core 在下载和复用缓存时检查实际音轨。若仍无法取得音轨，返回 `NO_AUDIO_TRACK`。
+
 抖音自动建立访客会话，补齐 UIFID 与 `x-secsdk-web-signature`，继续复用 yt-dlp 下载；协议参考 [上游修复讨论](https://github.com/yt-dlp/yt-dlp/pull/17826)，无需 F2。小红书接受分享文字与 `xhslink.com` 短链，保留必要的 `xsec_token`／`xsec_source` 分享参数，从页面 `mediaV2` 读取字幕。链接失效、签名拒绝或字幕不存在不会自动触发账号登录。
 
 只有平台明确返回登录要求时，才使用显式提供的 `--browser edge`、`--cookies 本机文件` 或对应平台环境变量 `DOUYIN_COOKIE`／`XIAOHONGSHU_COOKIE`。即使配置了它们，也先匿名尝试。浏览器与文件在运行命令的用户电脑读取，Cookie 不上传服务端、不写入取材产物或日志。建议需要登录的取材在用户本机完成，只交付字幕／音频。

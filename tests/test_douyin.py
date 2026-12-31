@@ -187,3 +187,61 @@ def test_fetch_cli_does_not_create_report_run(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "create_run", lambda *a, **kw: pytest.fail("must not create a run"))
     monkeypatch.setattr(douyin, "fetch_douyin_media", lambda *a, **kw: {"platform": "抖音"})
     assert cli.main() == 0
+
+
+@pytest.mark.parametrize("primary,secondary,third", [
+    ("audio", "silent", None),
+    ("missing", "audio", None),
+    ("broken", "audio", None),
+    ("silent", "audio", None),
+    ("silent", "silent", "audio"),
+    ("silent", "silent", None),
+])
+def test_douyin_audio_fallback(tmp_path, media_samples, primary, secondary, third):
+    import subprocess
+    import threading
+    from functools import partial
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+    from video_report_agent import ingest
+    from video_report_agent.audio import has_audio_track
+
+    (tmp_path / "audio.mp4").write_bytes(media_samples["mp4"])
+    (tmp_path / "broken.mp4").write_bytes(b"broken container")
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=size=32x32:duration=1",
+        str(tmp_path / "silent.mp4"),
+    ], check=True)
+    handler = partial(SimpleHTTPRequestHandler, directory=tmp_path)
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as http:
+        threading.Thread(target=http.serve_forever, daemon=True).start()
+        try:
+            def fmt(name, fid, height):
+                return {
+                    "url": f"http://127.0.0.1:{http.server_port}/{name}.mp4",
+                    "format_id": fid, "ext": "mp4", "acodec": "aac", "vcodec": "h264",
+                    "height": height,
+                }
+
+            formats = [fmt(primary, "download_addr-0", 405), fmt(secondary, "play_addr", 1080)]
+            if third:
+                formats.append(fmt(third, "play_addr_h264", 720))
+            info = dict(id=VIDEO_ID, title="Test", duration=1, extractor="douyin",
+                        extractor_key="Douyin", formats=formats)
+            result = ingest._download_video(
+                douyin.validate_douyin_url(URL), tmp_path, audio_only=True, allow_muxed_audio=True,
+                resolved_info=info,
+                media_metadata={"title": "Test", "uploader": "UP", "duration_ms": 1000},
+            )
+            assert "audio" in (primary, secondary, third)
+            assert has_audio_track(result.media_path)
+            log = (tmp_path / "download.log").read_text()
+            assert log.count("result=no-audio-track") == (primary == "silent") + (
+                secondary == "silent" and primary != "audio"
+            )
+        except UrlIngestError as exc:
+            assert (primary, secondary, third) == ("silent", "silent", None)
+            assert exc.category == "NO_AUDIO_TRACK"
+            assert not list((tmp_path / "download").glob("source.*"))
+        finally:
+            http.shutdown()

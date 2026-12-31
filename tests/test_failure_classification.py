@@ -96,3 +96,19 @@ def test_no_valid_speech_has_actionable_message():
     assert code == "ASR_NO_VALID_SPEECH"
     assert "未检测到有效人声" in message
     assert "重试" not in message
+
+
+def test_missing_audio_is_reported_as_input_failure(tmp_path, monkeypatch):
+    from video_report_agent import pipeline
+
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "fixture-only")
+    run = pipeline.create_run(tmp_path, "BV1aTtb6uE7d", asr_backend="paraformer",
+                              asr_model="paraformer-v2")
+
+    def missing(*args, **kwargs):
+        raise UrlIngestError("NO_AUDIO_TRACK", "未获取到音轨")
+
+    monkeypatch.setattr(pipeline, "download_bilibili_video", missing)
+    status = pipeline.generate(run)
+    assert status["error_code"] == "NO_AUDIO_TRACK"
+    assert status["error_category"] == "INPUT_REJECTED"

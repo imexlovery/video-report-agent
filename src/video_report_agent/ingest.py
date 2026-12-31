@@ -19,6 +19,8 @@ from urllib.parse import parse_qsl, urlsplit
 
 import httpx
 
+from .audio import UnreadableMediaError, has_audio_track
+
 BILIBILI_HOSTS = frozenset({"bilibili.com", "www.bilibili.com", "m.bilibili.com"})
 BILIBILI_SHORT_HOSTS = frozenset({"b23.tv", "bili2233.cn"})
 YOUTUBE_HOSTS = frozenset({"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"})
@@ -111,6 +113,11 @@ class UrlIngestError(RuntimeError):
     def __init__(self, category: str, message: str):
         self.category = category
         super().__init__(message)
+
+
+class NoAudioTrackError(UrlIngestError):
+    def __init__(self):
+        super().__init__("NO_AUDIO_TRACK", "未获取到音轨。请重试或换用有声音或字幕的视频。")
 
 
 def _parse_bilibili_url(value: object) -> tuple[str, str, int, str]:
@@ -288,12 +295,16 @@ def _download_needs_switch(progress: dict, now: float, last_change: float) -> bo
     ))
 
 
-def _run_download(command: list[str], run_dir: Path, runner: CommandRunner | None) -> Any:
+def _run_download(command: list[str], run_dir: Path, runner: CommandRunner | None, *,
+                  deadline: float | None = None, attempt_offset: int = 0,
+                  attempts: int = 2) -> Any:
+    if deadline is None:
+        deadline = time.monotonic() + DOWNLOAD_BUDGET_SECONDS
     # The injected runner is retained for callers testing output validation.
     if runner is not None:
         try:
             result = runner(command, capture_output=True, text=True, check=False,
-                            shell=False, timeout=DOWNLOAD_BUDGET_SECONDS)
+                            shell=False, timeout=max(0.001, deadline - time.monotonic()))
         except (OSError, subprocess.SubprocessError) as exc:
             raise UrlIngestError(
                 "DOWNLOAD_ERROR", "视频下载失败，请稍后重试或联系管理员。"
@@ -301,9 +312,8 @@ def _run_download(command: list[str], run_dir: Path, runner: CommandRunner | Non
         (run_dir / "download.log").write_text(_safe_download_line(str(result.stderr)))
         return result
 
-    deadline = time.monotonic() + DOWNLOAD_BUDGET_SECONDS
-    with (run_dir / "download.log").open("w", encoding="utf-8", buffering=1) as log:
-        for attempt in range(2):
+    with (run_dir / "download.log").open("a", encoding="utf-8", buffering=1) as log:
+        for attempt in range(attempt_offset, attempt_offset + attempts):
             if time.monotonic() >= deadline:
                 break
             mode = "backup-or-reparse" if attempt else "primary"
@@ -395,7 +405,7 @@ def _run_download(command: list[str], run_dir: Path, runner: CommandRunner | Non
                 break
             if reason is None and completed.returncode in (0, 101):
                 return completed
-            if attempt == 0:
+            if attempt + 1 < attempt_offset + attempts:
                 log.write("[download] retry=1 use-platform-backup-or-reparse\n")
             else:
                 return completed
@@ -479,6 +489,83 @@ def download_douyin_video(
     return _download_video(source, run_dir, media_metadata=metadata, cookie_file=cookie_file)
 
 
+def _downloaded_path(completed, download_dir, *, original):
+    if getattr(completed, "returncode", None) == 101 or (
+        not str(getattr(completed, "stdout", "")).strip()
+        and "does not pass filter" in str(getattr(completed, "stderr", ""))
+    ):
+        if original:
+            raise UrlIngestError("ORIGINAL_VIDEO_INVALID", "原片理解仅支持 100 分钟以内的视频。")
+        raise UrlIngestError(
+            "VIDEO_DURATION_INVALID",
+            "当前支持的视频最长为 5 小时，请选择不超过 5 小时的视频。",
+        )
+    if getattr(completed, "returncode", 1) != 0:
+        if "HTTP Error 412" in str(getattr(completed, "stderr", "")):
+            raise UrlIngestError(
+                "DOWNLOAD_ERROR",
+                "视频链接已识别，但 Bilibili 拒绝了下载请求（HTTP 412）。"
+                "请稍后重试；如果反复失败，请联系管理员。",
+            )
+        raise UrlIngestError(
+            "DOWNLOAD_ERROR", "视频下载失败，请稍后重试；如果反复失败，请联系管理员。"
+        )
+    media_path = _inside(
+        _printed_media_path(getattr(completed, "stdout", None), download_dir),
+        download_dir,
+        category="DOWNLOAD_ERROR",
+        message="downloaded media path is outside the run directory",
+    )
+    if not media_path.is_file() or media_path.stat().st_size == 0:
+        raise UrlIngestError("DOWNLOAD_ERROR", "downloaded media is missing")
+    return media_path
+
+
+def _download_media(command, run_dir, runner, *, require_audio, original, douyin):
+    download_dir = run_dir.resolve() / "download"
+    if not require_audio:
+        completed = _run_download(command, run_dir, runner)
+        return _downloaded_path(completed, download_dir, original=original)
+
+    # Douyin labels silent play streams as AAC. Keep one deadline across formats.
+    deadline = time.monotonic() + DOWNLOAD_BUDGET_SECONDS
+    selectors = [
+        "best[format_id^=download_addr]",
+        "bestaudio/best[format_id!^=download_addr]",
+        "best.2[format_id!^=download_addr]",
+    ]
+    if not douyin:
+        selectors = [None]
+    failure = None
+    for index, selector in enumerate(selectors):
+        if selector:
+            command[command.index("-f") + 1] = selector
+        if index == 1:
+            # A partial file from the first format cannot be resumed as another stream.
+            command.insert(1, "--force-overwrites")
+        completed = _run_download(
+            command, run_dir, runner, deadline=deadline, attempt_offset=index,
+            attempts=1 if douyin else 2,
+        )
+        if completed.returncode and completed.returncode != 101:
+            if douyin and index == 0:
+                continue
+            if failure:
+                raise failure
+        path = _downloaded_path(completed, download_dir, original=original)
+        try:
+            if has_audio_track(path):
+                return path
+            failure = NoAudioTrackError()
+        except UnreadableMediaError as exc:
+            failure = exc
+        path.unlink()
+        with (run_dir / "download.log").open("a") as log:
+            reason = "no-audio-track" if isinstance(failure, NoAudioTrackError) else "unreadable"
+            log.write(f"[download] selector={selector} result={reason}\n")
+    raise failure
+
+
 def _download_video(
     source: BilibiliSource | YouTubeSource | DouyinSource | XiaohongshuSource,
     run_dir: Path, *, runner: CommandRunner | None = None,
@@ -541,43 +628,22 @@ def _download_video(
         command.extend(["--remux-video", "mp4"])
     if request_subtitles:
         command.extend(["--write-subs", "--sub-langs", "all", "--sub-format", "srt/vtt/ass/best"])
+
+    def download():
+        return _download_media(
+            command, run_dir, runner, require_audio=audio_only or request_subtitles,
+            original=original, douyin=isinstance(source, DouyinSource) and audio_only,
+        )
+
     if resolved_info is not None:
         with TemporaryDirectory(prefix="video-report-media-info-") as directory:
             info_file = Path(directory) / "media.json"
             info_file.write_text(json.dumps(resolved_info), encoding="utf-8")
             command.extend(["--load-info-json", str(info_file)])
-            completed = _run_download(command, run_dir, runner)
+            media_path = download()
     else:
         command.append(source.canonical_url)
-        completed = _run_download(command, run_dir, runner)
-    if getattr(completed, "returncode", None) == 101 or (
-        not str(getattr(completed, "stdout", "")).strip()
-        and "does not pass filter" in str(getattr(completed, "stderr", ""))
-    ):
-        if original:
-            raise UrlIngestError("ORIGINAL_VIDEO_INVALID", "原片理解仅支持 100 分钟以内的视频。")
-        raise UrlIngestError(
-            "VIDEO_DURATION_INVALID",
-            "当前支持的视频最长为 5 小时，请选择不超过 5 小时的视频。",
-        )
-    if getattr(completed, "returncode", 1) != 0:
-        if "HTTP Error 412" in str(getattr(completed, "stderr", "")):
-            raise UrlIngestError(
-                "DOWNLOAD_ERROR",
-                "视频链接已识别，但 Bilibili 拒绝了下载请求（HTTP 412）。"
-                "请稍后重试；如果反复失败，请联系管理员。",
-            )
-        raise UrlIngestError(
-            "DOWNLOAD_ERROR", "视频下载失败，请稍后重试；如果反复失败，请联系管理员。"
-        )
-    media_path = _inside(
-        _printed_media_path(getattr(completed, "stdout", None), download_dir),
-        download_dir,
-        category="DOWNLOAD_ERROR",
-        message="downloaded media path is outside the run directory",
-    )
-    if not media_path.is_file() or media_path.stat().st_size == 0:
-        raise UrlIngestError("DOWNLOAD_ERROR", "downloaded media is missing")
+        media_path = download()
     info_path = download_dir / "source.info.json"
     if media_metadata is not None:
         info_path.write_text(json.dumps({

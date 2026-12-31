@@ -15,6 +15,10 @@ class AudioExtractionError(RuntimeError):
     """Raised when an audio artifact cannot be created and verified."""
 
 
+class UnreadableMediaError(AudioExtractionError):
+    """ffprobe ran but could not read the container."""
+
+
 def midpoint_pause_ms(path: Path, duration_ms: int) -> int | None:
     """Find a >=250 ms quiet pause within 30 seconds of the midpoint; never hard-cut."""
     start_ms = duration_ms // 2 - 30_000
@@ -94,6 +98,7 @@ def _run_ffprobe(path: Path, show_entries: str) -> dict[str, object]:
         ffprobe,
         "-v",
         "error",
+        "-protocol_whitelist", "file,pipe",
         "-show_entries",
         show_entries,
         "-of",
@@ -102,7 +107,7 @@ def _run_ffprobe(path: Path, show_entries: str) -> dict[str, object]:
     ]
     completed = subprocess.run(command, capture_output=True, text=True, check=False)
     if completed.returncode != 0:
-        raise AudioExtractionError(f"ffprobe failed with exit code {completed.returncode}")
+        raise UnreadableMediaError(f"ffprobe failed with exit code {completed.returncode}")
     try:
         payload = json.loads(completed.stdout)
     except json.JSONDecodeError as exc:
@@ -110,6 +115,14 @@ def _run_ffprobe(path: Path, show_entries: str) -> dict[str, object]:
     if not isinstance(payload, dict):
         raise AudioExtractionError("ffprobe returned an invalid payload")
     return payload
+
+
+def has_audio_track(path: Path) -> bool:
+    """Check the container, independently of the extractor's codec labels."""
+    streams = _run_ffprobe(path, "stream=codec_type").get("streams")
+    if not isinstance(streams, list) or not all(isinstance(s, dict) for s in streams):
+        raise AudioExtractionError("ffprobe returned invalid stream metadata")
+    return any(stream.get("codec_type") == "audio" for stream in streams)
 
 
 def probe_media_duration_ms(path: Path) -> int:

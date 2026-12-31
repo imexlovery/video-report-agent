@@ -92,12 +92,14 @@ def test_prepared_subtitles_enter_transcript_without_source_requests(tmp_path, m
     assert store.documents(second.name)["source-preparation.json"] != saved
 
 
-def test_cached_format_is_loaded_without_extracting_source_url(tmp_path, monkeypatch):
+def test_cached_format_is_loaded_without_extracting_source_url(
+    tmp_path, monkeypatch, media_samples
+):
     source = source_access.resolve_source(URL)
     info = {"id": "vid_0000001", "title": "Fixture", "duration": 12,
             "formats": [{"url": "https://media.example/a.m4a"}]}
     paths = []
-    monkeypatch.setattr(ingest.shutil, "which", lambda _: "/test/yt-dlp")
+    monkeypatch.setattr(ingest, "shutil", SimpleNamespace(which=lambda _: "/test/yt-dlp"))
 
     def runner(command, **kw):
         assert URL not in command
@@ -105,7 +107,7 @@ def test_cached_format_is_loaded_without_extracting_source_url(tmp_path, monkeyp
         paths.append(path)
         assert json.loads(Path(path).read_text()) == info
         media = tmp_path / "download/source.m4a"
-        media.write_bytes(b"audio")
+        media.write_bytes(media_samples["m4a"])
         return SimpleNamespace(returncode=0, stdout=str(media), stderr="")
 
     ingest._download_video(

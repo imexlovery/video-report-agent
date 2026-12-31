@@ -191,3 +191,26 @@ def test_module_download_works_without_yt_dlp_on_path(tmp_path, monkeypatch):
     assert processes[0][0][:3] == [sys.executable, "-m", "video_report_agent.download_worker"]
     with pytest.raises(ingest.UrlIngestError, match="视频时长查询"):
         ingest.probe_bilibili_video(source)
+
+
+def test_douyin_fallback_can_finish_after_slow_checkpoint(tmp_path, monkeypatch, media_samples):
+    from types import SimpleNamespace
+
+    from video_report_agent.douyin import validate_douyin_url
+
+    monkeypatch.setattr(ingest, "subprocess", SimpleNamespace(**vars(subprocess)))
+    source = validate_douyin_url("https://www.douyin.com/video/1234567890123456789")
+    media = tmp_path / "download/source.mp4"
+    processes = controlled_workers(monkeypatch, [
+        "import sys; sys.exit(1)",
+        f"import time; time.sleep(0.45); print({str(media)!r})",
+    ])
+    media.parent.mkdir()
+    media.write_bytes(media_samples["mp4"])
+    result = ingest._download_video(
+        source, tmp_path, audio_only=True, allow_muxed_audio=True,
+        media_metadata={"title": "Fixture", "uploader": "Test", "duration_ms": 1000},
+    )
+    assert result.media_path == media
+    assert len(processes) == 2
+    assert "checkpoint attempt=2 action=continue" in (tmp_path / "download.log").read_text()

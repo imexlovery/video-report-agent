@@ -1,4 +1,5 @@
 import json
+import subprocess
 
 import pytest
 
@@ -29,3 +30,18 @@ def isolated_models(request, tmp_path_factory, monkeypatch):
     for key in KEYS.values():
         monkeypatch.setenv(key, key + "-private")
     path.write_text(json.dumps(fixture_rows()))
+
+
+@pytest.fixture(scope="session")
+def media_samples(tmp_path_factory):
+    """Use real containers so cache tests exercise ffprobe and hard links."""
+    directory = tmp_path_factory.mktemp("media")
+    samples = {}
+    for extension in ("m4a", "mp4"):
+        path = directory / f"sample.{extension}"
+        inputs = ["-f", "lavfi", "-i", "sine=duration=1"]
+        if extension == "mp4":
+            inputs += ["-f", "lavfi", "-i", "color=size=32x32:duration=1"]
+        subprocess.run(["ffmpeg", "-v", "error", *inputs, str(path)], check=True)
+        samples[extension] = path.read_bytes()
+    return samples
