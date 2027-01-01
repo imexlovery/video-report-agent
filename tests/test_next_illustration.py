@@ -332,3 +332,118 @@ def test_malformed_svg_falls_back_after_a_completed_drawing_call(tmp_path):
     assert receipt["stages"][-1]["status"] == "fallback:text"
     html = (session_under_test.output / "report.html").read_text()
     assert "流程说明。" in html and "data:image/svg+xml;base64," not in html
+
+
+def test_style_dynamic_budget_and_fallback_reason(tmp_path):
+    from video_report_agent.report_runtime import config, models, scope
+
+    long_para = '<p data-source-units="unit-000001">' + ("这是一段很长的正文内容。" * 600) + "</p>"
+    draft = HEAD + long_para
+    row = models.Profile(
+        provider=config.RESPONSES,
+        model="gpt-6.3-astra",
+        base_url="https://api.openai.com/v1",
+        api_key="test-only",
+        effort="medium",
+        inputs=["text", "image", "audio", "video"],
+        efforts=["low", "medium", "high"],
+        max_output_tokens=16000,
+    )
+    limits = []
+
+    def respond(model, effort, prompt, media, limit):
+        limits.append(limit)
+        if "你是独立中文校订" in prompt:
+            return dict(
+                model=model,
+                text="",
+                status="incomplete",
+                failure="max_output_tokens",
+                usage=dict(input_tokens=10, output_tokens=limit),
+            )
+        return dict(
+            model=model,
+            text=draft,
+            status="completed",
+            usage=dict(input_tokens=10, output_tokens=20),
+        )
+
+    from video_report_agent.report_runtime import Session
+
+    with scope.bind(models.Route(primary=row)):
+        s = Session(
+            tmp_path / "next",
+            respond,
+            "gpt-6.3-astra",
+            "medium",
+            provider=config.RESPONSES,
+            strategy="agent",
+            style_edit=True,
+            trace_root=tmp_path,
+        )
+        s.run(T)
+    assert limits[1] > 2000 and limits[1] <= 6000
+    assert s.stages[-1]["status"] == "fallback:original"
+    assert s.stages[-1]["failure_reason"] == "output_token_limit"
+    events = [json.loads(line) for line in (tmp_path / "run.trace.jsonl").read_text().splitlines()]
+    end = next(e for e in events if e.get("stage") == "style" and e.get("type") == "stage_end")
+    assert end["failure_reason"] == "output_token_limit"
+
+
+def test_style_explicit_budget_and_deadline_reason(tmp_path, monkeypatch):
+    from video_report_agent.report_runtime import Session, attempts, config, models, scope
+
+    long_para = '<p data-source-units="unit-000001">' + ("这是一段很长的正文内容。" * 600) + "</p>"
+    draft = HEAD + long_para
+    pinned = models.Profile(
+        provider=config.RESPONSES,
+        model="gpt-6.3-astra",
+        base_url="https://api.openai.com/v1",
+        api_key="test-only",
+        effort="medium",
+        inputs=["text", "image", "audio", "video"],
+        efforts=["low", "medium", "high"],
+        max_output_tokens=16000,
+        budgets={"style": 2345},
+    )
+    limits = []
+
+    def respond(model, effort, prompt, media, limit):
+        limits.append(limit)
+        return dict(
+            model=model,
+            text="[]" if "你是独立中文校订" in prompt else draft,
+            status="completed",
+            usage=dict(input_tokens=10, output_tokens=20),
+        )
+
+    with scope.bind(models.Route(primary=pinned)):
+        s = Session(
+            tmp_path / "pinned",
+            respond,
+            "gpt-6.3-astra",
+            "medium",
+            provider=config.RESPONSES,
+            strategy="agent",
+            style_edit=True,
+            trace_root=tmp_path / "pinned",
+        )
+        s.run(T)
+    assert limits[1] == 2345
+
+    unpinned = pinned.model_copy(update={"budgets": {}})
+    monkeypatch.setattr(attempts, "time_left", lambda: 60)
+    with scope.bind(models.Route(primary=unpinned)):
+        s2 = Session(
+            tmp_path / "deadline",
+            respond,
+            "gpt-6.3-astra",
+            "medium",
+            provider=config.RESPONSES,
+            strategy="agent",
+            style_edit=True,
+            trace_root=tmp_path / "deadline",
+        )
+        s2.run(T)
+    assert s2.stages[-1]["status"] == "fallback:original"
+    assert s2.stages[-1]["failure_reason"] == "execution_timeout"

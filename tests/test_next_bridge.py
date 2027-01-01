@@ -483,6 +483,344 @@ def test_authenticated_captions_keep_prepared_description(tmp_path, monkeypatch,
     assert "&lt;测试简介&gt;" in store.html(run.name)
 
 
+def test_isolated_container_preserves_video_protocol_error(tmp_path, monkeypatch):
+    import json
+
+    from video_report_agent.report_runtime import container, models, scope
+
+    route = models.Route(primary=config.profile(config.RESPONSES, "gpt-6.3-astra"))
+    with scope.bind(route):
+        metadata = dict(
+            model_selection=dict(provider=config.RESPONSES, model="gpt-6.3-astra", thinking="low"),
+            next_runtime=dict(
+                strategy="agent",
+                original=True,
+                public=True,
+                original_consent="playback",
+                video_execution="client",
+                video_transport="websocket",
+                terms=False,
+                verify=False,
+                max_calls=6,
+                route_ref=route.reference(),
+            ),
+            report_mode="standard",
+            title="Synthetic",
+        )
+        run = tmp_path / "run"
+        run.mkdir()
+        (run / "input.json").write_text(json.dumps(metadata))
+        video = run / "source.mp4"
+        video.write_bytes(b"fixture")
+        monkeypatch.setenv("OPENAI_API_KEY", "test-only")
+        monkeypatch.setattr(
+            container,
+            "launch_command",
+            lambda *a, **kw: ["docker", "run", "--name", "video-report-task-" + "0" * 32],
+        )
+        monkeypatch.setattr(container, "wait_for_cleanup", lambda *a, **kw: None)
+
+        class FakeProc:
+            pid = 12345
+            returncode = 1
+
+            def communicate(self, data):
+                stage = run / ".next-job"
+                (stage / "next").mkdir(exist_ok=True)
+                (stage / "next/receipt.json").write_text(
+                    json.dumps(
+                        dict(
+                            status="failed",
+                            calls=[dict(name="turn-1", failure_category="video_protocol_error")],
+                        )
+                    )
+                )
+                (stage / "model-attempts.jsonl").write_text(
+                    json.dumps(
+                        dict(
+                            kind="task_result",
+                            success=False,
+                            failure_category="video_protocol_error",
+                        )
+                    )
+                    + "\n"
+                )
+                return b"", b""
+
+        monkeypatch.setattr(container.subprocess, "Popen", lambda *a, **kw: FakeProc())
+        monkeypatch.setattr(container, "recover_stage", lambda *a, **kw: None)
+        with pytest.raises(container.NativeFailure) as exc:
+            container.run_isolated(run, metadata, video)
+        assert exc.value.failure_category == "video_protocol_error"
+        assert "video_protocol_error" in str(exc.value)
+        import shutil
+
+        shutil.rmtree(run / ".next-job")
+        (run / "task-supervisor.pid").unlink(missing_ok=True)
+
+        run2 = tmp_path / "run2"
+        run2.mkdir()
+        (run2 / "input.json").write_text(json.dumps(metadata))
+        video2 = run2 / "source.mp4"
+        video2.write_bytes(b"fixture")
+
+        class BadMarkerProc:
+            pid = 12346
+            returncode = 1
+
+            def communicate(self, data):
+                (run2 / ".next-job" / "failure-category").write_text("arbitrary secret string")
+                return b"", b""
+
+        monkeypatch.setattr(container.subprocess, "Popen", lambda *a, **kw: BadMarkerProc())
+        with pytest.raises(container.NativeFailure) as exc2:
+            container.run_isolated(run2, metadata, video2)
+        assert exc2.value.failure_category is None
+        assert "arbitrary" not in str(exc2.value)
+        shutil.rmtree(run2 / ".next-job")
+        (run2 / "task-supervisor.pid").unlink(missing_ok=True)
+
+        run3 = tmp_path / "run3"
+        run3.mkdir()
+        (run3 / "input.json").write_text(json.dumps(metadata))
+        video3 = run3 / "source.mp4"
+        video3.write_bytes(b"fixture")
+
+        class ValidMarkerProc:
+            pid = 12347
+            returncode = 1
+
+            def communicate(self, data):
+                (run3 / ".next-job" / "failure-category").write_text("video_protocol_error")
+                return b"", b""
+
+        monkeypatch.setattr(container.subprocess, "Popen", lambda *a, **kw: ValidMarkerProc())
+        with pytest.raises(container.NativeFailure) as exc3:
+            container.run_isolated(run3, metadata, video3)
+        assert exc3.value.failure_category == "video_protocol_error"
+        shutil.rmtree(run3 / ".next-job")
+        (run3 / "task-supervisor.pid").unlink(missing_ok=True)
+
+
+def test_recorded_failure_category_guards_recovered_and_symlink(tmp_path):
+    import json
+
+    from video_report_agent.report_runtime.attempts import recorded_failure_category
+
+    # Recovered transient error followed by a successful task_result must not be misattributed.
+    recovered = tmp_path / "recovered"
+    recovered.mkdir()
+    (recovered / "model-attempts.jsonl").write_text(
+        "\n".join(
+            json.dumps(row)
+            for row in [
+                {"kind": "request_started", "attempt": 1, "agent_role": "main"},
+                {
+                    "kind": "request_finished",
+                    "attempt": 1,
+                    "stop_reason": "error",
+                    "failure_category": "transient_provider_failure",
+                },
+                {"kind": "request_started", "attempt": 2, "agent_role": "main"},
+                {"kind": "request_finished", "attempt": 2, "stop_reason": "stop"},
+                {"kind": "task_result", "success": True, "failure_category": None},
+            ]
+        )
+        + "\n"
+    )
+    assert recorded_failure_category(recovered) is None
+
+    # A symlinked next/ directory must never be followed.
+    target = tmp_path / "outside"
+    target.mkdir()
+    (target / "receipt.json").write_text(
+        json.dumps(
+            {
+                "status": "failed",
+                "calls": [{"name": "turn-1", "failure_category": "video_protocol_error"}],
+            }
+        )
+    )
+    linked = tmp_path / "linked"
+    linked.mkdir()
+    (linked / "next").symlink_to(target)
+    assert recorded_failure_category(linked) is None
+
+    # Receipt with earlier failure then auxiliary failure must not blame earlier call.
+    last_main_ok = tmp_path / "last_main_ok"
+    (last_main_ok / "next").mkdir(parents=True)
+    (last_main_ok / "next/receipt.json").write_text(
+        json.dumps(
+            {
+                "status": "failed",
+                "calls": [
+                    {"name": "turn-1", "failure_category": "transient_provider_failure"},
+                    {"name": "turn-2", "status": "ok"},
+                    {"name": "style", "failure_category": "output_token_limit"},
+                ],
+            }
+        )
+    )
+    assert recorded_failure_category(last_main_ok) is None
+
+
+def test_container_main_writes_allowlisted_failure_marker(tmp_path, monkeypatch):
+    import io
+    import json
+
+    from video_report_agent.report_runtime import container
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "input.json").write_text(json.dumps({}))
+    monkeypatch.setattr(container.sys, "stdin", io.StringIO(json.dumps([{}, 9999999999])))
+
+    def fail(root, meta, video):
+        (root / "next").mkdir()
+        (root / "next/receipt.json").write_text(
+            json.dumps(
+                dict(
+                    status="failed",
+                    calls=[dict(name="turn-8-read-3", failure_category="video_protocol_error")],
+                )
+            )
+        )
+        raise container.NativeFailure("Next 生成失败（ValueError）")
+
+    monkeypatch.setattr(container, "generate_report", fail)
+    assert container.main() == 1
+    assert (tmp_path / "failure-category").read_text() == "video_protocol_error"
+
+
+def test_pipeline_status_preserves_video_protocol_error(tmp_path, monkeypatch):
+    from video_report_agent.report_runtime import bridge
+
+    run = pipeline.create_run(
+        tmp_path, URL, runtime_name="next", transcript_mode="auto", prepared_source=source()
+    )
+    monkeypatch.setattr(
+        bridge,
+        "generate_report",
+        lambda *a, **kw: (_ for _ in ()).throw(
+            bridge.NativeFailure(
+                "Next 隔离任务未正常交付（video_protocol_error）",
+                failure_category="video_protocol_error",
+            )
+        ),
+    )
+    status = pipeline.generate(run, render_image=False)
+    assert status["state"] == "FAILED"
+    assert status["error_code"] == "VIDEO_PROTOCOL_ERROR"
+    assert status["failure_category"] == "video_protocol_error"
+    assert status["error_category"] == "EXTERNAL_MODEL_FAILURE"
+
+
+def test_pipeline_status_syncs_input_rejected_code(tmp_path, monkeypatch):
+    from video_report_agent.report_runtime import bridge
+
+    run = pipeline.create_run(
+        tmp_path, URL, runtime_name="next", transcript_mode="auto", prepared_source=source()
+    )
+    monkeypatch.setattr(
+        bridge,
+        "generate_report",
+        lambda *a, **kw: (_ for _ in ()).throw(
+            bridge.NativeFailure(
+                "Next 隔离任务未正常交付（input_rejected）",
+                failure_category="input_rejected",
+            )
+        ),
+    )
+    status = pipeline.generate(run, render_image=False)
+    assert status["error_category"] == "INPUT_REJECTED"
+    assert status["error_code"] == "INPUT_REJECTED"
+    assert status["failure_category"] == "input_rejected"
+
+
+def test_client_video_protocol_error_flows_end_to_end_to_status(tmp_path, monkeypatch):
+    import json
+
+    import httpx
+
+    from video_report_agent.report_runtime import models, playback, scope
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only")
+    route = models.Route(primary=config.profile(config.RESPONSES, "gpt-6.3-astra"))
+    with scope.bind(route):
+        run = pipeline.create_run(
+            tmp_path,
+            URL,
+            runtime_name="next",
+            hosted=True,
+            transcript_mode="auto",
+            prepared_source=source(),
+        )
+        meta = json.loads((run / "input.json").read_text())
+        meta["model_selection"] = dict(
+            provider=config.RESPONSES, model="gpt-6.3-astra", thinking="low"
+        )
+        meta["next_runtime"] = dict(
+            strategy="agent",
+            original=True,
+            public=True,
+            original_consent="playback",
+            video_execution="client",
+            video_transport="http",
+            terms=False,
+            verify=False,
+            max_calls=6,
+            route_ref=route.reference(),
+        )
+        (run / "input.json").write_text(json.dumps(meta))
+        Store(tmp_path / "state.sqlite3", initialize=False).metadata(run.name, meta)
+        video = run / "download/source.mp4"
+        video.parent.mkdir(exist_ok=True)
+        video.write_bytes(b"fixture")
+        from types import SimpleNamespace
+
+        monkeypatch.setattr(
+            pipeline,
+            "download_original_video",
+            lambda *a, **kw: SimpleNamespace(
+                media_path=video, title="Synthetic", uploader="Tester", attribution="Bilibili"
+            ),
+        )
+        monkeypatch.setattr(
+            playback.Movie, "open", lambda _: playback.Movie(video, 100, 640, 360, 25)
+        )
+
+        async def bad_send(client, request, **kw):
+            data = dict(
+                model="gpt-6.3-astra",
+                usage=dict(input_tokens=10, output_tokens=5),
+                status="completed",
+                output=[
+                    dict(
+                        type="video_read_call",
+                        status="completed",
+                        execution="client",
+                        call_id="bad",
+                        video_id="../../foreign",
+                        start_seconds=0,
+                        end_seconds=1,
+                        modalities=["frames"],
+                        frames=dict(fps=1),
+                    )
+                ],
+            )
+            return httpx.Response(
+                200,
+                request=request,
+                text="data: " + json.dumps(dict(type="response.completed", response=data)) + "\n\n",
+            )
+
+        monkeypatch.setattr(httpx.AsyncClient, "send", bad_send)
+        status = pipeline.generate(run, render_image=False)
+    assert status["state"] == "FAILED"
+    assert status["error_code"] == "VIDEO_PROTOCOL_ERROR"
+    assert status["failure_category"] == "video_protocol_error"
+    assert status["error_category"] == "EXTERNAL_MODEL_FAILURE"
+
+
 @pytest.mark.parametrize("clear", [False, True])
 def test_foreign_material_or_unintelligible(tmp_path, monkeypatch, clear):
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-primary")

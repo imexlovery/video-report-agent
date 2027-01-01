@@ -25,6 +25,48 @@ class Rejected(ValueError):
     """Only fixed, safe diagnostics may be returned to the model."""
 
 
+def _read_error(exc):
+    """Classify local media failures without leaking raw exception text."""
+    if isinstance(exc, Rejected):
+        return str(exc), "rejected"
+    if isinstance(exc, subprocess.TimeoutExpired):
+        return (
+            "Decoder timed out. Try a shorter interval or split audio and frames.",
+            "decode_timeout",
+        )
+    if isinstance(exc, ValueError) and str(exc).startswith("材料过大"):
+        return (
+            "Encoded media exceeds batch or context byte limit. "
+            "Use a shorter interval, smaller frames, or split audio and frames.",
+            "media_size_limit",
+        )
+    if isinstance(exc, ValueError) and str(exc).startswith(
+        ("片尾已没有画面", "画面时间重复", "该时间点没有可解码画面", "画面时间无法对齐")
+    ):
+        return (
+            "Requested frame timestamp unavailable in range. "
+            "Try an earlier or shorter interval.",
+            "frame_unavailable",
+        )
+    if isinstance(exc, ValueError) and str(exc).startswith("未能读全指定音轨"):
+        return (
+            "Audio clip could not be decoded completely. Try a shorter interval.",
+            "audio_decode_error",
+        )
+    if isinstance(exc, subprocess.CalledProcessError):
+        return (
+            "FFmpeg failed to decode this request. "
+            "Try a shorter interval, smaller frames, or split audio and frames.",
+            "decode_error",
+        )
+    if isinstance(exc, OSError):
+        return (
+            "Media I/O error while reading this window. Retry with a shorter interval.",
+            "io_error",
+        )
+    return "Cannot decode. Try a shorter interval, smaller frames or lower fps.", "decode_error"
+
+
 def _number(value, maximum):
     if type(value) not in (int, float) or not 0 <= value <= maximum:
         raise Rejected("Invalid number or interval. Use the original video timeline.")
@@ -115,6 +157,7 @@ class ClientTurn:
         self.batch_audio = 0
         self.empty_batches = 0
         self.closed = False
+        self.closed_retries = 0
         self.more = False
 
     def check(self):
@@ -193,12 +236,8 @@ class ClientTurn:
             except RequestDeadline:
                 raise
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
-                output = (
-                    str(exc)
-                    if isinstance(exc, Rejected)
-                    else ("Cannot decode. Try a shorter interval, smaller frames or lower fps.")
-                )
-                row.update(status="rejected", reason=output)
+                output, kind = _read_error(exc)
+                row.update(status="rejected", reason=output, error_kind=kind)
             span.update(
                 {k: v for k, v in row.items() if k not in ("type", "status")},
                 tool_type=row["type"], outcome=row["status"],
@@ -214,14 +253,37 @@ class ClientTurn:
             reply["status"] = "completed"
         return reply
 
+    def _reject(self, call, record, message, error_kind):
+        row = dict(
+            type=call["type"],
+            **request_summary(call, time_limit=86400),
+            status="rejected",
+            reason=message,
+            error_kind=error_kind,
+        )
+        trace = RunTrace(self.session.trace_root or self.session.output)
+        with trace.span("video_read", operation=record["name"], redact_error=True) as span:
+            span.update(
+                {k: v for k, v in row.items() if k not in ("type", "status")},
+                tool_type=row["type"], outcome=row["status"],
+            )
+        record["client_video"]["tools"].append(row)
+        reply = dict(
+            type=call["type"] + "_output",
+            execution="client",
+            call_id=call["call_id"],
+            output=message,
+        )
+        if call["type"] == "video_read_call":
+            reply["status"] = "completed"
+        return reply
+
     def accept(self, result, record):
         """Only the next completed exchange acknowledges delivered media."""
         output = result.pop("client_output")
         if any(item["type"] not in (*CALLS, "reasoning", "message") for item in output):
             raise ValueError("原片返回了未授权的工具")
         calls = [item for item in output if item["type"] in CALLS]
-        if len(calls) > MAX_BATCH or (calls and self.closed):
-            raise ValueError("原片工具请求超额")
         for call in calls:
             key = call.get("call_id")
             status = call.get(
@@ -239,17 +301,48 @@ class ClientTurn:
                 raise ValueError("无效原片工具请求")
             self.ids.add(key)
         result["video_reads"], self.pending = self.pending, []
-        self.more = bool(calls)
         if not calls:
+            self.more = False
             return
+        if self.closed:
+            message = "Reading phase is closed. Do not call video_read; submit or bookmark now."
+            replies = [self._reject(call, record, message, "turn_closed") for call in calls]
+            has_text = bool(str(result.get("text") or "").strip())
+            if has_text or self.closed_retries >= 1 or self.session.video_extras_left < 1:
+                self.more = False
+                return
+            self.closed_retries += 1
+            self.history.extend(output)
+            self.history.extend(replies)
+            self.history.append(
+                dict(
+                    role="user",
+                    content=(
+                        "本轮取材已结束，不再执行读片工具。"
+                        "请直接交稿或用 bookmark 保存时间笔记。"
+                    ),
+                )
+            )
+            self.steps += 1
+            self.more = True
+            return
+        self.more = True
         self.history.extend(output)
         self.batch_audio = 0
         self.player.byte_limit = min(MAX_CONTEXT_BYTES, self.player.sent + MAX_BATCH_BYTES)
-        for call in calls:
+        allowed, overflow = calls[:MAX_BATCH], calls[MAX_BATCH:]
+        for call in allowed:
             self.history.append(self._fulfill(call, record))
+        if overflow:
+            message = (
+                f"This batch allows at most {MAX_BATCH} tool calls. "
+                f"Only the first {MAX_BATCH} were processed; request the rest in the next step."
+            )
+            for call in overflow:
+                self.history.append(self._reject(call, record, message, "batch_limit"))
         if self.pending:
             self.empty_batches = 0
-        elif any(c["type"] == "video_read_call" for c in calls):
+        elif any(c["type"] == "video_read_call" for c in allowed):
             self.empty_batches += 1
         self.steps += 1
         self.closed = (

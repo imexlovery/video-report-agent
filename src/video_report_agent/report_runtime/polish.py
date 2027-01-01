@@ -6,6 +6,7 @@ import subprocess
 
 import httpx
 
+from ..failures import RequestDeadline
 from ..next_report.render import MEDIA_CLASSES, Article
 from ..style_edit import _Document, merge_style_change
 
@@ -72,15 +73,25 @@ def patch(draft, slots, answer):
     return merge_style_change(draft, candidate, _allow_partial=False)[0]
 
 
-def polish(session, draft, original):
+def _style_limit(session, text):
+    from . import config
+
+    row = config.profile(session.provider, session.model)
+    if "style" in row.budgets:
+        return None
+    return min(6000, max(2000, 1500 + len(text) // 3))
+
+
+def polish(session, draft, original, *, details=None):
     if session.turns_used >= session.max_calls:
         return "skip:budget", draft, original
+    before_calls = len(session.calls)
     try:
         slots = editable(draft)
         if not slots:
             return "skip:no_text", draft, original
         text = json.dumps({i: s["text"] for i, s in slots.items()}, ensure_ascii=False)
-        answer = session.ask("style", PROMPT + text)
+        answer = session.ask("style", PROMPT + text, limit=_style_limit(session, text))
         revised = patch(draft, slots, answer)
         if revised == draft:
             return "unchanged", draft, original
@@ -104,5 +115,17 @@ def polish(session, draft, original):
         OSError,
         httpx.HTTPError,
         subprocess.SubprocessError,
-    ):
+    ) as exc:
+        if details is not None:
+            last = session.calls[-1] if len(session.calls) > before_calls else {}
+            if isinstance(exc, RequestDeadline):
+                details["failure_reason"] = "execution_timeout"
+            elif last.get("name") == "style" and last.get("failure_category"):
+                details["failure_reason"] = last["failure_category"]
+            elif isinstance(exc, json.JSONDecodeError):
+                details["failure_reason"] = "invalid_style_json"
+            elif isinstance(exc, ValueError):
+                details["failure_reason"] = "invalid_style_response"
+            else:
+                details["failure_reason"] = "style_runtime_error"
         return "fallback:original", draft, original

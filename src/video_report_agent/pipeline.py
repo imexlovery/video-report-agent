@@ -925,6 +925,8 @@ def generate(
                 status["style_edit"] = {
                     key: style[key] for key in ("status", "reason") if key in style
                 }
+                if "failure_reason" in style and "reason" not in status["style_edit"]:
+                    status["style_edit"]["reason"] = style["failure_reason"]
                 store.capture(run, execution_id, names=STYLE_DOCUMENTS)
                 detail.update(output={"artifact": "report.html"},
                               style_edit=status["style_edit"],
@@ -972,6 +974,24 @@ def generate(
             category = "IMPLEMENTATION_FAILURE"
         code, message = category, str(exc)
         diagnostics = {}
+        if isinstance(exc, NativeFailure) and exc.failure_category:
+            diagnostics["failure_category"] = exc.failure_category
+            native_codes = {
+                "input_content_rejected": "MODEL_INPUT_REJECTED",
+                "output_content_rejected": "MODEL_OUTPUT_REJECTED",
+                "transient_provider_failure": "MODEL_CONNECTION_ERROR",
+                "auth_or_quota_failure": "MODEL_AUTH_ERROR",
+                "invalid_provider_request": "MODEL_REQUEST_REJECTED",
+                "video_protocol_error": "VIDEO_PROTOCOL_ERROR",
+            }
+            if exc.failure_category in native_codes:
+                code = native_codes[exc.failure_category]
+            elif exc.failure_category == "execution_timeout":
+                category = code = "EXECUTION_TIMEOUT"
+            elif exc.failure_category == "original_evidence_incomplete":
+                category, code = "REPORT_INVALID", "ORIGINAL_EVIDENCE_INCOMPLETE"
+            elif exc.failure_category == "input_rejected":
+                category = code = "INPUT_REJECTED"
         if isinstance(exc, RequestDeadline):
             category = code = "EXECUTION_TIMEOUT"
         elif isinstance(exc, MissingOriginalEvidence):

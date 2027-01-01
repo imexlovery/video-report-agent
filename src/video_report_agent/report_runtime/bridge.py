@@ -16,7 +16,9 @@ from .plugins import select, verify
 
 
 class NativeFailure(RuntimeError):
-    pass
+    def __init__(self, message, *, failure_category=None):
+        super().__init__(message)
+        self.failure_category = failure_category
 
 
 def original_access(provider, execution=None):
@@ -189,7 +191,14 @@ def generate_report(run: Path, metadata: dict, video=None):
 
         raise UrlIngestError("ORIGINAL_VIDEO_INVALID", str(exc)) from None
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-        raise NativeFailure(f"Next 生成失败（{type(exc).__name__}）") from None
+        from .attempts import recorded_failure_category
+
+        category = recorded_failure_category(run)
+        detail = f"，{category}" if category else ""
+        raise NativeFailure(
+            f"Next 生成失败（{type(exc).__name__}{detail}）",
+            failure_category=category,
+        ) from None
     html = (dest / "report.html").read_text()
     if options["public"]:
         if original:

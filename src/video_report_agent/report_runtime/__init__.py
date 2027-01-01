@@ -376,7 +376,7 @@ class Session:
                 and result["status"] == "completed"
                 and not result.get("failure")
                 and not result["text"].strip()
-                and (result.get("video_reads") or (client and client.more))
+                and (client.more if client else result.get("video_reads"))
             )
             if empty_read:
                 # A tools-only turn is not a submission. Let the author respond
@@ -445,7 +445,7 @@ class Session:
             with RunTrace(self.trace_root or self.output).span(name) as record:
                 row["status"] = func(self) or "ok"
                 record["outcome"] = row["status"]
-                if name == "check" and "failure_reason" in row:
+                if name in ("check", "style") and "failure_reason" in row:
                     record["failure_reason"] = row["failure_reason"]
         finally:
             if row["status"] == "running":
@@ -672,12 +672,16 @@ class Session:
                 if self.style_edit:
                     from .polish import polish
 
+                    style_details = {}
+
                     def copy_edit(session):
                         nonlocal draft, article
-                        status, draft, article = polish(session, draft, article)
+                        status, draft, article = polish(
+                            session, draft, article, details=style_details
+                        )
                         return status
 
-                    self.stage("style", copy_edit)
+                    self.stage("style", copy_edit, details=style_details)
                     self.write_draft("final.txt", draft)
                 if self.original and self.original.stills:
                     self.original.illustrate(article)

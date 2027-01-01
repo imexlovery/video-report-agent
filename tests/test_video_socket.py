@@ -226,3 +226,83 @@ def test_batch_limits_include_prior_tool_output(job, monkeypatch):
     assert isinstance(seen[1]["input"][0]["output"], dict)
     assert isinstance(seen[1]["input"][1]["output"], str)
     assert len(s.original.reads) == 1
+
+
+def test_websocket_batch_over_limit_keeps_incremental_cursor(job, monkeypatch):
+    s, run, decoded = job
+    requests = []
+    batch = [
+        call(
+            f"k{i}",
+            start_seconds=i * 10,
+            end_seconds=i * 10 + 1,
+            modalities=["frames"],
+            frames=dict(fps=1, size=dict(width=320, height=180)),
+        )
+        for i in range(11)
+    ]
+
+    def handle(ws):
+        for raw in ws:
+            requests.append(json.loads(raw))
+            i = len(requests)
+            if i == 1:
+                complete(ws, i, [dict(type="reasoning", encrypted_content="private"), *batch])
+            elif i == 2:
+                complete(ws, i, [call("aud", start_seconds=5, end_seconds=7, modalities=["audio"])])
+            else:
+                complete(ws, i, [answer(DRAFT)])
+
+    with socket_server(monkeypatch, handle):
+        run()
+    assert requests[1]["previous_response_id"] == "resp_1"
+    assert len(requests[1]["input"]) == 11
+    assert [x["call_id"] for x in requests[1]["input"]] == [f"k{i}" for i in range(11)]
+    assert all(isinstance(x["output"], dict) for x in requests[1]["input"][:8])
+    assert all(isinstance(x["output"], str) for x in requests[1]["input"][8:])
+    assert requests[2]["previous_response_id"] == "resp_2"
+    assert decoded == [(5, 2)]
+    assert (s.output / "report.html").exists()
+
+
+def test_websocket_closed_empty_recover_keeps_incremental_cursor(job, monkeypatch):
+    s, run, decoded = job
+    requests = []
+
+    def handle(ws):
+        for raw in ws:
+            requests.append(json.loads(raw))
+            i = len(requests)
+            if i == 1:
+                first = call(
+                    "s1",
+                    start_seconds=1,
+                    end_seconds=3,
+                    modalities=["audio", "frames"],
+                    frames=dict(fps=1, size=dict(width=320, height=180)),
+                )
+                complete(ws, i, [first])
+            elif i <= 6:
+                frame_call = call(
+                    f"s{i}",
+                    start_seconds=i + 2,
+                    end_seconds=i + 3,
+                    modalities=["frames"],
+                    frames=dict(fps=1, size=dict(width=320, height=180)),
+                )
+                complete(ws, i, [frame_call])
+            elif i == 7:
+                stray = call("stray", start_seconds=5, end_seconds=7, modalities=["audio"])
+                complete(ws, i, [stray])
+            else:
+                complete(ws, i, [answer(DRAFT)])
+
+    with socket_server(monkeypatch, handle):
+        run()
+    assert requests[7]["previous_response_id"] == "resp_7"
+    assert requests[7]["tool_choice"] == "none"
+    assert requests[7]["input"][0]["type"] == "video_read_call_output"
+    assert requests[7]["input"][0]["call_id"] == "stray"
+    assert isinstance(requests[7]["input"][0]["output"], str)
+    assert decoded == [(1, 2)]
+    assert (s.output / "report.html").exists()

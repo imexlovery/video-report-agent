@@ -61,6 +61,103 @@ PROVIDER_CODES = (
         "rate_limit_exceeded",
     )
 )
+FAILURE_CATEGORIES = frozenset({
+    "video_protocol_error",
+    "output_token_limit",
+    "auth_or_quota_failure",
+    "input_content_rejected",
+    "output_content_rejected",
+    "transient_provider_failure",
+    "invalid_provider_request",
+    "unknown_provider_failure",
+    "execution_timeout",
+    "input_rejected",
+    "original_evidence_incomplete",
+    "agent_error",
+})
+
+
+def _read_bounded_text(path, limit):
+    if not path.is_file() or path.is_symlink() or path.stat().st_size > limit:
+        return None
+    return path.read_text(encoding="utf-8", errors="ignore")
+
+
+def recorded_failure_category(root):
+    """Extract only an allowlisted failure category from sanitized local records."""
+    try:
+        text = _read_bounded_text(root / "failure-category", 64)
+        if text is not None:
+            value = text.strip()
+            if value in FAILURE_CATEGORIES:
+                return value
+    except OSError:
+        pass
+    lines = []
+    try:
+        raw_log = _read_bounded_text(root / "model-attempts.jsonl", 8 * 1024 * 1024)
+        if raw_log is not None:
+            lines = raw_log.splitlines()
+            for raw in reversed(lines):
+                try:
+                    event = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(event, dict) and event.get("kind") == "task_result":
+                    if event.get("success") is True:
+                        return None
+                    cat = event.get("failure_category")
+                    return cat if cat in FAILURE_CATEGORIES else None
+    except OSError:
+        pass
+    next_dir = root / "next"
+    try:
+        if next_dir.is_dir() and not next_dir.is_symlink():
+            raw_receipt = _read_bounded_text(next_dir / "receipt.json", 4 * 1024 * 1024)
+            if raw_receipt is not None:
+                data = json.loads(raw_receipt)
+                if isinstance(data, dict):
+                    if data.get("status") == "ok":
+                        return None
+                    calls = data.get("calls")
+                    if isinstance(calls, list):
+                        last_main = next(
+                            (
+                                call
+                                for call in reversed(calls)
+                                if isinstance(call, dict)
+                                and call.get("name")
+                                not in ("style", "diagram", "check", "term-search")
+                            ),
+                            None,
+                        )
+                        if last_main:
+                            cat = last_main.get("failure_category")
+                            return cat if cat in FAILURE_CATEGORIES else None
+                        return None
+    except (OSError, ValueError, TypeError):
+        pass
+    roles = {}
+    last_main = None
+    for raw in lines:
+        try:
+            event = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        if event.get("kind") == "request_started":
+            roles[event.get("attempt")] = event.get("agent_role")
+        elif (
+            event.get("kind") == "request_finished"
+            and roles.get(event.get("attempt")) != "auxiliary"
+        ):
+            last_main = event
+    if last_main and last_main.get("stop_reason") == "error":
+        cat = last_main.get("failure_category")
+        if cat in FAILURE_CATEGORIES:
+            return cat
+    return None
 
 
 class SocketRejection(ValueError):

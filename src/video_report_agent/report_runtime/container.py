@@ -193,10 +193,22 @@ def run_isolated(run, metadata, video):
             raise UrlIngestError("ORIGINAL_VIDEO_INVALID", "原片需要对齐的画面和原声。")
         result = stage / "report.html"
         if process.returncode or not result.is_file() or result.is_symlink():
-            raise NativeFailure("Next 隔离任务未正常交付")
+            from .attempts import recorded_failure_category
+
+            category = recorded_failure_category(stage)
+            detail = f"（{category}）" if category else ""
+            raise NativeFailure(
+                f"Next 隔离任务未正常交付{detail}", failure_category=category
+            )
         receipt = json.loads((stage / "next/receipt.json").read_text())
         if receipt.get("status") != "ok":
-            raise NativeFailure("Next 隔离任务没有完成回执")
+            from .attempts import recorded_failure_category
+
+            category = recorded_failure_category(stage)
+            detail = f"（{category}）" if category else ""
+            raise NativeFailure(
+                f"Next 隔离任务没有完成回执{detail}", failure_category=category
+            )
         result.replace(run / "report.html")
         return SimpleNamespace(calls=receipt["calls"], stages=receipt["stages"])
     finally:
@@ -232,6 +244,14 @@ def main():
         return 1
     except Exception:
         # The receipt and trace have sanitized failure categories.
+        from .attempts import FAILURE_CATEGORIES, recorded_failure_category
+
+        category = recorded_failure_category(root)
+        if category in FAILURE_CATEGORIES:
+            try:
+                (root / "failure-category").write_text(category, encoding="utf-8")
+            except OSError:
+                pass
         return 1
     return 0
 

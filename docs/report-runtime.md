@@ -162,7 +162,7 @@ uv run video-report-next --provider openai-codex --model gpt-6.3-astra --thinkin
 
 使用 `VREPORT_VIDEO_EXECUTION=client` 或独立命令的 `--video-execution client`。嵌入式调用在 `build_session` 设置 `client_video=True`。仅适用于启用原片能力的 Responses agent，任务在创建时记录 `next_runtime.video_execution`，无此字段的既有 Responses 任务保持 server。两种方式都使用 API Key，客户端不会调用 Files 或切换为上传、订阅或转写。
 
-按 [OpenAI 客户端读片协议](https://developers.openai.com/api/docs/guides/tools-video-understanding)提供单一视频引用。Astra 选择音画和时段，本机或隔离任务容器中的 FFmpeg 只执行通过校验的请求。可查询元数据，先裁剪再缩放 JPEG，按实际时间戳交付，原声为单段 M4A。若指定秒数只有局部裁剪画面，报告仅保留图注，避免展示未查看的区域。区间含起点、不含终点。每批工具结果合计最多 240 秒音频及 2.5 MiB 编码媒体，单次最多 48 帧，帧边长至多 1920，总计至多 3200 万像素，沿用播放器单次 15 MiB 编码数据限制。无效选窗返回简短原因，供模型缩小范围。文件标识错误、调用编号重复或单批超过八个工具请求时停止。
+按 [OpenAI 客户端读片协议](https://developers.openai.com/api/docs/guides/tools-video-understanding)提供单一视频引用。Astra 选择音画和时段，本机或隔离任务容器中的 FFmpeg 只执行通过校验的请求。可查询元数据，先裁剪再缩放 JPEG，按实际时间戳交付，原声为单段 M4A。若指定秒数只有局部裁剪画面，报告仅保留图注，避免展示未查看的区域。区间含起点、不含终点。单条响应最多并行执行 8 个工具调用，超出部分按安全拒绝回执提示模型下批继续；本轮取材关闭后仍收到工具调用时，若已带正文则忽略工具并完成本轮，若无正文且仍有额外预算则至多补发 1 次拒绝回执提示收尾，重复空正文或无预算时以 `未正常成稿` 结束。每批工具结果合计最多 240 秒音频及 2.5 MiB 编码媒体，单次最多 48 帧，帧边长至多 1920，总计至多 3200 万像素，沿用播放器单次 15 MiB 编码数据限制。无效选窗返回简短原因，供模型缩小范围；`video_read` trace 的 `error_kind` 区分 `rejected`、`batch_limit`、`turn_closed`、`decode_timeout`、`media_size_limit`、`frame_unavailable`、`audio_decode_error`、`decode_error` 与 `io_error`。文件标识错误、未授权工具或调用编号重复时停止，并通过白名单校验的脱敏 `failure_category` 透传到任务状态。
 
 - 使用 `store=false`。默认通过 [Responses WebSocket](https://developers.openai.com/api/docs/guides/websocket-mode) 在同一轮复用连接。每 15 秒发送心跳，等待心跳响应最多 30 秒，心跳不延长单次请求时限。连接仍有效时用上一响应编号只送新增结果，减少重复传输，不保证减少计费。重连时按顺序重放本轮前文、加密推理项、工具调用和结果。HTTP 模式每次均重放本轮历史。2.5 MiB 限制针对一批新增媒体，不涵盖重放、协议及文本开销。每轮最多 1080 秒音频、64 帧、16 MiB 编码媒体。最多六批工具请求，连续两批读不到有效音画也会关闭本轮工具，让作者交稿或用 bookmark 写时间笔记。下一轮保留笔记与已核验时间，不重新发送历史音画。整片可回看，仍需满足声画证据要求。
 - 设 `VREPORT_MAX_CALLS=N` 时，写作、校订等共 N 轮，另有全任务共享的 3N 次工具往返和断流接续，最多 4N 次 Responses 请求，默认 24 次。每次请求独立记录用量与计价，重放也可能产生输入费用。回执的 `video_budget` 可核对预算。仍受任务总期限限制。
@@ -225,7 +225,7 @@ Next agent 的纯转写精读默认让作者看到逐句编号和原文，例如
 
 URL 任务的 Next agent 只有同时开启术语纠正和 `VREPORT_TERM_SEARCH=1`，且选择 OpenAI Responses 才提供 `lookup`。作者只能提供本次原句中的连续短词和编号，程序拒绝无来源或疑似网址、长数字的请求。至多一次搜索，只把词语交给当前渠道，取回有引用的来源标题辨名。标题和网址留在本次回执中。未取得来源就保留原表述或省略疑点。外部材料不能替代原句支撑判断。查词占一轮，至少留一轮交稿，搜索工具费和模型用量分别记录。原片、订阅和跨渠道备用不提供这项搜索。
 
-`report_inspection` 可检查实际交付的 920 和 390 像素页面，记录页面溢出、缺图与可疑布局到 `next/inspection.json`。页面整体溢出、资源加载失败或缺图阻止交付。可滚动表格中的宽单元格只作复核提示。速览交稿检查 2400 字正文上限。独立校订默认预算为 2000，可用 `budgets.style` 调整，失败保留原稿。
+`report_inspection` 可检查实际交付的 920 和 390 像素页面，记录页面溢出、缺图与可疑布局到 `next/inspection.json`。页面整体溢出、资源加载失败或缺图阻止交付。可滚动表格中的宽单元格只作复核提示。速览交稿检查 2400 字正文上限。独立校订默认按正文长度在 2000–6000 间动态分配预算，显式配置 `budgets.style` 时按配置执行；失败保留原稿并记录脱敏 `failure_reason`。
 
 `VREPORT_TASK_ISOLATION=docker` 复用任务监督和清理机制。仅将本次作者材料、日志及必要媒体挂入隔离目录。模型路由凭据由标准输入传递。禁止在此模式挂入个人订阅登录态。原片上传得到文件编号后立即保存待清理回执，中断后仅在原渠道凭据核验通过时补删。无回执或服务不可用时无法证明远端即时清除。恢复时需要先确认任务容器及网络已经释放。
 
@@ -245,7 +245,7 @@ URL 任务的 Next agent 只有同时开启术语纠正和 `VREPORT_TERM_SEARCH=
 
 独立 CLI 和 `generate --runtime next` 使用 `--style-edit` 开启，默认关闭。仅限 agent 精读。Python 用 `build_session(..., style_edit=True)`，URL 用 `create_run(..., next_style_edit=True)`。任务保存 `next_runtime.style_edit`，旧任务和 Pi 的顶层同名设置均不会授权 Next 校订。
 
-先成稿并完成作者申请的绘图，再用剩余预算发一次独立请求。沿用本次模型、思考档和计费渠道，只提供正文文字片段，不发原片、转写和作者对话。校订只提局部替换，复用文风合并检查，保护数字、公式、来源、图注与结构，另核对部分人称和限定词。程序不能保证语义等价。首次稿在 `draft.txt`，开启后的实际交付正文在 `final.txt`，`receipt.json` 中的 `style` 阶段记录采用、未变、预算不足或失败回退。验收时按[编辑偏好](report-editorial-preferences.md)复核实际改动。
+先成稿并完成作者申请的绘图，再用剩余预算发一次独立请求。沿用本次模型、思考档和计费渠道，只提供正文文字片段，不发原片、转写和作者对话。未显式配置 `budgets.style` 时按正文长度在 2000–6000 间动态分配预算，显式配置时按配置执行。校订只提局部替换，复用文风合并检查，保护数字、公式、来源、图注与结构，另核对部分人称和限定词。程序不能保证语义等价。首次稿在 `draft.txt`，开启后的实际交付正文在 `final.txt`，`receipt.json` 中的 `style` 阶段记录采用、未变、预算不足或失败回退，回退时同步记录脱敏 `failure_reason` 到 `run.trace.jsonl` 与 `status.json` 的 `style_edit.reason`。验收时按[编辑偏好](report-editorial-preferences.md)复核实际改动。
 
 ### Standard 写作与排版
 

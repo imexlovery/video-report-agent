@@ -393,3 +393,156 @@ def test_suggested_overview_avoids_empty_tail_sample(tmp_path, duration):
         movie,
     )
     assert len(args["at"]) == 10 and args["at"][-1] < duration - 1 / 25
+
+
+@pytest.mark.parametrize("count", [9, 11, 12])
+def test_batch_over_limit_truncates_and_continues_to_submit(job, monkeypatch, count):
+    from video_report_agent.report_runtime.client_video import MAX_BATCH
+
+    s, run = job
+    batch = [
+        call(
+            f"f{i}",
+            start_seconds=i * 5,
+            end_seconds=i * 5 + 1,
+            modalities=["frames"],
+            frames=dict(fps=1, size=dict(width=320, height=180)),
+        )
+        for i in range(count)
+    ]
+    audio = [call("aud", start_seconds=5, end_seconds=7, modalities=["audio"])]
+    seen = stub(monkeypatch, [batch, audio, [answer()]])
+    run()
+    assert (s.output / "report.html").exists()
+    replies = [item for item in seen[1]["input"] if item.get("type") == "video_read_call_output"]
+    assert [r["call_id"] for r in replies] == [f"f{i}" for i in range(count)]
+    assert all(
+        isinstance(r["output"], dict) and r["output"].get("frames") for r in replies[:MAX_BATCH]
+    )
+    assert all(
+        isinstance(r["output"], str) and str(MAX_BATCH) in r["output"]
+        for r in replies[MAX_BATCH:]
+    )
+    tools = s.calls[0]["client_video"]["tools"]
+    assert [t["status"] for t in tools[:MAX_BATCH]] == ["ok"] * MAX_BATCH
+    assert [t["status"] for t in tools[MAX_BATCH:]] == ["rejected"] * (count - MAX_BATCH)
+    assert all(t.get("error_kind") == "batch_limit" for t in tools[MAX_BATCH:])
+    assert s.calls[0]["status"] == "ok"
+
+
+def test_batch_overflow_still_rejects_invalid_identifier(job, monkeypatch):
+    from video_report_agent.report_runtime.client_video import MAX_BATCH
+
+    s, run = job
+    batch = [
+        call(
+            f"f{i}",
+            start_seconds=i * 5,
+            end_seconds=i * 5 + 1,
+            modalities=["frames"],
+            frames=dict(fps=1, size=dict(width=320, height=180)),
+            **({"video_id": "../../foreign"} if i == MAX_BATCH else {}),
+        )
+        for i in range(MAX_BATCH + 1)
+    ]
+    stub(monkeypatch, [batch])
+    with pytest.raises(ValueError, match="无效客户端读片响应"):
+        run()
+    assert s.calls[0]["failure_category"] == "video_protocol_error"
+    assert not s.original.reads
+
+
+@pytest.mark.parametrize("mode", ["with_text", "empty_recover", "empty_repeat", "no_budget"])
+def test_closed_turn_tolerates_stray_tool_calls(job, monkeypatch, mode):
+    s, run = job
+    if mode == "no_budget":
+        s.max_calls = 1
+        steps = [
+            [call(f"s{i}", start_seconds=i)] for i in range(3)
+        ] + [[call("stray", start_seconds=10)]]
+        seen = stub(monkeypatch, steps)
+        with pytest.raises(ValueError, match="未正常成稿"):
+            run()
+        assert s.calls[-1].get("failure_category") != "video_protocol_error"
+        assert s.calls[-1]["client_video"]["tools"][0]["status"] == "rejected"
+        assert len(seen) == 4
+        return
+    if mode == "with_text":
+        steps = [[call(f"s{i}", start_seconds=i)] for i in range(6)]
+        steps.append([call("stray", start_seconds=10), answer()])
+        seen = stub(monkeypatch, steps)
+        run()
+        assert (s.output / "report.html").exists()
+        assert len(seen) == 7
+        assert s.calls[-1]["client_video"]["tools"][0]["status"] == "rejected"
+        assert s.calls[-1]["client_video"]["tools"][0]["error_kind"] == "turn_closed"
+        return
+    if mode == "empty_recover":
+        steps = [[call(f"s{i}", start_seconds=i)] for i in range(6)]
+        steps.extend([[call("stray", start_seconds=10)], [answer()]])
+        seen = stub(monkeypatch, steps)
+        run()
+        assert (s.output / "report.html").exists()
+        assert len(seen) == 8 and seen[-1]["tool_choice"] == "none"
+        stray_reply = seen[-1]["input"][-2]
+        assert stray_reply["type"] == "video_read_call_output"
+        assert stray_reply["call_id"] == "stray"
+        assert isinstance(stray_reply["output"], str)
+        assert s.calls[-2]["client_video"]["tools"][0]["error_kind"] == "turn_closed"
+        return
+    steps = [[call(f"s{i}", start_seconds=i)] for i in range(6)]
+    steps.extend([[call("stray1", start_seconds=10)], [call("stray2", start_seconds=11)]])
+    seen = stub(monkeypatch, steps)
+    with pytest.raises(ValueError, match="未正常成稿"):
+        run()
+    assert len(seen) == 8
+    assert all(c.get("failure_category") != "video_protocol_error" for c in s.calls)
+
+
+def test_client_prompt_declares_max_batch(tmp_path):
+    from video_report_agent.report_runtime.client_video import MAX_BATCH
+    from video_report_agent.report_runtime.original import Original
+
+    movie = playback.Movie(tmp_path / "fixture.mp4", 600, 1920, 1080, 25)
+    prompt = Original(movie, True, client=True).instructions(True)
+    assert f"最多并行 {MAX_BATCH} 个工具调用" in prompt
+
+
+@pytest.mark.parametrize(
+    "exc,kind,fragment",
+    [
+        (subprocess.TimeoutExpired("ffmpeg", 60), "decode_timeout", "timed out"),
+        (ValueError("材料过大，请缩小本次音画范围"), "media_size_limit", "byte limit"),
+        (ValueError("片尾已没有画面，请向前选取"), "frame_unavailable", "timestamp unavailable"),
+        (
+            ValueError("该时间点没有可解码画面，请选邻近的时刻"),
+            "frame_unavailable",
+            "timestamp unavailable",
+        ),
+        (ValueError("画面时间无法对齐"), "frame_unavailable", "timestamp unavailable"),
+        (Rejected("Bad interval."), "rejected", "Bad interval."),
+        (ValueError("未能读全指定音轨，请缩小范围重试"), "audio_decode_error", "Audio clip"),
+        (subprocess.CalledProcessError(1, "ffmpeg"), "decode_error", "FFmpeg failed"),
+        (OSError("disk error"), "io_error", "I/O error"),
+    ],
+)
+def test_fulfill_distinguishes_media_failure_kinds(job, monkeypatch, exc, kind, fragment):
+    s, _ = job
+    movie = playback.Movie(s.trace_root / "source.mp4", 100, 640, 360, 25)
+    s.original = type("Orig", (), {"movie": movie})()
+    turn = ClientTurn(s, "turn-1", "prompt")
+
+    def boom(*a, **kw):
+        raise exc
+
+    monkeypatch.setattr(turn.player, "watch", boom)
+    record = dict(name="turn-1", client_video=dict(tools=[]))
+    reply = turn._fulfill(call("x"), record)
+    assert fragment in reply["output"]
+    tool = record["client_video"]["tools"][0]
+    assert tool["status"] == "rejected" and tool["error_kind"] == kind
+    events = [
+        json.loads(line) for line in (s.trace_root / "run.trace.jsonl").read_text().splitlines()
+    ]
+    end = next(e for e in events if e.get("stage") == "video_read" and e.get("type") == "stage_end")
+    assert end["error_kind"] == kind
